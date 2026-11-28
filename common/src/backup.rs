@@ -41,6 +41,9 @@ pub struct EntityCounts {
     /// Inbox captures (#234). 0 for archives made before them.
     #[serde(default)]
     pub captures: u32,
+    /// Companies (S10a, #368). 0 for archives made before them.
+    #[serde(default)]
+    pub companies: u32,
 }
 
 /// The archive format this release writes.
@@ -111,7 +114,13 @@ pub struct EntityCounts {
 /// unresolved with nothing said, so the number moves. Archives of 3 to
 /// 14 still restore: none holds an alias, and since every restore
 /// replaces the people, none is left behind.
-pub const SCHEMA_VERSION: u32 = 15;
+/// 16 (S10a, #368): the archive carries the companies registry
+/// (`companies`), in full (owner decision, 2026-11-28: key links
+/// included, as it carries people's contact details). An older release
+/// would restore it without them and say nothing, so the number moves.
+/// Archives of 3 to 15 still restore: none holds a company, and the
+/// live ones are then left as they are ([`BackupData::companies`]).
+pub const SCHEMA_VERSION: u32 = 16;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -545,6 +554,18 @@ pub struct BackupData {
     /// what [`BackupData::restorable_aliases`] lets through.
     #[serde(default)]
     pub person_aliases: Vec<crate::mention::BackupAlias>,
+    // ── Format 16: companies (S10a, #368) ─────────────────────────────────
+    /// The companies registry, all owners, in full. No node holds a
+    /// company, so no restore reaches the live ones through a cascade:
+    /// `None` (an archive from before format 16) leaves them alone, and
+    /// `Some`, even when empty, replaces them. The rule for a list an
+    /// older archive lacks, as for templates.
+    ///
+    /// SECURITY: organisations' contact details and key links, some of
+    /// which are addresses that open something by themselves. An archive
+    /// needs the care it already needs for people.
+    #[serde(default)]
+    pub companies: Option<Vec<crate::company::Company>>,
 }
 
 impl BackupData {
@@ -863,7 +884,7 @@ mod tests {
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 15);
+        assert_eq!(SCHEMA_VERSION, 16);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )

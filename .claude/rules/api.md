@@ -429,6 +429,80 @@ cargo check && cargo clippy -- -D warnings
   in the token.
 - Nothing about a merge goes to History or a webhook.
 
+## Companies (S10a, #368; ONTOLOGY §8)
+
+- A company is a registry entity like a person: `companies` (migration
+  059), `common::company`, `repo/company.rs`, `routes/companies.rs`.
+  This is the core record (owner decision, 2026-11-28). Links to people,
+  relationship labels, a parent company, a logo and account numbers are
+  later slices. **`people.company` is still a free-text line**: nothing
+  here reads or rewrites it (S10b decides what it becomes).
+- **SECURITY: owner only, no admin bypass** (§14). `CompanyRepo` takes
+  the owner as `&str`, never an `Option`; every statement of the trait
+  but `list_all` has `owner_id = $n`; the routes pass `&claims.sub`,
+  never `subject_scope`. Only the backup and the restore cross accounts
+  (`list_all_on`, `insert_restored_on`, `restore_companies`' delete). A foreign id is the
+  same 404, in the same words, as a missing one (`not_found()` names no
+  id), and a 412 is told apart from a 404 only for the owner.
+  `someone_elses_company_reads_exactly_like_a_missing_one_to_an_admin_too`
+  and `a_company_round_trips_and_is_its_owners_alone` hold it.
+- **Never shared.** The body is Markdown that only its owner reads, so
+  it may be rendered with `render_markdown_plain` and nothing of another
+  reader's rides on it. Sharing a company would need the whole of the
+  mentions review (S9) again.
+- **The domain is a warning, never a refusal** (§8.1; owner decision:
+  keyed on the website only, never an email address). No company save is
+  answered 409, and there is no `?confirm`. `common::company::domain_key`
+  is the only reader of a website's host; the repo stores its answer in
+  `companies.domain_key` with every write (create, update, restore), and
+  `same_domain` compares that column. Don't parse an address in SQL, and
+  don't add a unique index on it.
+- **No typed text in a query string.** The list answers all of the
+  owner's companies as `CompanySummary` (no contact detail, key link or
+  body) and the page filters them; the domain check is a POST with the
+  website in its body. So an account holds at most `MAX_COMPANIES`
+  (checked in the insert; a bound on the list's answer, not a quota:
+  creates made at once can each pass at the last place, and a restore
+  brings back what its archive holds).
+- **`PUT` requires `expected_updated_at`**, checked in the statement
+  that writes. There are no old tabs to excuse a save without one. It
+  is compared exactly, at the database's microseconds: a client sends
+  back the `updated_at` it read, digit for digit.
+- **Text that spans lines refuses a NUL** (`person::storable`: a
+  company's body, an address, a person's notes). Postgres stores none,
+  and the save was a 500 (review of #368). A new multi-line field calls
+  it.
+- **A restore lands a company as the archive has it**, apart from the
+  addresses `Company::restorable` leaves out. One that breaks a CHECK
+  (only a hand-edited archive holds one) fails the restore, as a person
+  does; the error names the constraint, never the row. The domain
+  warning names at most 20 others (`SAME_DOMAIN_SHOWN`).
+- **Lock order**: the purge deletes an account's companies before its
+  nodes, and a restore replaces them last, as both already do with
+  captures and people. Nothing waits on a company but another write of
+  the same row, so the restore takes no table lock on `companies`.
+- **A website and every key link pass `is_web_url`**, with a host and no
+  white space or character that takes no space on screen
+  (`valid_web_address`). The page links them. A restore applies the
+  same through `Company::restorable`: an archive is a file someone can
+  edit.
+- **A company's emails are not under the People identity rule** (§7.1
+  sends shared mailboxes here). They keep a person's list rules
+  (`person::contact_points`: shape, one preferred, no address twice in
+  one list), and two records may list one address. Migration 056's
+  trigger is on `people` only.
+- A validation message names a field and a limit, never a value
+  (`CompanyError`'s `Display`): it reaches a log.
+- Nothing about a company goes to History, a webhook, the activity log,
+  search or the export.
+- **Purge and backup**: `AccountRepo::purge` deletes them and
+  `deletion_preview` counts them (`PurgeCounts.companies`). The backup
+  reads them in its snapshot (`repo::company::list_all_on`);
+  `BackupData.companies` is an `Option`: `None` (before format 16)
+  leaves the live ones alone, `Some` replaces them
+  (`backup::restore_companies`). Anything later that hangs on a company
+  (a link to a person) must decide what `None` means for it.
+
 ## Captures (#234)
 
 - A capture is unclassified Inbox input (`captures`, migration 043). Notes
@@ -500,7 +574,7 @@ cargo check && cargo clippy -- -D warnings
   refresh → revoke + 401). Any new public route that mints a session must
   do the same.
 
-## What a backup holds (#281, format 5; Briefs made it 6, Focus 8, task states 9, project states 10, a note's edited date 11, no repeat rule 12, task dependencies 13, mentions 14, aliases of merged people 15)
+## What a backup holds (#281, format 5; Briefs made it 6, Focus 8, task states 9, project states 10, a note's edited date 11, no repeat rule 12, task dependencies 13, mentions 14, aliases of merged people 15, companies 16)
 
 - **One snapshot.** `create_backup` reads everything through
   `backup::read_snapshot` on `begin_snapshot`'s transaction

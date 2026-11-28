@@ -38,6 +38,7 @@ pub mod blockers;
 pub mod brief;
 pub mod capture;
 pub mod cascade;
+pub mod company;
 pub mod connections;
 pub mod data_health;
 pub mod edge;
