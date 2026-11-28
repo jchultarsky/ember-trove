@@ -152,10 +152,12 @@ pub fn BackupView() -> impl IntoView {
                                         {format!(
                                             "This backup contains {} node(s), {} edge(s), \
                                              {} tag(s), {} note(s), {} task(s), {} attachment(s), \
-                                             {} person(s) and {} activity entr{}.",
+                                             {} person(s), {} compan{} and {} activity entr{}.",
                                             counts.nodes, counts.edges, counts.tags,
                                             counts.notes, counts.tasks, counts.attachments,
-                                            counts.people, counts.activity,
+                                            counts.people, counts.companies,
+                                            if counts.companies == 1 { "y" } else { "ies" },
+                                            counts.activity,
                                             if counts.activity == 1 { "y" } else { "ies" }
                                         )}
                                     </p>

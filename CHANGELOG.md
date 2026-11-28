@@ -6,6 +6,40 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Companies, in the API** (S10a, #368; ONTOLOGY §8). A registry of
+  organisations beside People: a record, not a node, and not the
+  free-text company line on a person (which is unchanged).
+  - `GET`/`POST /api/companies`, `GET`/`PUT`/`DELETE /api/companies/{id}`.
+    A company has a name (the only required field), a legal name,
+    alternate names, a website, an industry, a short description, labeled
+    emails, phones and addresses, a time zone, key links (a payroll
+    portal, a help desk) and free Markdown.
+  - The domain is a **warning**, never a refusal: a company's answer
+    names your other companies whose website has the same host, and
+    `POST /api/companies/same-domain` answers the same for a website as
+    typed. No save is refused for it.
+  - A save carries the version it was made from (`expected_updated_at`,
+    required): from a page that is out of date it is a 412 and writes
+    nothing.
+  - No page yet: that is the next change.
+- Migration 059 adds the `companies` table. It touches no person.
+
+### Changed
+- **Backup format 16.** An archive carries every account's companies, in
+  full. A release before this one refuses a format-16 archive. An archive
+  of format 3 to 15 still restores; it holds no company, so the companies
+  there now are left as they are, and the restore preview says so.
+- Deleting an account deletes its companies; the preview counts them.
+
+### Security
+- A company is its owner's alone: never shared, and the admin role does
+  not reach it. Someone else's company answers exactly as a missing one
+  does. No route takes typed text in a query string, and nothing of a
+  company is logged, sent to a webhook, indexed for search or exported.
+- A website and a key link must be `http://` or `https://` addresses, on
+  a save and on a restore: they are shown as links.
+
 ## [3.34.0] - 2026-11-27
 
 ### Changed

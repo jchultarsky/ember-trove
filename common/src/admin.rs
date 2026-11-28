@@ -75,6 +75,9 @@ pub struct PurgeCounts {
     pub tasks_handed_over: u64,
     pub captures: u64,
     pub people: u64,
+    /// Their companies (S10a). Absent from an answer made before them.
+    #[serde(default)]
+    pub companies: u64,
     /// Files attached to their nodes.
     pub files: u64,
     /// Tags, templates, saved searches, favorites, webhooks, editor

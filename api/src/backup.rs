@@ -125,6 +125,17 @@ fn shared_emails_warning(people: &[common::person::Person]) -> Option<String> {
     })
 }
 
+/// The restore preview's line for an archive from before companies
+/// (format 16): it holds none, and a restore of it leaves the live ones
+/// alone. Said so that "restore" is not read as "everything is replaced".
+fn companies_warning(data: &BackupData) -> Option<String> {
+    data.companies.is_none().then(|| {
+        "This backup was made before Companies existed and holds none. Companies that \
+         are here now stay as they are."
+            .to_string()
+    })
+}
+
 /// Everything the restore preview says about an archive's data, in the
 /// order it is shown. Each line is a count and names nothing. One
 /// function, so a test can hold that a line is really asked for: a
@@ -133,6 +144,7 @@ fn warnings_about(data: &BackupData) -> Vec<String> {
     let mut warnings = Vec::new();
     warnings.extend(loose_tasks_warning(&data.tasks));
     warnings.extend(shared_emails_warning(&data.people));
+    warnings.extend(companies_warning(data));
     warnings.extend(restorable_dependencies(data).warning());
     warnings.extend(edge_rules_warning(data));
     warnings.extend(folded_links_warnings(data));
@@ -332,6 +344,8 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
     let node_positions = repo::graph::list_positions_on(&mut *conn, None).await?;
     // People (#147): third-party contact details.
     let (people, node_people) = repo::person::list_all_on(&mut *conn).await?;
+    // Companies (S10a): organisations' contact details and key links.
+    let companies = repo::company::list_all_on(&mut *conn).await?;
     // Activity (#208): the History record (ONTOLOGY §10).
     let activity = repo::activity::list_all_on(&mut *conn).await?;
     // Format 5 (#281): what a restore onto an empty database used to lose.
@@ -366,6 +380,7 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
         task_dependencies,
         mentions,
         person_aliases,
+        companies: Some(companies),
     })
 }
 
@@ -441,6 +456,7 @@ pub async fn create_backup(
         people: data.people.len() as u32,
         activity: data.activity.len() as u32,
         captures: data.captures.len() as u32,
+        companies: data.companies.as_ref().map_or(0, Vec::len) as u32,
     };
 
     let job_id = Uuid::new_v4();
@@ -1349,6 +1365,8 @@ pub(crate) async fn restore_into(
         .map_err(|e| ApiError::Internal(format!("insert focus failed: {e}")))?;
     }
 
+    restore_companies(&mut *conn, data).await?;
+
     // The archive's files are back under their old keys: keep them out of
     // the deletion queue (the drain also skips any key a row names).
     sqlx::query("DELETE FROM object_deletions d USING attachments a WHERE a.s3_key = d.s3_key")
@@ -1356,6 +1374,34 @@ pub(crate) async fn restore_into(
         .await
         .map_err(|e| ApiError::Internal(format!("unqueue restored files failed: {e}")))?;
 
+    Ok(())
+}
+
+/// Replaces the companies registry (S10a, format 16) when the archive
+/// carries one. An older archive has `None`, and the live companies stay:
+/// no node holds a company, so nothing else in a restore touches them.
+///
+/// No table lock, unlike people: no rule compares one company with
+/// another, so a save that lands while this runs is only a company kept
+/// or an edit that finds its row gone.
+///
+/// SECURITY: each goes through `Company::restorable` (an address the
+/// page must not link is left out), and the error never carries the
+/// driver's detail, which can quote a row.
+async fn restore_companies(
+    conn: &mut sqlx::PgConnection,
+    data: &BackupData,
+) -> Result<(), ApiError> {
+    let Some(companies) = &data.companies else {
+        return Ok(());
+    };
+    sqlx::query("DELETE FROM companies")
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| ApiError::Internal(format!("delete companies failed: {e}")))?;
+    for c in companies {
+        repo::company::insert_restored_on(&mut *conn, &c.clone().restorable()).await?;
+    }
     Ok(())
 }
 
@@ -1783,6 +1829,7 @@ mod tests {
             people: 0,
             activity: 0,
             captures: 0,
+            companies: 0,
         };
         let notes = [note(1, None), note(2, Some(9)), note(3, None)];
         let out = counts_as_restored(counts.clone(), &notes, &[]);
@@ -1825,6 +1872,7 @@ mod tests {
             people: 0,
             activity: 0,
             captures: 4,
+            companies: 0,
         };
         let tasks = [task(1, None), task(2, Some(9)), task(3, None)];
         let out = counts_as_restored(counts.clone(), &[], &tasks);
@@ -1852,6 +1900,7 @@ mod tests {
             people: 0,
             activity: 0,
             captures: 0,
+            companies: 0,
         };
         assert!(
             activity_warning(&counts).is_some_and(|w| w.contains("Activity")),
@@ -1897,6 +1946,27 @@ mod tests {
         );
     }
 
+    /// S10a: an archive from before format 16 holds no companies, and a
+    /// restore of it leaves the live ones alone. The preview says so; for
+    /// an archive that carries the list, even an empty one, it says nothing.
+    #[test]
+    fn the_preview_says_when_a_backup_is_from_before_companies() {
+        let data = |extra: serde_json::Value| -> BackupData {
+            let mut json = serde_json::json!({
+                "nodes": [], "edges": [], "tags": [], "notes": [],
+                "tasks": [], "attachments": [],
+            });
+            if !extra.is_null() {
+                json["companies"] = extra;
+            }
+            serde_json::from_value(json).expect("backup data")
+        };
+        let said = warnings_about(&data(serde_json::Value::Null));
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("stay as they are"), "{said:?}");
+        assert!(warnings_about(&data(serde_json::json!([]))).is_empty());
+    }
+
     /// S8a (§7.1): an archive may hold people who share an address, from
     /// before the rule. The preview says how many, and nothing else:
     /// SECURITY: no name and no address.
@@ -1914,6 +1984,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({
                 "nodes": [], "edges": [], "tags": [], "notes": [],
                 "tasks": [], "attachments": [], "people": people,
+                "companies": [],
             }))
             .expect("backup data")
         };
@@ -1981,6 +2052,7 @@ mod tests {
                 people: 0,
                 activity: 0,
                 captures: 0,
+                companies: 0,
             },
         };
         assert!(check_format(&manifest(common::backup::SCHEMA_VERSION)).is_ok());
@@ -2061,6 +2133,7 @@ mod tests {
                 people: 0,
                 activity: 0,
                 captures: 0,
+                companies: 0,
             },
         }
     }

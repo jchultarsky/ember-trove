@@ -335,7 +335,9 @@ fn optional_text(
     }
 }
 
-fn contact_points(
+/// Shared with [`crate::company`]: a Company's contact lists have a
+/// Person's shape and limits.
+pub(crate) fn contact_points(
     field: &'static str,
     points: Vec<ContactPoint>,
     max_value: usize,
@@ -442,7 +444,7 @@ pub fn shared_email_people(people: &[Person]) -> usize {
 /// allowed and are compared as typed ([`email_key`]): a Cyrillic "а" is
 /// not a Latin "a", and an accent typed as its own character is not the
 /// accented letter. Those are different addresses to a mail server too.
-fn valid_email(v: &str) -> bool {
+pub(crate) fn valid_email(v: &str) -> bool {
     let mut parts = v.split('@');
     match (parts.next(), parts.next(), parts.next()) {
         (Some(local), Some(domain), None) => {
@@ -487,7 +489,7 @@ fn not_in_an_address(c: char) -> bool {
 
 /// Digits plus the punctuation phone numbers use, and an extension marker
 /// ("ext.", "x"). It needs at least one digit.
-fn valid_phone(v: &str) -> bool {
+pub(crate) fn valid_phone(v: &str) -> bool {
     let lower = v.to_lowercase();
     let rest = lower.replace("ext.", "").replace("ext", "");
     rest.chars().any(|c| c.is_ascii_digit())

@@ -27,6 +27,7 @@ pub fn removal_list(c: &PurgeCounts) -> String {
         (c.tasks, "task", "tasks"),
         (c.captures, "capture", "captures"),
         (c.people, "person", "people"),
+        (c.companies, "company", "companies"),
         (c.files, "file", "files"),
         (c.settings, "setting", "settings"),
     ]

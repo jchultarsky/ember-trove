@@ -5616,6 +5616,7 @@ async fn seed_two_accounts(pool: &PgPool) -> (uuid::Uuid, uuid::Uuid, uuid::Uuid
             ('{b_node}', '{b}', 'b on b', NULL, NULL)"),
         format!("INSERT INTO captures (owner_id, body) VALUES ('{a}', 'a'), ('{b}', 'b')"),
         format!("INSERT INTO people (owner_id, display_name) VALUES ('{a}', 'pa'), ('{b}', 'pb')"),
+        format!("INSERT INTO companies (owner_id, name) VALUES ('{a}', 'ca'), ('{b}', 'cb')"),
         // Mentions (S9): each account's person on the shared node of each,
         // and in each note its author's person.
         format!("INSERT INTO node_mentions (node_id, person_id)
@@ -5700,6 +5701,7 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
         tasks_handed_over: 1,
         captures: 1,
         people: 1,
+        companies: 1,
         files: 1,
         // The six settings tables, and A's two Focus entries.
         settings: 8,
@@ -5765,6 +5767,7 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
         ("SELECT count(*) FROM node_tasks", 2), // b on b, handed over
         ("SELECT count(*) FROM captures", 1),
         ("SELECT count(*) FROM people", 1),
+        ("SELECT count(*) FROM companies", 1),
         ("SELECT count(*) FROM node_mentions", 1), // B's person on B's node
         ("SELECT count(*) FROM note_mentions", 1), // in B's note on B's node
         ("SELECT count(*) FROM tags", 1),
@@ -18885,5 +18888,494 @@ mod mentions {
         .unwrap();
         one.close().await;
         assert_eq!((lock.as_str(), statement.as_str(), keys), ("0", "0", 0));
+    }
+}
+
+// ── Companies (S10a, #368; ONTOLOGY §8) ──────────────────────────────────────
+
+mod company_tests {
+    use super::*;
+    use crate::repo::company::{CompanyRepo, PgCompanyRepo};
+    use common::backup::BackupData;
+    use common::company::{Company, CompanyInput, KeyLink, MAX_COMPANIES, TOO_MANY_COMPANIES};
+    use common::id::CompanyId;
+    use common::person::ContactPoint;
+    use uuid::Uuid;
+
+    fn named(name: &str) -> CompanyInput {
+        CompanyInput {
+            name: name.to_string(),
+            ..CompanyInput::default()
+        }
+    }
+
+    fn at(name: &str, website: &str) -> CompanyInput {
+        CompanyInput {
+            website: Some(website.to_string()),
+            ..named(name)
+        }
+    }
+
+    fn full() -> CompanyInput {
+        CompanyInput {
+            name: "Acme".into(),
+            legal_name: Some("Acme Corporation".into()),
+            alternate_names: vec!["ACME".into(), "Acme Co".into()],
+            website: Some("https://www.acme.example/about".into()),
+            industry: Some("anvils".into()),
+            description: Some("Makes anvils.".into()),
+            emails: vec![ContactPoint {
+                label: "support".into(),
+                value: "help@acme.example".into(),
+                preferred: true,
+            }],
+            phones: vec![ContactPoint {
+                label: "front desk".into(),
+                value: "+1 555 0100".into(),
+                preferred: false,
+            }],
+            addresses: vec![ContactPoint {
+                label: "hq".into(),
+                value: "1 Main St\nSpringfield".into(),
+                preferred: false,
+            }],
+            time_zone: Some("Europe/Berlin".into()),
+            key_links: vec![KeyLink {
+                label: "Payroll".into(),
+                url: "https://pay.acme.example/me".into(),
+            }],
+            body: Some("# Sites\n\nTwo.".into()),
+        }
+    }
+
+    fn names(refs: &[common::company::CompanyRef]) -> Vec<&str> {
+        refs.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn people_checksum(pool: &PgPool) -> String {
+        sqlx::query_scalar(
+            "SELECT coalesce(md5(string_agg(row_to_json(p)::text, '|' ORDER BY p.id)), '') \
+             FROM people p",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("checksum")
+    }
+
+    /// Migration 059 on a database at 058: one empty table, and no person
+    /// is touched. `people.company` stays the free-text line it was.
+    #[sqlx::test(migrations = false)]
+    async fn migration_059_adds_an_empty_registry_and_touches_no_person(pool: PgPool) {
+        apply_migrations(&pool, |version| version < 59).await;
+        for q in [
+            "INSERT INTO people (owner_id, display_name, company) VALUES ('alice', 'Ada', 'Acme')",
+            "INSERT INTO people (owner_id, display_name, company) VALUES ('alice', 'Abe', NULL)",
+            "INSERT INTO people (owner_id, display_name, company) VALUES ('bob', 'Bea', 'acme ')",
+        ] {
+            sqlx::query(q).execute(&pool).await.expect("a person");
+        }
+        let before = people_checksum(&pool).await;
+
+        apply_migrations(&pool, |version| version == 59).await;
+
+        assert_eq!(scalar(&pool, "SELECT count(*) FROM companies").await, 0);
+        assert_eq!(
+            people_checksum(&pool).await,
+            before,
+            "a person changed: 059 must leave `people` alone"
+        );
+        assert_eq!(
+            scalar(
+                &pool,
+                "SELECT count(*) FROM pg_indexes WHERE tablename = 'companies' \
+                 AND indexname IN ('companies_owner_name_idx', 'companies_owner_domain_idx')"
+            )
+            .await,
+            2
+        );
+        // No unique rule on the domain: a warning only (§8.1).
+        for name in ["one", "two"] {
+            sqlx::query(
+                "INSERT INTO companies (owner_id, name, domain_key) \
+                 VALUES ('alice', $1, 'acme.example')",
+            )
+            .bind(name)
+            .execute(&pool)
+            .await
+            .expect("two companies at one domain");
+        }
+        // The limits, as defence in depth behind `common::company`.
+        for bad in [
+            "INSERT INTO companies (owner_id, name) VALUES ('alice', '')",
+            "INSERT INTO companies (owner_id, name) VALUES ('alice', repeat('n', 201))",
+            "INSERT INTO companies (owner_id, name, description) \
+             VALUES ('alice', 'x', repeat('d', 501))",
+            "INSERT INTO companies (owner_id, name, alternate_names) VALUES ('alice', 'x', '{}')",
+            "INSERT INTO companies (owner_id, name, key_links) \
+             SELECT 'alice', 'x', jsonb_agg(jsonb_build_object('label', '', 'url', 'https://x.example')) \
+             FROM generate_series(1, 21)",
+            "INSERT INTO companies (owner_id, name, body) VALUES ('alice', 'x', repeat('b', 100001))",
+        ] {
+            assert!(
+                sqlx::query(bad).execute(&pool).await.is_err(),
+                "accepted: {bad}"
+            );
+        }
+        // An update moves the version, as for every versioned row.
+        let (before, after): (chrono::DateTime<Utc>, chrono::DateTime<Utc>) = {
+            let before = sqlx::query_scalar("SELECT updated_at FROM companies WHERE name = 'one'")
+                .fetch_one(&pool)
+                .await
+                .expect("before");
+            let after = sqlx::query_scalar(
+                "UPDATE companies SET industry = 'x' WHERE name = 'one' RETURNING updated_at",
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("after");
+            (before, after)
+        };
+        assert!(after > before, "the trigger did not move updated_at");
+    }
+
+    /// SECURITY (§14): every read and write is the owner's alone. Another
+    /// account's company answers in the very words a missing one does, on
+    /// every call, and nothing of it is changed.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_company_round_trips_and_is_its_owners_alone(pool: PgPool) {
+        let repo = PgCompanyRepo::new(pool.clone());
+        let made = repo.create("alice", &full()).await.expect("create");
+        assert_eq!(made.owner_id, "alice");
+        assert_eq!(CompanyInput::from(&made), full(), "every field is stored");
+        assert_eq!(repo.get("alice", made.id).await.expect("get"), made);
+        assert_eq!(
+            repo.list("alice").await.expect("list"),
+            vec![made.summary()]
+        );
+
+        // Bob: nothing listed, and one answer for alice's and for nobody's.
+        assert!(repo.list("bob").await.expect("list").is_empty());
+        let nobody = CompanyId(Uuid::new_v4());
+        let said = |r: Result<(), EmberTroveError>| match r {
+            Err(EmberTroveError::NotFound(m)) => m,
+            other => panic!("not a NotFound: {other:?}"),
+        };
+        for id in [made.id, nobody] {
+            let get = said(repo.get("bob", id).await.map(|_| ()));
+            // Whatever version is sent: the right one and a stale one.
+            for version in [made.updated_at, made.updated_at - Duration::days(1)] {
+                let update = said(
+                    repo.update("bob", id, &named("taken"), version)
+                        .await
+                        .map(|_| ()),
+                );
+                assert_eq!(update, get);
+            }
+            assert_eq!(said(repo.delete("bob", id).await), get);
+            assert!(!get.contains(&id.0.to_string()), "the refusal names the id");
+        }
+        assert_eq!(
+            said(repo.get("bob", made.id).await.map(|_| ())),
+            said(repo.get("bob", nobody).await.map(|_| ())),
+            "a foreign company is told apart from a missing one"
+        );
+        assert_eq!(
+            repo.get("alice", made.id).await.expect("still there"),
+            made,
+            "bob's calls changed it"
+        );
+
+        // Only the backup's read crosses accounts.
+        repo.create("bob", &named("Bobco")).await.expect("create");
+        let all = repo.list_all().await.expect("all");
+        assert_eq!(all.len(), 2);
+
+        repo.delete("alice", made.id).await.expect("delete");
+        assert!(repo.list("alice").await.expect("list").is_empty());
+        assert_eq!(repo.list("bob").await.expect("list").len(), 1);
+    }
+
+    /// A save is applied only to the version it was made from. Of two
+    /// made from one version, the second is refused and writes nothing,
+    /// one after the other and both at once.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn of_two_saves_from_one_version_only_one_is_written(pool: PgPool) {
+        let repo = PgCompanyRepo::new(pool.clone());
+        let v0 = repo.create("alice", &named("Acme")).await.expect("create");
+
+        let v1 = repo
+            .update("alice", v0.id, &named("First"), v0.updated_at)
+            .await
+            .expect("the first save");
+        assert!(v1.updated_at > v0.updated_at);
+        let second = repo
+            .update("alice", v0.id, &named("Second"), v0.updated_at)
+            .await;
+        assert!(
+            matches!(second, Err(EmberTroveError::PreconditionFailed(_))),
+            "{second:?}"
+        );
+        assert_eq!(repo.get("alice", v0.id).await.expect("get"), v1);
+
+        for round in 0..10 {
+            let now = repo.get("alice", v0.id).await.expect("get");
+            let (first, other) = (named("A"), named("B"));
+            let (a, b) = tokio::join!(
+                repo.update("alice", v0.id, &first, now.updated_at),
+                repo.update("alice", v0.id, &other, now.updated_at),
+            );
+            let written = [&a, &b].iter().filter(|r| r.is_ok()).count();
+            assert_eq!(written, 1, "round {round}: {a:?} {b:?}");
+            for r in [a, b] {
+                if let Err(e) = r {
+                    assert!(matches!(e, EmberTroveError::PreconditionFailed(_)), "{e:?}");
+                }
+            }
+        }
+    }
+
+    /// The domain warning (§8.1): the owner's other companies whose
+    /// website has the same host, whatever the scheme, `www.`, port, path
+    /// or case. Per account, and it follows the website through an edit.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn the_same_domain_is_read_per_account_and_follows_the_website(pool: PgPool) {
+        let repo = PgCompanyRepo::new(pool.clone());
+        let a = repo
+            .create("alice", &at("Acme", "https://www.acme.example"))
+            .await
+            .expect("a");
+        let b = repo
+            .create("alice", &at("Acme Labs", "http://ACME.example:8080/labs"))
+            .await
+            .expect("b");
+        repo.create("alice", &at("Other", "https://other.example"))
+            .await
+            .expect("c");
+        repo.create("alice", &named("No website")).await.expect("d");
+        let bobs = repo
+            .create("bob", &at("Bob's Acme", "https://acme.example"))
+            .await
+            .expect("e");
+
+        let key = "acme.example";
+        assert_eq!(
+            names(&repo.same_domain("alice", key, None).await.expect("read")),
+            ["Acme", "Acme Labs"]
+        );
+        assert_eq!(
+            names(
+                &repo
+                    .same_domain("alice", key, Some(a.id))
+                    .await
+                    .expect("read")
+            ),
+            ["Acme Labs"]
+        );
+        // Bob's is never alice's to hear of, and leaving out an id that
+        // is not hers changes nothing.
+        assert_eq!(
+            names(
+                &repo
+                    .same_domain("alice", key, Some(bobs.id))
+                    .await
+                    .expect("read")
+            ),
+            ["Acme", "Acme Labs"]
+        );
+        assert_eq!(
+            names(&repo.same_domain("bob", key, None).await.expect("read")),
+            ["Bob's Acme"]
+        );
+        assert!(
+            repo.same_domain("carol", key, None)
+                .await
+                .expect("read")
+                .is_empty()
+        );
+
+        // Moved to another website, then to none.
+        let b = repo
+            .update(
+                "alice",
+                b.id,
+                &at("Acme Labs", "https://other.example/labs"),
+                b.updated_at,
+            )
+            .await
+            .expect("move");
+        assert_eq!(
+            names(&repo.same_domain("alice", key, None).await.expect("read")),
+            ["Acme"]
+        );
+        assert_eq!(
+            names(
+                &repo
+                    .same_domain("alice", "other.example", None)
+                    .await
+                    .expect("read")
+            ),
+            ["Acme Labs", "Other"]
+        );
+        repo.update("alice", b.id, &named("Acme Labs"), b.updated_at)
+            .await
+            .expect("no website");
+        assert_eq!(
+            names(
+                &repo
+                    .same_domain("alice", "other.example", None)
+                    .await
+                    .expect("read")
+            ),
+            ["Other"]
+        );
+    }
+
+    /// The list answers every company of an account, so an account holds
+    /// a bounded number of them. One account at the bound does not stop
+    /// another.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn an_account_holds_a_bounded_number_of_companies(pool: PgPool) {
+        let repo = PgCompanyRepo::new(pool.clone());
+        sqlx::query(
+            "INSERT INTO companies (owner_id, name) \
+             SELECT 'alice', 'c' || n FROM generate_series(1, $1) n",
+        )
+        .bind(MAX_COMPANIES - 1)
+        .execute(&pool)
+        .await
+        .expect("seed");
+        repo.create("alice", &named("the last"))
+            .await
+            .expect("one place left");
+        match repo.create("alice", &named("one too many")).await {
+            Err(EmberTroveError::Validation(m)) => assert_eq!(m, TOO_MANY_COMPANIES),
+            other => panic!("accepted or failed otherwise: {other:?}"),
+        }
+        repo.create("bob", &named("Bobco")).await.expect("bob's");
+        assert_eq!(
+            repo.list("alice").await.expect("list").len() as i64,
+            MAX_COMPANIES
+        );
+    }
+
+    #[allow(clippy::expect_used)]
+    fn archive_with(companies: Option<Vec<Company>>) -> BackupData {
+        let mut data: BackupData = serde_json::from_value(serde_json::json!({
+            "nodes": [], "edges": [], "tags": [], "notes": [], "tasks": [], "attachments": [],
+        }))
+        .expect("an empty archive");
+        data.companies = companies;
+        data
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn restore(pool: &PgPool, data: &BackupData) {
+        let mut tx = pool.begin().await.expect("begin");
+        crate::backup::restore_into(&mut tx, data)
+            .await
+            .expect("restore");
+        tx.commit().await.expect("commit");
+    }
+
+    /// Backup format 16: an archive carries every account's companies in
+    /// full, and a restore of it puts back exactly those, ids, owners and
+    /// times included, in place of the live ones.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn companies_survive_a_backup_round_trip(pool: PgPool) {
+        let repo = PgCompanyRepo::new(pool.clone());
+        let acme = repo.create("alice", &full()).await.expect("acme");
+        let bobco = repo
+            .create("bob", &at("Bobco", "https://acme.example"))
+            .await
+            .expect("bobco");
+
+        let mut tx = crate::backup::begin_snapshot(&pool).await.expect("begin");
+        let data = crate::backup::read_snapshot(&mut tx).await.expect("read");
+        drop(tx);
+        let archived = data.companies.clone().expect("format 16 carries them");
+        assert_eq!(archived.len(), 2);
+        // Through the file's own form, as a real restore reads it.
+        let data: BackupData =
+            serde_json::from_str(&serde_json::to_string(&data).expect("write")).expect("read back");
+
+        // Since the backup: one edited, one deleted, one made.
+        repo.update("alice", acme.id, &named("Renamed"), acme.updated_at)
+            .await
+            .expect("edit");
+        repo.delete("bob", bobco.id).await.expect("delete");
+        repo.create("alice", &named("Made later"))
+            .await
+            .expect("later");
+
+        restore(&pool, &data).await;
+
+        let mut back = repo.list_all().await.expect("all");
+        back.sort_by_key(|c| c.id);
+        let mut want = vec![acme.clone(), bobco.clone()];
+        want.sort_by_key(|c| c.id);
+        assert_eq!(back, want);
+        // The domain is worked out again on the way in.
+        assert_eq!(
+            names(
+                &repo
+                    .same_domain("alice", "acme.example", None)
+                    .await
+                    .expect("read")
+            ),
+            ["Acme"]
+        );
+        // And a restored company is saved from the version it came back at.
+        repo.update("alice", acme.id, &named("Acme II"), acme.updated_at)
+            .await
+            .expect("a save from the restored version");
+    }
+
+    /// An archive from before format 16 never held a company: a restore
+    /// of it leaves the live ones as they are. One that holds an empty
+    /// list is a registry that was empty, and empties it.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn an_older_archive_leaves_companies_alone_and_an_empty_list_removes_them(pool: PgPool) {
+        let repo = PgCompanyRepo::new(pool.clone());
+        let live = repo.create("alice", &full()).await.expect("live");
+
+        let older: BackupData = serde_json::from_value(serde_json::json!({
+            "nodes": [], "edges": [], "tags": [], "notes": [], "tasks": [], "attachments": [],
+            "people": [], "person_aliases": [],
+        }))
+        .expect("a format-15 archive");
+        assert!(older.companies.is_none());
+        restore(&pool, &older).await;
+        assert_eq!(repo.list_all().await.expect("all"), vec![live]);
+
+        restore(&pool, &archive_with(Some(Vec::new()))).await;
+        assert!(repo.list_all().await.expect("all").is_empty());
+    }
+
+    /// SECURITY: an archive is a file. A website or key link in it that
+    /// is not a web address does not come back: the page links them.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_restore_brings_back_no_address_the_page_must_not_link(pool: PgPool) {
+        let repo = PgCompanyRepo::new(pool.clone());
+        let mut edited = repo.create("alice", &full()).await.expect("made");
+        edited.website = Some("javascript:alert(1)".into());
+        edited.key_links.push(KeyLink {
+            label: "Bad".into(),
+            url: " javascript:alert(1)".into(),
+        });
+        restore(&pool, &archive_with(Some(vec![edited.clone()]))).await;
+
+        let back = repo.get("alice", edited.id).await.expect("back");
+        assert_eq!(back.website, None);
+        assert_eq!(back.key_links, full().key_links);
+        assert_eq!(back.name, "Acme");
+        assert_eq!(
+            scalar(
+                &pool,
+                "SELECT count(*) FROM companies WHERE domain_key IS NOT NULL"
+            )
+            .await,
+            0
+        );
     }
 }

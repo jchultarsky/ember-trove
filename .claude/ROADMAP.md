@@ -3,7 +3,18 @@
 Living document: current state, backlog, and the decisions behind the architecture.
 Keep it current as part of each change (see `POLICY.md` §10).
 
-## Current state (2026-11-27)
+## Current state (2026-11-28)
+
+- **S10a in progress: the Company entity** (#368; ONTOLOGY §8, §14;
+  owner decisions of 2026-11-28: the core record, backups hold a company
+  in full, the domain warning is keyed on the website only, no
+  suggestions from `people.company` until S10b). The data and the API
+  are built: migration 059, `common::company`, `/api/companies`, backup
+  format 16, the purge. **Not released** (a migration: VM snapshot
+  first). **Next:** the page (`/companies`, `/companies/{id}`, sidebar
+  and palette entries, `seed.ts`), then the release; then S10b (links
+  between people and companies, account numbers). Rules: "Companies" in
+  `.claude/rules/api.md`.
 
 - **v3.34.0 shipped: help lines in the Brief editor** (#317, PR #318).
   Pitch says it takes Markdown; Points says one point per line and

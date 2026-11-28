@@ -2439,6 +2439,7 @@ fn test_state() -> AppState {
         activity: Arc::new(StubActivityRepo),
         data_health: Arc::new(StubDataHealthRepo::default()),
         people: Arc::new(StubPersonRepo),
+        companies: Arc::new(StubCompanyRepo),
         mentions: Arc::new(StubMentionRepo),
         briefs: Arc::new(StubBriefRepo),
         focus: Arc::new(StubFocusRepo),
@@ -9027,5 +9028,401 @@ async fn removing_is_a_204_whether_or_not_it_was_there() {
             (StatusCode::NO_CONTENT, ""),
             "{node:#x}"
         );
+    }
+}
+
+// ── Companies (S10a, #368) ────────────────────────────────────────────────────
+
+/// One company belongs to "someone-else". The stub answers as the real
+/// repo's `WHERE owner_id = $caller` does: anyone but its owner gets
+/// `NotFound`, in the words a missing one gets. Everything it returns says
+/// which owner the route asked for, so a test sees whose registry a route
+/// reached.
+const AZ_OTHERS_COMPANY: u128 = 0xa2_0d01;
+/// The version every stub company is at.
+const STUB_COMPANY_VERSION: &str = "2026-11-28T10:00:00Z";
+
+fn stub_company_version() -> chrono::DateTime<chrono::Utc> {
+    STUB_COMPANY_VERSION.parse().expect("a date")
+}
+
+fn stub_company(id: common::id::CompanyId, owner: &str, name: &str) -> common::company::Company {
+    common::company::Company {
+        id,
+        owner_id: owner.to_string(),
+        name: name.to_string(),
+        legal_name: None,
+        alternate_names: vec![],
+        website: Some("https://www.acme.example/about".to_string()),
+        industry: None,
+        description: None,
+        emails: vec![],
+        phones: vec![],
+        addresses: vec![],
+        time_zone: None,
+        key_links: vec![],
+        body: None,
+        created_at: stub_company_version(),
+        updated_at: stub_company_version(),
+    }
+}
+
+fn stub_company_owned(id: common::id::CompanyId, owner: &str) -> Result<(), EmberTroveError> {
+    let n = id.0.as_u128();
+    if n == AZ_MISSING || (n == AZ_OTHERS_COMPANY && owner != "someone-else") {
+        return Err(EmberTroveError::NotFound("company not found".to_string()));
+    }
+    Ok(())
+}
+
+struct StubCompanyRepo;
+#[async_trait]
+impl crate::repo::company::CompanyRepo for StubCompanyRepo {
+    async fn list(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<common::company::CompanySummary>, EmberTroveError> {
+        Ok(vec![
+            stub_company(common::id::CompanyId(Uuid::from_u128(1)), owner, owner).summary(),
+        ])
+    }
+    async fn get(
+        &self,
+        owner: &str,
+        id: common::id::CompanyId,
+    ) -> Result<common::company::Company, EmberTroveError> {
+        stub_company_owned(id, owner)?;
+        Ok(stub_company(id, owner, "stored"))
+    }
+    async fn create(
+        &self,
+        owner: &str,
+        input: &common::company::CompanyInput,
+    ) -> Result<common::company::Company, EmberTroveError> {
+        Ok(common::company::Company {
+            website: input.website.clone(),
+            ..stub_company(common::id::CompanyId(Uuid::new_v4()), owner, &input.name)
+        })
+    }
+    async fn update(
+        &self,
+        owner: &str,
+        id: common::id::CompanyId,
+        input: &common::company::CompanyInput,
+        expected: chrono::DateTime<chrono::Utc>,
+    ) -> Result<common::company::Company, EmberTroveError> {
+        stub_company_owned(id, owner)?;
+        if expected != stub_company_version() {
+            return Err(EmberTroveError::PreconditionFailed(
+                crate::repo::company::COMPANY_CHANGED.to_string(),
+            ));
+        }
+        Ok(stub_company(id, owner, &input.name))
+    }
+    async fn delete(&self, owner: &str, id: common::id::CompanyId) -> Result<(), EmberTroveError> {
+        stub_company_owned(id, owner)
+    }
+    /// One other company, named for who was asked and what for.
+    async fn same_domain(
+        &self,
+        owner: &str,
+        key: &str,
+        exclude: Option<common::id::CompanyId>,
+    ) -> Result<Vec<common::company::CompanyRef>, EmberTroveError> {
+        let excluded = exclude.map_or_else(|| "nobody".to_string(), |id| id.0.to_string());
+        Ok(vec![common::company::CompanyRef {
+            id: common::id::CompanyId(Uuid::from_u128(2)),
+            name: format!("{owner} at {key} without {excluded}"),
+        }])
+    }
+    /// The backup's read. No route may reach it.
+    async fn list_all(&self) -> Result<Vec<common::company::Company>, EmberTroveError> {
+        unimplemented!("a route asked for every account's companies")
+    }
+}
+
+/// One request through the companies router as `claims`.
+async fn company_call(
+    claims: common::auth::AuthClaims,
+    req: Request<Body>,
+) -> (StatusCode, serde_json::Value) {
+    let resp = Router::new()
+        .nest("/companies", crate::routes::companies::router())
+        .layer(axum::Extension(claims))
+        .with_state(test_state())
+        .oneshot(req)
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or_default())
+}
+
+fn company_path(id: u128) -> String {
+    format!("/companies/{}", Uuid::from_u128(id))
+}
+
+fn company_update(name: &str, version: &str) -> serde_json::Value {
+    serde_json::json!({ "name": name, "expected_updated_at": version })
+}
+
+#[tokio::test]
+async fn company_routes_registered() {
+    assert_route_registered("GET", "/companies").await;
+    assert_route_registered("POST", "/companies").await;
+    assert_route_registered("POST", "/companies/same-domain").await;
+    let id = Uuid::new_v4();
+    assert_route_registered("GET", &format!("/companies/{id}")).await;
+    assert_route_registered("PUT", &format!("/companies/{id}")).await;
+    assert_route_registered("DELETE", &format!("/companies/{id}")).await;
+}
+
+/// SECURITY (ONTOLOGY §14): a company is its owner's alone, and the admin
+/// role is no exception. Every route asks for the caller's own registry,
+/// so someone else's company answers exactly as a missing one does, to an
+/// ordinary account and to an admin alike: same status, same body.
+#[tokio::test]
+async fn someone_elses_company_reads_exactly_like_a_missing_one_to_an_admin_too() {
+    for claims in [fake_claims, admin_claims] {
+        let (status, list) = company_call(
+            claims(),
+            Request::get("/companies").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list.as_array().map(Vec::len), Some(1));
+        assert_eq!(list[0]["name"], serde_json::json!(claims().sub));
+
+        let calls: [fn(u128) -> Request<Body>; 3] = [
+            |id| Request::get(company_path(id)).body(Body::empty()).unwrap(),
+            |id| {
+                json_req(
+                    "PUT",
+                    &company_path(id),
+                    company_update("renamed", STUB_COMPANY_VERSION),
+                )
+            },
+            |id| {
+                Request::delete(company_path(id))
+                    .body(Body::empty())
+                    .unwrap()
+            },
+        ];
+        for call in calls {
+            let foreign = company_call(claims(), call(AZ_OTHERS_COMPANY)).await;
+            let missing = company_call(claims(), call(AZ_MISSING)).await;
+            assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+            assert_eq!(foreign, missing, "a foreign company is told apart");
+            assert!(
+                !foreign.1.to_string().contains("a20d01"),
+                "the refusal names the id: {}",
+                foreign.1
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_company_is_created_for_the_caller_from_tidied_fields() {
+    let (status, body) = company_call(
+        fake_claims(),
+        json_req(
+            "POST",
+            "/companies",
+            serde_json::json!({ "name": "  Acme  ", "website": " https://acme.example " }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["owner_id"], serde_json::json!("test-sub"));
+    assert_eq!(body["name"], serde_json::json!("Acme"));
+    assert_eq!(body["website"], serde_json::json!("https://acme.example"));
+}
+
+/// SECURITY: the page puts a website and a key link in an `href`, so
+/// neither may be anything but a web address. And a refusal quotes no
+/// value: its text reaches a log.
+#[tokio::test]
+async fn a_company_save_refuses_what_is_not_valid_and_quotes_none_of_it() {
+    for bad in [
+        serde_json::json!({ "name": "   " }),
+        serde_json::json!({ "name": "Acme", "website": "javascript:alert(document.cookie)" }),
+        serde_json::json!({ "name": "Acme", "website": "acme.example" }),
+        serde_json::json!({
+            "name": "Acme",
+            "key_links": [{ "label": "Payroll", "url": "javascript:alert(document.cookie)" }],
+        }),
+        serde_json::json!({ "name": "Acme", "emails": [{ "value": "<help@acme.example>" }] }),
+        serde_json::json!({ "name": "Acme", "time_zone": "<script>" }),
+    ] {
+        let (status, body) =
+            company_call(fake_claims(), json_req("POST", "/companies", bad.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        let said = body.to_string();
+        for typed in [
+            "javascript",
+            "document.cookie",
+            "help@",
+            "script",
+            "acme.example",
+        ] {
+            assert!(
+                !said.contains(typed),
+                "the refusal quotes {typed:?}: {said}"
+            );
+        }
+        // The same on an edit, and decided from the request alone: for
+        // someone else's company it is the same 422, not a 404.
+        let mut edit = bad.clone();
+        edit["expected_updated_at"] = serde_json::json!(STUB_COMPANY_VERSION);
+        for id in [1, AZ_OTHERS_COMPANY] {
+            let (status, _) = company_call(
+                fake_claims(),
+                json_req("PUT", &company_path(id), edit.clone()),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad} on {id:x}");
+        }
+    }
+}
+
+/// A save carries the version it was made from. Without one it is not
+/// read at all; from an older version it is a 412 and the stub's write is
+/// never reached with it.
+#[tokio::test]
+async fn a_company_save_needs_the_version_it_was_made_from() {
+    let (status, _) = company_call(
+        fake_claims(),
+        json_req(
+            "PUT",
+            &company_path(1),
+            serde_json::json!({ "name": "Acme" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no version");
+
+    let (status, body) = company_call(
+        fake_claims(),
+        json_req(
+            "PUT",
+            &company_path(1),
+            company_update("Acme", "2026-11-27T10:00:00Z"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{body}");
+
+    let (status, body) = company_call(
+        fake_claims(),
+        json_req(
+            "PUT",
+            &company_path(1),
+            company_update("Acme Two", STUB_COMPANY_VERSION),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["name"], serde_json::json!("Acme Two"));
+    assert_eq!(body["owner_id"], serde_json::json!("test-sub"));
+
+    // A stale version on someone else's company is still "not found":
+    // the 412 is told apart from the 404 only for the owner.
+    let (status, _) = company_call(
+        admin_claims(),
+        json_req(
+            "PUT",
+            &company_path(AZ_OTHERS_COMPANY),
+            company_update("Acme", "2026-11-27T10:00:00Z"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The domain is a warning (ONTOLOGY §8.1): a company's answer names the
+/// caller's other companies at its website's domain, asked for the caller
+/// and without the company itself. No save is ever answered 409 for it.
+#[tokio::test]
+async fn a_company_comes_with_the_callers_others_at_its_domain() {
+    let (status, body) = company_call(
+        fake_claims(),
+        Request::get(company_path(7)).body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["company"]["owner_id"], serde_json::json!("test-sub"));
+    assert_eq!(
+        body["same_domain"][0]["name"],
+        serde_json::json!(format!(
+            "test-sub at acme.example without {}",
+            Uuid::from_u128(7)
+        )),
+        "asked for the caller, by the website's domain, leaving itself out"
+    );
+
+    // The stub says someone is at every domain, and a create still goes
+    // through: a shared domain refuses nothing.
+    let (status, _) = company_call(
+        fake_claims(),
+        json_req(
+            "POST",
+            "/companies",
+            serde_json::json!({ "name": "Acme Two", "website": "https://acme.example" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+}
+
+/// The editor's check before a save: the website is in the body, the
+/// answer is the caller's own companies, and an address with no domain
+/// to read answers nothing rather than an error.
+#[tokio::test]
+async fn the_domain_check_reads_a_typed_website_from_the_body_for_the_caller() {
+    for claims in [fake_claims, admin_claims] {
+        let (status, body) = company_call(
+            claims(),
+            json_req(
+                "POST",
+                "/companies/same-domain",
+                serde_json::json!({ "website": "WWW.Acme.Example/contact" }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body[0]["name"],
+            serde_json::json!(format!("{} at acme.example without nobody", claims().sub))
+        );
+    }
+    let exclude = Uuid::from_u128(AZ_OTHERS_COMPANY);
+    let (_, body) = company_call(
+        fake_claims(),
+        json_req(
+            "POST",
+            "/companies/same-domain",
+            serde_json::json!({ "website": "https://acme.example", "exclude": exclude }),
+        ),
+    )
+    .await;
+    assert_eq!(
+        body[0]["name"],
+        serde_json::json!(format!("test-sub at acme.example without {exclude}")),
+        "still the caller's registry, whatever id is left out"
+    );
+    for none in ["", "   ", "https://", &"a".repeat(3000)] {
+        let (status, body) = company_call(
+            fake_claims(),
+            json_req(
+                "POST",
+                "/companies/same-domain",
+                serde_json::json!({ "website": none }),
+            ),
+        )
+        .await;
+        assert_eq!((status, body), (StatusCode::OK, serde_json::json!([])));
     }
 }
