@@ -16,6 +16,7 @@ test('no page scrolls sideways at phone width', async ({ page, request }) => {
     node_type: 'project',
     body: '## Goals\n\n- One\n- Two\n\nSome ordinary prose that wraps.',
   });
+  let companyId: string | undefined;
   try {
     await createNote(request, project.id, 'A note with a [link](https://example.com/a/long/path).');
     const task = await request.post(`/api/nodes/${project.id}/tasks`, {
@@ -33,6 +34,27 @@ test('no page scrolls sideways at phone width', async ({ page, request }) => {
       data: { why_now: 'Decision needed before the electrician comes back on Friday. '.repeat(4).trim().slice(0, 200) },
     });
     expect(focus.ok()).toBeTruthy();
+    // A company (S10a) whose every line is long: its row and its page
+    // must wrap, links included.
+    const made = await request.post('/api/companies', {
+      data: {
+        name: `e2e mobile co ${stamp}: ${LONG} Holdings International`,
+        legal_name: `${LONG} Holdings International GmbH & Co. KG`,
+        alternate_names: ['Cabinets-and-counters-and-lighting-incorporated'],
+        industry: 'Kitchens, counters and under-cabinet lighting',
+        website: `https://a-very-long-subdomain.of-a-long-domain-name-${stamp}.example/with/a/long/path/that/does/not/break`,
+        description: `${LONG}. ${LONG}.`,
+        emails: [{ label: 'support', value: `a.very.long.support.mailbox.name.${stamp}@a-long-domain-name.example`, preferred: true }],
+        addresses: [{ label: 'office', value: '1 Long Street Name Boulevard\nSpringfield', preferred: true }],
+        key_links: [
+          { label: 'The payroll portal with a long label', url: `https://payroll.a-long-domain-name-${stamp}.example/login/with/a/long/path` },
+          { label: '', url: `https://helpdesk.a-long-domain-name-${stamp}.example/an/unlabelled/link/with/a/long/path` },
+        ],
+        body: `## Notes\n\n${LONG}.\n\nhttps://example.com/an/unbroken/address/that/is/longer/than/the/screen/is/wide/by/far`,
+      },
+    });
+    expect(made.ok()).toBeTruthy();
+    companyId = (await made.json()).id;
 
     for (const path of [
       '/tasks/my-day',
@@ -44,6 +66,8 @@ test('no page scrolls sideways at phone width', async ({ page, request }) => {
       `/nodes/${project.id}/edit`,
       '/notes',
       '/people',
+      '/companies',
+      `/companies/${companyId}`,
       '/search?q=mobile',
       '/tags',
       '/templates',
@@ -60,6 +84,7 @@ test('no page scrolls sideways at phone width', async ({ page, request }) => {
     }
   } finally {
     await request.delete(`/api/nodes/${project.id}`);
+    if (companyId) await request.delete(`/api/companies/${companyId}`);
   }
 });
 

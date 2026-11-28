@@ -15,6 +15,8 @@ use crate::{
 pub const TASKS_ICON: &str = "task_alt";
 pub const NOTES_ICON: &str = "sticky_note_2";
 pub const PEOPLE_ICON: &str = "group";
+/// Companies (S10a): a briefcase, already in the font subset.
+pub const COMPANIES_ICON: &str = "work";
 
 #[component]
 pub fn Sidebar(
@@ -94,6 +96,7 @@ pub fn Sidebar(
             <SidebarLink icon=TASKS_ICON       label="Tasks"     on_click=nav!("/tasks/my-day") collapsed=collapsed />
             <SidebarLink icon=NOTES_ICON       label="Notes"     on_click=nav!("/notes")     collapsed=collapsed />
             <SidebarLink icon=PEOPLE_ICON      label="People"    on_click=nav!("/people")    collapsed=collapsed />
+            <SidebarLink icon=COMPANIES_ICON   label="Companies" on_click=nav!("/companies") collapsed=collapsed />
             <SidebarLink icon="dashboard"      label="Dashboard" on_click=nav!("/dashboard") collapsed=collapsed />
             <SidebarLink icon="share"          label="Graph"     on_click=nav!("/graph")     collapsed=collapsed />
             <div class="border-t border-stone-200 dark:border-stone-700 my-3" />

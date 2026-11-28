@@ -103,6 +103,12 @@ pub struct Company {
 pub struct CompanySummary {
     pub id: CompanyId,
     pub name: String,
+    /// With the alternate names: the other names the list's filter finds
+    /// a company by.
+    #[serde(default)]
+    pub legal_name: Option<String>,
+    #[serde(default)]
+    pub alternate_names: Vec<String>,
     #[serde(default)]
     pub industry: Option<String>,
     #[serde(default)]
@@ -447,6 +453,42 @@ pub fn domain_key(website: &str) -> Option<String> {
     sound.then(|| host.to_string())
 }
 
+impl CompanySummary {
+    /// Whether the list's filter box shows this company for `typed`: every
+    /// word typed is found, without regard to case, in one of its names,
+    /// its industry, its website or its description. Nothing typed shows
+    /// everything.
+    ///
+    /// The page filters the list it already holds, so that no typed text
+    /// travels in a query string (a query string reaches logs).
+    #[must_use]
+    pub fn matches(&self, typed: &str) -> bool {
+        let hay = [
+            Some(self.name.as_str()),
+            self.legal_name.as_deref(),
+            self.industry.as_deref(),
+            self.website.as_deref(),
+            self.description.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.alternate_names.iter().map(String::as_str))
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>();
+        typed
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .all(|word| hay.iter().any(|field| field.contains(&word)))
+    }
+
+    /// The website's host, for the line under the name: shorter than the
+    /// address, and never a path that may hold something private.
+    #[must_use]
+    pub fn host(&self) -> Option<String> {
+        self.website.as_deref().and_then(domain_key)
+    }
+}
+
 impl Company {
     /// The company as a restore lands it: a website or a key link that is
     /// not a web address is left out.
@@ -467,6 +509,8 @@ impl Company {
         CompanySummary {
             id: self.id,
             name: self.name.clone(),
+            legal_name: self.legal_name.clone(),
+            alternate_names: self.alternate_names.clone(),
             industry: self.industry.clone(),
             website: self.website.clone(),
             description: self.description.clone(),
@@ -837,6 +881,8 @@ mod tests {
         let json = serde_json::to_value(CompanySummary {
             id: CompanyId(uuid::Uuid::from_u128(1)),
             name: "Acme".into(),
+            legal_name: None,
+            alternate_names: Vec::new(),
             industry: None,
             website: None,
             description: None,
@@ -848,13 +894,73 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "alternate_names",
                 "description",
                 "id",
                 "industry",
+                "legal_name",
                 "name",
                 "updated_at",
                 "website"
             ]
         );
+    }
+
+    fn card(name: &str) -> CompanySummary {
+        CompanySummary {
+            id: CompanyId(uuid::Uuid::from_u128(1)),
+            name: name.into(),
+            legal_name: None,
+            alternate_names: Vec::new(),
+            industry: None,
+            website: None,
+            description: None,
+            updated_at: DateTime::<Utc>::UNIX_EPOCH,
+        }
+    }
+
+    /// The filter box: every word typed, in any of the card's fields.
+    #[test]
+    fn the_list_filter_finds_a_company_by_any_of_its_names_and_lines() {
+        let acme = CompanySummary {
+            legal_name: Some("Acme Holdings GmbH".into()),
+            alternate_names: vec!["Roadrunner Supplies".into()],
+            industry: Some("Logistics".into()),
+            website: Some("https://www.acme.example/about".into()),
+            description: Some("Ships anvils.".into()),
+            ..card("Acme")
+        };
+        for typed in [
+            "",
+            "   ",
+            "acme",
+            "ACME",
+            "holdings",
+            "roadrunner",
+            "logist",
+            "acme.example",
+            "anvils",
+            // Words may sit in different fields.
+            "acme logistics",
+            "gmbh  anvils",
+        ] {
+            assert!(acme.matches(typed), "{typed:?} should show it");
+        }
+        for typed in ["zenith", "acme zenith", "acmee"] {
+            assert!(!acme.matches(typed), "{typed:?} should hide it");
+        }
+        // Case folding is not ASCII only.
+        assert!(card("\u{c9}clair").matches("\u{e9}clair"));
+    }
+
+    /// The line under a name shows the host, never the address's path.
+    #[test]
+    fn a_card_shows_the_host_of_a_website() {
+        let c = CompanySummary {
+            website: Some("https://www.acme.example/private/path?x=1".into()),
+            ..card("Acme")
+        };
+        assert_eq!(c.host().as_deref(), Some("acme.example"));
+        assert_eq!(card("Acme").host(), None);
     }
 }

@@ -293,6 +293,16 @@ CI job is too slow a feedback loop for selector work.
   Truncate first (`db_grain` in pg_tests), and take "the same instant"
   from one clock read, not two.
 
+- **Companies** (S10a, companies.spec.ts): the editor is
+  `getByRole('dialog', { name: /New company|Edit company/ })`. Test ids:
+  `company-row` (holds a `link`, and `data-new` on the one just made),
+  `company-card`, `company-website`, `company-key-links`,
+  `company-body`, `same-domain` (the page), `same-domain-warning` (the
+  editor; always rendered, so assert `toBeEmpty()` / `toContainText`),
+  `no-company-matches`, `company-missing`. Every fixture's name holds
+  `e2e co` and `wipeCompanies` removes those for both identities before
+  and after each test: `GET /api/companies` takes no search text. The
+  list's filter is `getByRole('searchbox', { name: 'Filter companies' })`.
 - **The merge dialog is an `alertdialog`** named "Merge two people"
   (2026-11-20, S8c), not a `dialog`: `getByRole('dialog')` finds the
   person editor and not it. Two people who share an address can't be

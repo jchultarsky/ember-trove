@@ -13,7 +13,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{NodeId, PersonId};
+use crate::company::CompanyInput;
+use crate::id::{CompanyId, NodeId, PersonId};
 use crate::person::PersonInput;
 use crate::person_carry::CarryReport;
 
@@ -165,6 +166,246 @@ impl PersonFormDraft {
             addresses: pick(&typed.addresses, &read.addresses, &current.addresses),
             notes: pick(&typed.notes, &read.notes, &current.notes),
         }
+    }
+}
+
+/// Which company dialog a draft belongs to (S10a).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanyForm {
+    /// "New company" on the Companies page.
+    New,
+    /// "Edit company" on a company's page.
+    Edit(CompanyId),
+}
+
+impl CompanyForm {
+    /// Storage key of `subject`'s draft of this dialog. Under
+    /// [`FORM_DRAFT_PREFIX`], so logout wipes it and the startup sweep
+    /// expires it.
+    pub fn key(&self, subject: &str) -> String {
+        match self {
+            Self::New => format!("{FORM_DRAFT_PREFIX}{subject}:company:new"),
+            Self::Edit(c) => format!("{FORM_DRAFT_PREFIX}{subject}:company:{c}"),
+        }
+    }
+}
+
+/// What a company dialog held when the page went away. A company's
+/// contact details and key links: it never leaves the device, and is
+/// bounded like every other draft.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CompanyFormDraft {
+    pub company: CompanyInput,
+    /// The values the dialog opened with: for an edit, the saved company.
+    #[serde(default)]
+    pub base: CompanyInput,
+    /// Stamped by the storage layer (ms since the epoch).
+    #[serde(default)]
+    pub saved_at: Option<i64>,
+    /// The form was put onto a company changed elsewhere since
+    /// ([`Self::rebased_on`]); kept so a reload still says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rebased: bool,
+}
+
+impl CompanyFormDraft {
+    /// Parse a stored draft. Corrupt payloads are treated as "no draft".
+    pub fn parse(raw: &str) -> Option<Self> {
+        serde_json::from_str(raw).ok()
+    }
+
+    /// Whether the dialog holds anything beyond what it opened with.
+    pub fn is_dirty(&self) -> bool {
+        self.company != self.base
+    }
+
+    /// The fate of this draft now that the dialog would open with
+    /// `current` (the saved company for an edit, nothing for a new one).
+    pub fn recovery(&self, current: &CompanyInput) -> FormRecovery {
+        if self.company == *current {
+            return FormRecovery::Discard;
+        }
+        FormRecovery::Offer {
+            changed: self.base != *current,
+        }
+    }
+
+    /// What this draft holds, put onto the company as it is now: a field
+    /// the draft left as it found it takes the current value, a field it
+    /// changed keeps what was typed. A list counts as one field.
+    ///
+    /// The save carries the version the page read last, so a kept form
+    /// offered as it was read would pass the version check and write
+    /// every field back over a change made elsewhere (the lesson of
+    /// [`PersonFormDraft::rebased_on`]).
+    #[must_use]
+    pub fn rebased_on(&self, current: &CompanyInput) -> CompanyInput {
+        fn pick<T: PartialEq + Clone>(typed: &T, read: &T, now: &T) -> T {
+            if typed == read {
+                now.clone()
+            } else {
+                typed.clone()
+            }
+        }
+        let (t, r, n) = (&self.company, &self.base, current);
+        CompanyInput {
+            name: pick(&t.name, &r.name, &n.name),
+            legal_name: pick(&t.legal_name, &r.legal_name, &n.legal_name),
+            alternate_names: pick(&t.alternate_names, &r.alternate_names, &n.alternate_names),
+            website: pick(&t.website, &r.website, &n.website),
+            industry: pick(&t.industry, &r.industry, &n.industry),
+            description: pick(&t.description, &r.description, &n.description),
+            emails: pick(&t.emails, &r.emails, &n.emails),
+            phones: pick(&t.phones, &r.phones, &n.phones),
+            addresses: pick(&t.addresses, &r.addresses, &n.addresses),
+            time_zone: pick(&t.time_zone, &r.time_zone, &n.time_zone),
+            key_links: pick(&t.key_links, &r.key_links, &n.key_links),
+            body: pick(&t.body, &r.body, &n.body),
+        }
+    }
+}
+
+#[cfg(test)]
+mod company_tests {
+    use super::*;
+    use crate::company::KeyLink;
+    use crate::save_watch::{Sweep, is_draft_key, sweep};
+
+    fn named(n: &str) -> CompanyInput {
+        CompanyInput {
+            name: n.to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// Logout and the startup sweep find a company draft like any other,
+    /// and each dialog has its own, per account.
+    #[test]
+    fn a_company_draft_is_keyed_per_account_and_dialog_and_is_swept() {
+        let id = CompanyId(uuid::Uuid::from_u128(7));
+        let keys = [
+            CompanyForm::New.key("alice"),
+            CompanyForm::Edit(id).key("alice"),
+            CompanyForm::New.key("bob"),
+            PersonForm::New.key("alice"),
+        ];
+        for (i, a) in keys.iter().enumerate() {
+            assert!(is_draft_key(a), "{a}");
+            for b in &keys[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        // The sweep stamps an unstamped draft and keeps its fields.
+        let raw = serde_json::to_string(&CompanyFormDraft {
+            company: named("Acme"),
+            ..Default::default()
+        })
+        .expect("json");
+        let Sweep::Stamp(stamped) = sweep(&raw, 1_000) else {
+            panic!("an unstamped draft is stamped");
+        };
+        let back = CompanyFormDraft::parse(&stamped).expect("parses");
+        assert_eq!(back.company, named("Acme"));
+        assert_eq!(back.saved_at, Some(1_000));
+        assert!(CompanyFormDraft::parse("not json").is_none());
+    }
+
+    #[test]
+    fn a_clean_dialog_keeps_no_draft_and_a_saved_one_is_dropped() {
+        let clean = CompanyFormDraft {
+            company: named("Acme"),
+            base: named("Acme"),
+            ..Default::default()
+        };
+        assert!(!clean.is_dirty());
+        let typed = CompanyFormDraft {
+            company: named("Acme Ltd"),
+            base: named("Acme"),
+            ..Default::default()
+        };
+        assert!(typed.is_dirty());
+        // Saved after all: nothing to offer.
+        assert_eq!(typed.recovery(&named("Acme Ltd")), FormRecovery::Discard);
+        assert_eq!(
+            typed.recovery(&named("Acme")),
+            FormRecovery::Offer { changed: false }
+        );
+        assert_eq!(
+            typed.recovery(&named("Acme Corp")),
+            FormRecovery::Offer { changed: true }
+        );
+    }
+
+    /// A kept edit offered over a company changed elsewhere carries only
+    /// what was typed: the rest is as the company is now.
+    #[test]
+    fn a_draft_is_put_onto_the_company_as_it_is_now() {
+        let link = |label: &str| KeyLink {
+            label: label.into(),
+            url: "https://example.com".into(),
+        };
+        let read = CompanyInput {
+            industry: Some("Logistics".into()),
+            key_links: vec![link("Payroll")],
+            ..named("Acme")
+        };
+        // Only the description was typed.
+        let draft = CompanyFormDraft {
+            company: CompanyInput {
+                description: Some("Ships anvils.".into()),
+                ..read.clone()
+            },
+            base: read,
+            ..Default::default()
+        };
+        // Elsewhere: a new name, a second key link, the industry cleared.
+        let now = CompanyInput {
+            key_links: vec![link("Payroll"), link("Help desk")],
+            body: Some("Notes.".into()),
+            ..named("Acme Corp")
+        };
+        assert_eq!(
+            draft.rebased_on(&now),
+            CompanyInput {
+                description: Some("Ships anvils.".into()),
+                ..now.clone()
+            }
+        );
+        // A field typed here wins over the change, whole.
+        let both = CompanyFormDraft {
+            company: named("Acme Typed"),
+            base: named("Acme"),
+            ..Default::default()
+        };
+        assert_eq!(both.rebased_on(&now).name, "Acme Typed");
+        assert_eq!(both.rebased_on(&now).key_links, now.key_links);
+        // A list changed here and elsewhere is kept as typed, whole.
+        let list = CompanyFormDraft {
+            company: CompanyInput {
+                key_links: vec![link("Payroll"), link("Typed")],
+                ..named("Acme")
+            },
+            base: CompanyInput {
+                key_links: vec![link("Payroll")],
+                ..named("Acme")
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            list.rebased_on(&now).key_links,
+            vec![link("Payroll"), link("Typed")]
+        );
+        // All that was typed is what it holds now: nothing left to offer.
+        let same = CompanyFormDraft {
+            company: named("Acme Corp"),
+            base: named("Acme"),
+            ..Default::default()
+        };
+        let onto = CompanyInput {
+            name: "Acme Corp".into(),
+            ..Default::default()
+        };
+        assert_eq!(same.rebased_on(&onto), onto);
     }
 }
 

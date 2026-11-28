@@ -19,6 +19,11 @@ export type SeededTrove = {
   prefixed: { id: string; title: string };
   /** Nodes whose BODY mentions `word`, sorted before it by title. */
   mentions: { id: string; title: string }[];
+  /**
+   * A company named for the word (S10a). Companies are never search
+   * results or picker options, so specs on those see it doesn't leak in.
+   */
+  company: { id: string; name: string };
   cleanup: () => Promise<void>;
 };
 
@@ -60,12 +65,25 @@ export async function seedTrove(
   });
   expect(capture.ok()).toBeTruthy();
   const captureId = (await capture.json()).id as string;
+  const made = await request.post('/api/companies', {
+    data: {
+      name: `${word} Holdings`,
+      industry: 'Logistics',
+      website: `https://${word.toLowerCase()}.example`,
+      description: `${word}, the organisation.`,
+      body: `Notes on ${word}.`,
+    },
+  });
+  expect(made.ok()).toBeTruthy();
+  const company = (await made.json()) as { id: string; name: string };
   return {
     word,
     exact,
     prefixed,
     mentions,
+    company: { id: company.id, name: company.name },
     cleanup: async () => {
+      await request.delete(`/api/companies/${company.id}`);
       for (const id of ids) await request.delete(`/api/nodes/${id}`);
       await request.delete(`/api/captures/${captureId}`);
     },
