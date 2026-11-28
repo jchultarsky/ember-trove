@@ -1400,6 +1400,8 @@ async fn restore_companies(
         .await
         .map_err(|e| ApiError::Internal(format!("delete companies failed: {e}")))?;
     for c in companies {
+        // Cloned: the archive is borrowed, and what goes in is the
+        // filtered copy.
         repo::company::insert_restored_on(&mut *conn, &c.clone().restorable()).await?;
     }
     Ok(())

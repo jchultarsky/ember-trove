@@ -26,7 +26,7 @@ use crate::id::CompanyId;
 use crate::node_link::is_web_url;
 use crate::person::{
     ContactPoint, MAX_ADDRESS, MAX_CONTACT_POINTS, MAX_EMAIL, MAX_PHONE, PersonError,
-    contact_points, valid_email, valid_phone,
+    contact_points, storable, takes_no_space, valid_email, valid_phone,
 };
 
 /// Field limits, in characters. Mirrored by the CHECKs in migration 059.
@@ -292,9 +292,13 @@ fn optional_line(
 }
 
 /// A web address the app may put in an `href`, with a host to take a
-/// domain from, and no white space.
+/// domain from, no white space, and no character that takes no space on
+/// screen or turns the text round (the page shows the address as the
+/// link's words, and `…/\u{202e}gpj.exe` reads as something else).
 fn valid_web_address(url: &str) -> bool {
-    is_web_url(url) && !url.chars().any(char::is_whitespace) && domain_key(url).is_some()
+    is_web_url(url)
+        && !url.chars().any(|c| c.is_whitespace() || takes_no_space(c))
+        && domain_key(url).is_some()
 }
 
 /// A zone's name as people write one: `Europe/Berlin`, `UTC+2`, `CET`,
@@ -375,6 +379,7 @@ pub fn normalize(input: CompanyInput) -> Result<CompanyInput, CompanyError> {
 
     let body = match trimmed(input.body) {
         Some(b) => {
+            storable("the text", &b)?;
             too_long("the text", &b, MAX_BODY)?;
             Some(b)
         }
@@ -552,28 +557,29 @@ mod tests {
             "https://acme .example",
             "https://acme.example/a b",
             "//acme.example",
+            "https://:80",
+            "https://@",
+            "https://?x",
+            "https://...",
+            "https://acme.example\u{200b}",
+            "https://acme.example/\u{202e}gpj.exe",
+            "https://acme.example/\u{2066}x",
+            "https://acme.example/\u{a0}x",
+            "https://acme.example/a\tb",
         ] {
             let mut c = named("Acme");
             c.website = Some(bad.to_string());
-            // Leading white space is trimmed first, as for every field,
-            // so what is judged is what would be stored.
-            let stored_ok = is_web_url(bad.trim()) && !bad.trim().contains(' ');
-            assert_eq!(
-                normalize(c).is_ok(),
-                stored_ok && domain_key(bad).is_some(),
-                "website {bad:?}"
-            );
+            assert!(normalize(c).is_err(), "website {bad:?}");
             let mut c = named("Acme");
             c.key_links = vec![link("Portal", bad)];
-            assert_eq!(
-                normalize(c),
-                Err(CompanyError::InvalidKeyLink),
-                "key link {bad:?}"
-            );
+            assert!(normalize(c).is_err(), "key link {bad:?}");
         }
         let mut c = named("Acme");
         c.website = Some("javascript:alert(1)".into());
         assert_eq!(normalize(c), Err(CompanyError::InvalidWebsite));
+        let mut c = named("Acme");
+        c.key_links = vec![link("Portal", "javascript:alert(1)")];
+        assert_eq!(normalize(c), Err(CompanyError::InvalidKeyLink));
         // A label alone is not a link.
         let mut c = named("Acme");
         c.key_links = vec![link("Portal", "")];
@@ -651,6 +657,78 @@ mod tests {
             normalize(c),
             Err(CompanyError::Contact(PersonError::InvalidPhone))
         );
+    }
+
+    /// Postgres stores no NUL: without the check a save answered 500.
+    #[test]
+    fn a_nul_is_refused_wherever_text_spans_lines() {
+        let mut c = named("Acme");
+        c.body = Some("a\0b".into());
+        assert_eq!(
+            normalize(c),
+            Err(CompanyError::Contact(PersonError::Unstorable {
+                field: "the text"
+            }))
+        );
+        let mut c = named("Acme");
+        c.addresses = vec![point("hq", "1 Main\0St")];
+        assert!(matches!(
+            normalize(c),
+            Err(CompanyError::Contact(PersonError::Unstorable { .. }))
+        ));
+        // One-line fields refuse it as any control character.
+        assert!(normalize(named("Ac\0me")).is_err());
+    }
+
+    /// `domain_key` reads whatever was typed: it must answer, never
+    /// panic, and never answer a host with white space or a slash in it.
+    #[test]
+    fn the_domain_reader_answers_for_any_text() {
+        let pieces = [
+            "https://",
+            "http://",
+            "www.",
+            "é",
+            "ü",
+            "[",
+            "]",
+            ":",
+            "@",
+            "/",
+            "\\",
+            "?",
+            "#",
+            ".",
+            "a",
+            "80",
+            " ",
+            "\u{200b}",
+            "\u{1f600}",
+            "\0",
+            "%2F",
+        ];
+        // A fixed sequence, so a failure can be run again.
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize
+        };
+        for _ in 0..20_000 {
+            let text: String = (0..next() % 9)
+                .map(|_| pieces[next() % pieces.len()])
+                .collect();
+            if let Some(key) = domain_key(&text) {
+                assert!(
+                    !key.is_empty()
+                        && !key
+                            .chars()
+                            .any(|c| c.is_whitespace() || c.is_control() || "/\\?#@".contains(c)),
+                    "{text:?} gave {key:?}"
+                );
+            }
+        }
     }
 
     #[test]

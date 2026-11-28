@@ -438,9 +438,10 @@ cargo check && cargo clippy -- -D warnings
   later slices. **`people.company` is still a free-text line**: nothing
   here reads or rewrites it (S10b decides what it becomes).
 - **SECURITY: owner only, no admin bypass** (§14). `CompanyRepo` takes
-  the owner as `&str`, never an `Option`; every statement has
-  `owner_id = $n`; the routes pass `&claims.sub`, never `subject_scope`.
-  Only `list_all_on` (the backup) crosses accounts. A foreign id is the
+  the owner as `&str`, never an `Option`; every statement of the trait
+  but `list_all` has `owner_id = $n`; the routes pass `&claims.sub`,
+  never `subject_scope`. Only the backup and the restore cross accounts
+  (`list_all_on`, `insert_restored_on`, `restore_companies`' delete). A foreign id is the
   same 404, in the same words, as a missing one (`not_found()` names no
   id), and a 412 is told apart from a 404 only for the owner.
   `someone_elses_company_reads_exactly_like_a_missing_one_to_an_admin_too`
@@ -460,12 +461,29 @@ cargo check && cargo clippy -- -D warnings
   owner's companies as `CompanySummary` (no contact detail, key link or
   body) and the page filters them; the domain check is a POST with the
   website in its body. So an account holds at most `MAX_COMPANIES`
-  (checked in the insert; a bound on the list's answer, not a quota: two
-  creates at once can pass it by one).
+  (checked in the insert; a bound on the list's answer, not a quota:
+  creates made at once can each pass at the last place, and a restore
+  brings back what its archive holds).
 - **`PUT` requires `expected_updated_at`**, checked in the statement
-  that writes. There are no old tabs to excuse a save without one.
+  that writes. There are no old tabs to excuse a save without one. It
+  is compared exactly, at the database's microseconds: a client sends
+  back the `updated_at` it read, digit for digit.
+- **Text that spans lines refuses a NUL** (`person::storable`: a
+  company's body, an address, a person's notes). Postgres stores none,
+  and the save was a 500 (review of #368). A new multi-line field calls
+  it.
+- **A restore lands a company as the archive has it**, apart from the
+  addresses `Company::restorable` leaves out. One that breaks a CHECK
+  (only a hand-edited archive holds one) fails the restore, as a person
+  does; the error names the constraint, never the row. The domain
+  warning names at most 20 others (`SAME_DOMAIN_SHOWN`).
+- **Lock order**: the purge deletes an account's companies before its
+  nodes, and a restore replaces them last, as both already do with
+  captures and people. Nothing waits on a company but another write of
+  the same row, so the restore takes no table lock on `companies`.
 - **A website and every key link pass `is_web_url`**, with a host and no
-  white space (`normalize`). The page links them. A restore applies the
+  white space or character that takes no space on screen
+  (`valid_web_address`). The page links them. A restore applies the
   same through `Company::restorable`: an archive is a file someone can
   edit.
 - **A company's emails are not under the People identity rule** (§7.1

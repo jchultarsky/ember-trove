@@ -246,6 +246,8 @@ pub enum PersonError {
     ControlChar { field: &'static str },
     /// The same email address twice on one person ([`email_key`]).
     DuplicateEmail,
+    /// A multi-line field holds a NUL, which the database can't store.
+    Unstorable { field: &'static str },
 }
 
 impl std::fmt::Display for PersonError {
@@ -267,6 +269,9 @@ impl std::fmt::Display for PersonError {
             PersonError::ControlChar { field } => write!(f, "{field} must be a single line"),
             // Names no address: the message reaches a log.
             PersonError::DuplicateEmail => write!(f, "an email address is listed twice"),
+            PersonError::Unstorable { field } => {
+                write!(f, "{field} holds a character that can't be stored")
+            }
         }
     }
 }
@@ -330,9 +335,21 @@ fn optional_text(
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
     {
-        Some(v) => too_long(field, &v, max).map(|()| Some(v)),
+        Some(v) => storable(field, &v)
+            .and_then(|()| too_long(field, &v, max))
+            .map(|()| Some(v)),
         None => Ok(None),
     }
+}
+
+/// A multi-line text may hold line breaks, and never a NUL: Postgres
+/// stores none, in a text column or in JSON, and the refusal would be a
+/// 500 (found by the review of #368; notes and addresses had it too).
+pub(crate) fn storable(field: &'static str, value: &str) -> Result<(), PersonError> {
+    if value.contains('\0') {
+        return Err(PersonError::Unstorable { field });
+    }
+    Ok(())
 }
 
 /// Shared with [`crate::company`]: a Company's contact lists have a
@@ -356,6 +373,7 @@ pub(crate) fn contact_points(
         check_line(field, &label, MAX_LABEL)?;
         if field == "addresses" {
             // An address spans lines; it's freeform text, never parsed.
+            storable(field, &value)?;
             too_long(field, &value, max_value)?;
         } else {
             check_line(field, &value, max_value)?;
@@ -464,7 +482,14 @@ fn not_in_an_address(c: char) -> bool {
     matches!(
         c,
         '<' | '>' | '(' | ')' | '[' | ']' | ':' | ';' | ',' | '\\' | '"'
-    ) || matches!(
+    ) || takes_no_space(c)
+}
+
+/// Characters that take no space on screen, or turn the text's direction:
+/// a zero-width space from a web page, a byte-order mark, a direction
+/// override. Shared with [`crate::company`], for a web address.
+pub(crate) fn takes_no_space(c: char) -> bool {
+    matches!(
         c,
         // Soft hyphen; combining grapheme joiner; Arabic letter mark.
         '\u{00ad}' | '\u{034f}' | '\u{061c}'
@@ -740,6 +765,31 @@ pub fn autofill_token(field: PersonField) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+
+    /// Postgres stores no NUL: without the check a save answered 500.
+    #[test]
+    fn a_nul_in_notes_or_an_address_is_refused_not_stored() {
+        let mut p = PersonInput {
+            display_name: "Ada".into(),
+            ..PersonInput::default()
+        };
+        p.notes = Some("a\0b".into());
+        assert_eq!(
+            normalize(p.clone()),
+            Err(PersonError::Unstorable { field: "notes" })
+        );
+        p.notes = None;
+        p.addresses = vec![ContactPoint {
+            label: String::new(),
+            value: "1 Main\0St".into(),
+            preferred: false,
+        }];
+        assert_eq!(
+            normalize(p),
+            Err(PersonError::Unstorable { field: "addresses" })
+        );
+    }
+
     use super::*;
 
     const ALL_FIELDS: [PersonField; 5] = [

@@ -9363,8 +9363,10 @@ async fn a_company_comes_with_the_callers_others_at_its_domain() {
         "asked for the caller, by the website's domain, leaving itself out"
     );
 
-    // The stub says someone is at every domain, and a create still goes
-    // through: a shared domain refuses nothing.
+    // The route never asks who is at a domain before it writes (the stub
+    // would say "someone", for every domain): a create goes straight
+    // through. That no real save is refused for a domain is the Postgres
+    // test's to hold (`migration_059_…`: no unique rule).
     let (status, _) = company_call(
         fake_claims(),
         json_req(

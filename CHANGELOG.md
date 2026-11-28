@@ -18,10 +18,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   - The domain is a **warning**, never a refusal: a company's answer
     names your other companies whose website has the same host, and
     `POST /api/companies/same-domain` answers the same for a website as
-    typed. No save is refused for it.
+    typed (at most 20 are named). No save is refused for it.
   - A save carries the version it was made from (`expected_updated_at`,
-    required): from a page that is out of date it is a 412 and writes
-    nothing.
+    required, the `updated_at` as read, to the microsecond): from a page
+    that is out of date it is a 412 and writes nothing.
   - No page yet: that is the next change.
 - Migration 059 adds the `companies` table. It touches no person.
 
@@ -31,6 +31,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   of format 3 to 15 still restores; it holds no company, so the companies
   there now are left as they are, and the restore preview says so.
 - Deleting an account deletes its companies; the preview counts them.
+
+### Fixed
+- A person's notes or address holding a NUL character answered 500. It
+  is a 422 now, as for a company's text.
 
 ### Security
 - A company is its owner's alone: never shared, and the admin role does
