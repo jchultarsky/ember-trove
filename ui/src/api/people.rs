@@ -178,3 +178,39 @@ pub async fn update_node_person(
 pub async fn remove_node_person(node: NodeId, id: MembershipId) -> Result<(), UiError> {
     delete_empty(&format!("/nodes/{node}/people/{id}")).await
 }
+
+// ── Companies a person is linked to (S10b, #373) ─────────────────────────────
+
+/// The companies a person is linked to, with their title at each.
+pub async fn fetch_person_companies(
+    id: PersonId,
+) -> Result<Vec<common::company_link::PersonCompany>, UiError> {
+    get_json(&format!("/people/{id}/companies")).await
+}
+
+/// Every link of the caller's, for a list of people that shows where
+/// each one is.
+pub async fn fetch_company_links() -> Result<Vec<common::company_link::CompanyLink>, UiError> {
+    get_json("/people/company-links").await
+}
+
+/// Link a person to a company, or set the title of the link they have.
+/// Answers the person's links as they are now.
+pub async fn link_person_company(
+    person: PersonId,
+    company: common::id::CompanyId,
+    title: Option<String>,
+) -> Result<Vec<common::company_link::PersonCompany>, UiError> {
+    put_json(
+        &format!("/people/{person}/companies/{company}"),
+        &common::company_link::LinkInput { title },
+    )
+    .await
+}
+
+pub async fn unlink_person_company(
+    person: PersonId,
+    company: common::id::CompanyId,
+) -> Result<(), UiError> {
+    delete_empty(&format!("/people/{person}/companies/{company}")).await
+}

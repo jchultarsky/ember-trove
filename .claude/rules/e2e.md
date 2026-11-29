@@ -303,6 +303,20 @@ CI job is too slow a feedback loop for selector work.
   `e2e co` and `wipeCompanies` removes those for both identities before
   and after each test: `GET /api/companies` takes no search text. The
   list's filter is `getByRole('searchbox', { name: 'Filter companies' })`.
+- **People linked to Companies** (S10b, company_links.spec.ts): test
+  ids `person-companies`, `person-company-row`, `link-title`,
+  `no-person-companies`, `link-company-form`, `company-people`,
+  `company-person-row`, `line-suggestions`, `line-suggestion`. The
+  form's company chooser is a `<select>`:
+  `getByRole('combobox', { name: 'Company' })` and
+  `selectOption({ label })`. A suggestion's create button is named
+  "Create the company … and link N people" (its text is "Create
+  company"); a match's is "Link to <name>". Every fixture's name **and
+  line** holds `e2e lk`: a company made from a line is named as the
+  line, and a deleted company gives its name back to its people, so
+  `wipe` deletes people, then companies, then people again. Other
+  specs' people carry lines too: scope a suggestion with
+  `filter({ hasText: stamp })`.
 - **The person editor across a slow read or answer** (2026-11-28,
   person_editor.spec.ts): hold the page's re-read of a person with a
   `page.route` on the exact pathname `/api/people/{id}` (GET only,

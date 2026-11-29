@@ -505,10 +505,34 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     `render_markdown_plain` (sanitized; no wiki links, no mentions: a
     company is never shared, and its text names nobody).
   - Rows and the back control are `<a href>`. Delete is
-    `DeleteConfirmModal` without `details` (nothing hangs on a company
-    yet; when S10b links people, it gets counts).
+    `DeleteConfirmModal` with `details` since S10b: the people linked
+    to it.
   - The icon is `sidebar::COMPANIES_ICON` (`work`, already in the font
     subset).
+- **People linked to Companies** (S10b, #373; `company_links.rs`):
+  `PersonCompanies` (a person's page), `CompanyPeople` (a company's)
+  and `LineSuggestions` (the Companies page).
+  - **A link write applies at once** and is not part of the person
+    editor's draft (the task dependencies' precedent). After each one
+    the page reads the person again (`on_changed`): the link replaces
+    the typed line, so the card may have changed. The section sits
+    outside the card's `<Suspense>` so that read does not unmount it.
+  - A put answers the person's links: the list is set from that answer,
+    not read again.
+  - **Nothing typed in a URL**: the companies to choose from are the
+    whole list (`fetch_companies`), filtered in the page to those not
+    linked; a line is posted in a body (`link_company_line`).
+  - `LineSuggestions` is a secondary read: loading, failed or empty, the
+    section is not there. After a press it reads again whatever the
+    answer (a refused line may be gone), and tells the page
+    (`on_linked`) so the registry shows a company just made.
+  - One write at a time per section (`busy`); a commit button is
+    `aria-disabled` while it runs, never `disabled`.
+  - The words shared with a test are in `common::company_link` (`who`,
+    `delete_losses`, `delete_note`). The company's delete passes them to
+    `DeleteConfirmModal` as `details`, from the page's own read of the
+    company: Delete is off until that read is on screen.
+  - A company's name and a title are text. Rows are `<a href>`.
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.

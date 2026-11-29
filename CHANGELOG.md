@@ -7,8 +7,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **People are linked to Companies** (S10b, #373; ONTOLOGY §8.1): the
-  data and the API. The page follows.
+- **People are linked to Companies** (S10b, #373; ONTOLOGY §8.1).
+  - A person's page has a **Companies** section: link them to one of
+    your companies with their title there, change the title, remove the
+    link. A company's page has a **People** section. The People list
+    shows where each person is.
+  - **Companies** shows **From your People**: the company names you
+    typed on people, each with who carries it. One press links everyone
+    on a line to your company of that name, or makes the company and
+    links them.
+  - Deleting a company says how many people are linked to it, and that
+    they keep its name as text.
   - A person is linked to any number of your companies, each link with
     the title they have there. `GET /people/{id}/companies`,
     `PUT` and `DELETE /people/{id}/companies/{company_id}`,

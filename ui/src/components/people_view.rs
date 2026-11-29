@@ -1645,6 +1645,12 @@ pub fn PeopleView() -> impl IntoView {
         let q = query.get();
         async move { crate::api::fetch_people(Some(&q)).await }
     });
+    // S10b: where each person is linked. A secondary read: without it a
+    // row shows the typed line alone.
+    let links = LocalResource::new(move || {
+        version.track();
+        crate::api::fetch_company_links()
+    });
     let editor_open = RwSignal::new(false);
     // The row to highlight briefly: the person just created.
     let highlight = RwSignal::new(None::<PersonId>);
@@ -1695,17 +1701,28 @@ pub fn PeopleView() -> impl IntoView {
                             <EmptyState icon="group" message="No people yet."
                                 hint="People you add here can be placed on any node." />
                         }.into_any(),
-                        Ok(list) => view! {
-                            <ul class="divide-y divide-stone-100 dark:divide-stone-800 rounded-lg border border-stone-200 dark:border-stone-800">
-                                {list.into_iter().map(|p| {
-                                    let id = p.id;
-                                    view! {
-                                        <PersonRow person=p
-                                            highlighted=Signal::derive(move || highlight.get() == Some(id)) />
-                                    }
-                                }).collect_view()}
-                            </ul>
-                        }.into_any(),
+                        Ok(list) => {
+                            let links = links.get().and_then(Result::ok).unwrap_or_default();
+                            view! {
+                                <ul class="divide-y divide-stone-100 dark:divide-stone-800 rounded-lg border border-stone-200 dark:border-stone-800">
+                                    {list.into_iter().map(|p| {
+                                        let id = p.id;
+                                        let at: Vec<String> = links
+                                            .iter()
+                                            .filter(|l| l.person_id == id)
+                                            .map(|l| match &l.title {
+                                                Some(title) => format!("{title}, {}", l.company.name),
+                                                None => l.company.name.clone(),
+                                            })
+                                            .collect();
+                                        view! {
+                                            <PersonRow person=p linked=at
+                                                highlighted=Signal::derive(move || highlight.get() == Some(id)) />
+                                        }
+                                    }).collect_view()}
+                                </ul>
+                            }.into_any()
+                        }
                         Err(e) => view! { <p class="text-sm text-red-500">{format!("Error: {e}")}</p> }.into_any(),
                     })}
                 </Transition>
@@ -1717,6 +1734,8 @@ pub fn PeopleView() -> impl IntoView {
 #[component]
 fn PersonRow(
     person: Person,
+    /// The companies they are linked to (S10b), each with their title.
+    linked: Vec<String>,
     /// Just created: tinted for a moment and scrolled into view.
     #[prop(into)]
     highlighted: Signal<bool>,
@@ -1726,6 +1745,7 @@ fn PersonRow(
     let subtitle = [person.position.clone(), person.company.clone()]
         .into_iter()
         .flatten()
+        .chain(linked)
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
     let email = primary(&person.emails).cloned();
@@ -1909,6 +1929,14 @@ fn PersonView(id: PersonId) -> impl IntoView {
                         })}
                     </Suspense>
                 </section>
+                // S10b: the companies they are linked to. Outside the
+                // card's Suspense: a change here reads the person again
+                // (their typed line may have become a link), and this
+                // section must stay mounted through that.
+                <crate::components::company_links::PersonCompanies id=id
+                    on_changed=Callback::new(move |()| {
+                        version.try_update(|v| *v += 1);
+                    }) />
                 <MentionedIn mentioned=mentioned
                     on_retry=Callback::new(move |()| version.update(|n| *n += 1)) />
             </div>
