@@ -417,15 +417,29 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   `stale_save_message`: it says to reload, and promises a kept draft
   only when `try_keep()` stored one. Any other write of a person from
   the browser sends its version the same way.
-  - **The version is read when Save is pressed, so it proves nothing
-    about the form.** A form that was set aside and comes back (a kept
-    draft, Undo, back from the merge dialog) may have been read before
-    the person changed, and would pass the check and write the old
-    values back. Every such path goes through
+  - **The version travels with the form's values** (`read_at`, set by
+    `stamp()`), never read when Save is pressed (2026-11-28; the company
+    editor does the same). `stamp()` is called wherever the form is
+    filled from `initial` or put onto it: a fresh opening, the restore
+    effect, `put_back`. Read at Save it was the page's newest version,
+    and a form put back while the page was still reading the person
+    again (Undo right after a merge) passed the check and wrote its
+    older values over the merge. A new place that loads the form calls
+    `stamp()` beside the load.
+  - A form that was set aside and comes back (a kept draft, Undo, back
+    from the merge dialog) may have been read before the person
+    changed. Every such path goes through
     `PersonFormDraft::rebased_on` (`put_back`, and the restore effect):
     only what was typed, on the person as they are now, with the
     `CHANGED_SINCE` notice (`rebased` keeps it across a reload). A new
     way to bring a form back does the same.
+  - **An Undo acts only while its dialog is closed**
+    (`open == Some(false)`): pressed after the dialog was opened again,
+    it loaded over the form in use. And **a save that succeeds clears
+    its draft key itself**, and calls `on_saved.try_run`: the page may
+    have been left while the request was on its way, and then no
+    closing drops the draft the unmount kept (and `run` on the page's
+    disposed callback panicked).
   - After a 412 the merge dialog ignores Merge for `SETTLE_MS`: a
     second press meant for the old plan must not confirm the new one.
 - **Companies** (S10a, #368; `companies_view.rs`): the registry, a

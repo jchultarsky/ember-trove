@@ -445,6 +445,16 @@ pub fn PersonEditor(
     let baseline = StoredValue::new(PersonInput::default());
     // Set by Undo, so reopening keeps the restored values.
     let restoring = StoredValue::new(false);
+    // The version the form's values were read at: taken with them, each
+    // time the form is filled from `initial` or put onto it, never when
+    // Save is pressed. Read at Save, it is the page's newest version, and
+    // a form put back while the page was still reading the person again
+    // (an Undo right after a merge) passed the check and wrote its older
+    // values over the change.
+    let read_at = StoredValue::new(None::<chrono::DateTime<chrono::Utc>>);
+    let stamp = move || {
+        read_at.try_set_value(based_on.and_then(|v| v.try_get_untracked().flatten()));
+    };
     // The merge dialog is standing in for this editor (S8c): that one
     // closing keeps the draft, so a reload with the merge dialog up still
     // has what was typed.
@@ -721,6 +731,7 @@ pub fn PersonEditor(
                 };
                 draft.load(over.person);
                 baseline.set_value(base);
+                stamp();
                 carried.set(Some(Carried {
                     source_fp,
                     report,
@@ -743,6 +754,7 @@ pub fn PersonEditor(
             FormRecovery::Offer { changed } => {
                 draft.load(d.person);
                 baseline.set_value(d.base);
+                stamp();
                 if let Some(m) = membership {
                     m.role.set(d.role);
                     m.note.set(d.note);
@@ -795,6 +807,7 @@ pub fn PersonEditor(
             } else {
                 draft.load(initial.get_untracked());
                 baseline.set_value(draft.read());
+                stamp();
                 if let Some(m) = membership {
                     m.clear();
                 }
@@ -822,19 +835,35 @@ pub fn PersonEditor(
             focus_flagged();
             return;
         }
+        // The version the form's values were read at, not the page's
+        // newest. A page that passes one always has it by the time a form
+        // is filled; without it the save would go unchecked.
+        let version = read_at.get_value();
+        if matches!(target, EditorTarget::Existing(_)) && based_on.is_some() && version.is_none() {
+            error.set(Some(
+                "Not saved: the person has not finished loading. Try again.".to_string(),
+            ));
+            return;
+        }
         saving.set(true);
         let was_carried = carried.get_untracked();
+        let key = draft_key.get_value();
         wasm_bindgen_futures::spawn_local(async move {
             let result = match target {
                 EditorTarget::New => crate::api::create_person(&input).await,
-                EditorTarget::Existing(id) => {
-                    let version = based_on.and_then(|v| v.try_get_untracked().flatten());
-                    crate::api::update_person(id, &input, version).await
-                }
+                EditorTarget::Existing(id) => crate::api::update_person(id, &input, version).await,
             };
             saving.try_set(false);
             match result {
                 Ok(SavePerson::Saved(p)) => {
+                    // Saved: this dialog's draft goes, even when the page
+                    // was left while the request was on its way. The
+                    // unmount kept one then, and with the signals gone no
+                    // closing drops it: the next visit offered the saved
+                    // person again as a new one.
+                    if let Some(key) = &key {
+                        crate::draft::clear_form_draft(key);
+                    }
                     // S8b: what was typed for a new person is on this one
                     // now, so that dialog's draft goes: only now, and only
                     // if it still holds what was carried.
@@ -844,7 +873,8 @@ pub fn PersonEditor(
                         crate::draft::clear_person_draft_if(&source, c.source_fp);
                     }
                     open.try_set(false);
-                    on_saved.run(p);
+                    // The page may be gone, and its callback with it.
+                    on_saved.try_run(p);
                 }
                 // Refused: an address here is someone else's (§7.1).
                 Ok(SavePerson::Collides(w)) => {
@@ -981,6 +1011,7 @@ pub fn PersonEditor(
             (EditorTarget::Existing(_), Some(now)) if now != read => now,
             _ => {
                 draft.load(typed);
+                stamp();
                 return false;
             }
         };
@@ -992,6 +1023,7 @@ pub fn PersonEditor(
         .rebased_on(&now);
         draft.load(rebased);
         baseline.try_set_value(now);
+        stamp();
         true
     };
 
@@ -1060,6 +1092,12 @@ pub fn PersonEditor(
             push_undo_toast(
                 "Changes discarded",
                 std::sync::Arc::new(move || {
+                    // The page may have been left meanwhile, or the dialog
+                    // opened again: an Undo then loaded over the form in
+                    // use.
+                    if open.try_get_untracked() != Some(false) {
+                        return;
+                    }
                     // Never two dialogs: a merge dialog that is open goes
                     // first, and one that is saving is not interrupted.
                     if let Some(merge) = merge_dialog {
