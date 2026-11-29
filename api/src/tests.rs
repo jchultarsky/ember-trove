@@ -1897,6 +1897,8 @@ impl crate::repo::person::PersonRepo for StubPersonRepo {
             moved: 0,
             joined: Vec::new(),
             mentioned_in: 0,
+            companies_moved: 0,
+            companies_joined: Vec::new(),
             refusals: planned.refusals,
             token: STUB_MERGE_TOKEN.into(),
         })
@@ -2440,6 +2442,7 @@ fn test_state() -> AppState {
         data_health: Arc::new(StubDataHealthRepo::default()),
         people: Arc::new(StubPersonRepo),
         companies: Arc::new(StubCompanyRepo),
+        company_links: Arc::new(StubCompanyLinkRepo),
         mentions: Arc::new(StubMentionRepo),
         briefs: Arc::new(StubBriefRepo),
         focus: Arc::new(StubFocusRepo),
@@ -9426,5 +9429,358 @@ async fn the_domain_check_reads_a_typed_website_from_the_body_for_the_caller() {
         )
         .await;
         assert_eq!((status, body), (StatusCode::OK, serde_json::json!([])));
+    }
+}
+
+// ── People's links to companies (S10b, #373) ─────────────────────────────────
+
+/// As the real repo's `owner_id = $caller`: a person is the caller's only
+/// if the stub people say so, and a company by the companies' own rule.
+/// Everything it answers says which owner the route asked for.
+struct StubCompanyLinkRepo;
+
+fn stub_link_person(owner: &str, person: common::id::PersonId) -> Result<(), EmberTroveError> {
+    if owner == "test-sub" && matches!(person.0.as_u128(), AZ_PERSON | AZ_SECOND_PERSON) {
+        Ok(())
+    } else {
+        Err(EmberTroveError::NotFound("person not found".to_string()))
+    }
+}
+
+fn stub_person_company(owner: &str, title: Option<&str>) -> common::company_link::PersonCompany {
+    common::company_link::PersonCompany {
+        company: common::company::CompanyRef {
+            id: common::id::CompanyId(Uuid::from_u128(1)),
+            name: format!("{owner}'s company"),
+        },
+        title: title.map(str::to_string),
+    }
+}
+
+#[async_trait]
+impl crate::repo::company_link::CompanyLinkRepo for StubCompanyLinkRepo {
+    async fn for_person(
+        &self,
+        owner: &str,
+        person: common::id::PersonId,
+    ) -> Result<Vec<common::company_link::PersonCompany>, EmberTroveError> {
+        stub_link_person(owner, person)?;
+        Ok(vec![stub_person_company(owner, None)])
+    }
+    async fn for_company(
+        &self,
+        owner: &str,
+        company: common::id::CompanyId,
+    ) -> Result<Vec<common::company_link::CompanyPerson>, EmberTroveError> {
+        assert!(
+            stub_company_owned(company, owner).is_ok(),
+            "asked for the people of a company that is not the caller's"
+        );
+        Ok(vec![common::company_link::CompanyPerson {
+            person: common::company_link::PersonName {
+                id: common::id::PersonId(Uuid::from_u128(AZ_PERSON)),
+                display_name: format!("{owner}'s person"),
+            },
+            title: None,
+        }])
+    }
+    async fn all(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<common::company_link::CompanyLink>, EmberTroveError> {
+        Ok(vec![common::company_link::CompanyLink {
+            person_id: common::id::PersonId(Uuid::from_u128(AZ_PERSON)),
+            company: stub_person_company(owner, None).company,
+            title: None,
+        }])
+    }
+    async fn put(
+        &self,
+        owner: &str,
+        person: common::id::PersonId,
+        company: common::id::CompanyId,
+        title: Option<&str>,
+    ) -> Result<Vec<common::company_link::PersonCompany>, EmberTroveError> {
+        assert!(
+            title.is_none_or(|t| t == t.trim() && !t.is_empty() && !t.contains('\n')),
+            "a title reached the repo untidied"
+        );
+        stub_link_person(owner, person)?;
+        stub_company_owned(company, owner)?;
+        Ok(vec![stub_person_company(owner, title)])
+    }
+    async fn remove(
+        &self,
+        owner: &str,
+        person: common::id::PersonId,
+        company: common::id::CompanyId,
+    ) -> Result<(), EmberTroveError> {
+        let none = |_| EmberTroveError::NotFound("link not found".to_string());
+        stub_link_person(owner, person).map_err(none)?;
+        stub_company_owned(company, owner).map_err(none)
+    }
+    async fn suggestions(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<common::company_link::LineSuggestion>, EmberTroveError> {
+        Ok(vec![common::company_link::LineSuggestion {
+            line: format!("{owner}'s line"),
+            people: vec![],
+            matches: vec![],
+        }])
+    }
+    async fn link_line(
+        &self,
+        owner: &str,
+        line: &str,
+        company: Option<common::id::CompanyId>,
+    ) -> Result<common::company_link::LinkedLine, EmberTroveError> {
+        assert_eq!(line, line.trim(), "a line reached the repo untrimmed");
+        if let Some(id) = company {
+            stub_company_owned(id, owner)?;
+        }
+        Ok(common::company_link::LinkedLine {
+            company: common::company::CompanyRef {
+                id: company.unwrap_or(common::id::CompanyId(Uuid::from_u128(7))),
+                name: format!("{owner}: {line}"),
+            },
+            linked: 3,
+        })
+    }
+    /// The backup's read. No route may reach it.
+    async fn list_all(&self) -> Result<Vec<common::company_link::LinkRecord>, EmberTroveError> {
+        unimplemented!("a route asked for every account's company links")
+    }
+}
+
+/// One request through the people router as `claims`.
+async fn link_call(
+    claims: common::auth::AuthClaims,
+    req: Request<Body>,
+) -> (StatusCode, serde_json::Value) {
+    let resp = Router::new()
+        .nest("/people", crate::routes::people::router())
+        .layer(axum::Extension(claims))
+        .with_state(test_state())
+        .oneshot(req)
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or_default())
+}
+
+fn link_path(person: u128, company: u128) -> String {
+    format!(
+        "/people/{}/companies/{}",
+        Uuid::from_u128(person),
+        Uuid::from_u128(company)
+    )
+}
+
+#[tokio::test]
+async fn company_link_routes_registered() {
+    let (p, c) = (Uuid::new_v4(), Uuid::new_v4());
+    assert_route_registered("GET", "/people/company-links").await;
+    assert_route_registered("GET", &format!("/people/{p}/companies")).await;
+    assert_route_registered("PUT", &format!("/people/{p}/companies/{c}")).await;
+    assert_route_registered("DELETE", &format!("/people/{p}/companies/{c}")).await;
+    assert_route_registered("GET", "/companies/suggestions").await;
+    assert_route_registered("POST", "/companies/link-line").await;
+}
+
+/// SECURITY (ONTOLOGY §14): both ends of a link are the caller's own, and
+/// the admin role is no exception. A person or a company of another
+/// account answers exactly as a missing one does, on every link route:
+/// same status, same body, and the body names no id.
+#[tokio::test]
+async fn a_link_to_someone_elses_person_or_company_reads_like_a_missing_one() {
+    const OTHERS_PERSON: u128 = 0xa2_0e77;
+    for claims in [fake_claims, admin_claims] {
+        let calls: [fn(u128, u128) -> Request<Body>; 2] = [
+            |p, c| {
+                json_req(
+                    "PUT",
+                    &link_path(p, c),
+                    serde_json::json!({ "title": "CTO" }),
+                )
+            },
+            |p, c| {
+                Request::delete(link_path(p, c))
+                    .body(Body::empty())
+                    .unwrap()
+            },
+        ];
+        for call in calls {
+            let ok = link_call(claims(), call(AZ_PERSON, 1)).await;
+            assert!(ok.0.is_success(), "{ok:?}");
+            // The company: foreign and missing alike.
+            let foreign = link_call(claims(), call(AZ_PERSON, AZ_OTHERS_COMPANY)).await;
+            let missing = link_call(claims(), call(AZ_PERSON, AZ_MISSING)).await;
+            assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+            assert_eq!(foreign, missing, "a foreign company is told apart");
+            // The person: foreign and missing alike.
+            let foreign = link_call(claims(), call(OTHERS_PERSON, 1)).await;
+            let missing = link_call(claims(), call(AZ_MISSING, 1)).await;
+            assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+            assert_eq!(foreign, missing, "a foreign person is told apart");
+            for id in ["a20e77", "a20d01", "a2dead"] {
+                assert!(
+                    !foreign.1.to_string().contains(id),
+                    "the refusal names an id: {}",
+                    foreign.1
+                );
+            }
+        }
+        // A person's links: a foreign person is a 404, not an empty list.
+        let path = |p: u128| format!("/people/{}/companies", Uuid::from_u128(p));
+        let get = |p: u128| Request::get(path(p)).body(Body::empty()).unwrap();
+        let (status, mine) = link_call(claims(), get(AZ_PERSON)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            mine[0]["company"]["name"],
+            serde_json::json!("test-sub's company"),
+            "read for the caller, not for everyone"
+        );
+        let foreign = link_call(claims(), get(OTHERS_PERSON)).await;
+        let missing = link_call(claims(), get(AZ_MISSING)).await;
+        assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+        assert_eq!(foreign, missing);
+    }
+}
+
+/// A title is tidied before the repo sees it (the stub panics otherwise),
+/// and a bad one is refused from the request alone: the same 422 for
+/// someone else's person, saying nothing about them, and quoting nothing.
+#[tokio::test]
+async fn a_links_title_is_checked_before_anything_is_looked_up() {
+    let (status, body) = link_call(
+        fake_claims(),
+        json_req(
+            "PUT",
+            &link_path(AZ_PERSON, 1),
+            serde_json::json!({ "title": "  Head of Engines  " }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body[0]["title"], serde_json::json!("Head of Engines"));
+    // A blank title is none, and no title at all is accepted.
+    for body in [serde_json::json!({ "title": "   " }), serde_json::json!({})] {
+        let (status, answer) = link_call(
+            fake_claims(),
+            json_req("PUT", &link_path(AZ_PERSON, 1), body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(answer[0]["title"], serde_json::Value::Null);
+    }
+    for bad in ["secret\nsecond line", &"x".repeat(201)] {
+        for person in [AZ_PERSON, 0xa2_0e77] {
+            let (status, body) = link_call(
+                fake_claims(),
+                json_req(
+                    "PUT",
+                    &link_path(person, 1),
+                    serde_json::json!({ "title": bad }),
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{person:x}");
+            assert!(!body.to_string().contains("secret"), "{body}");
+        }
+    }
+}
+
+/// The reverse view and the suggestions are the caller's own, for an
+/// admin too; and a line is linked for the caller, from a body.
+#[tokio::test]
+async fn a_companys_people_and_the_suggestions_are_read_for_the_caller() {
+    for claims in [fake_claims, admin_claims] {
+        let (status, viewed) = company_call(
+            claims(),
+            Request::get(company_path(1)).body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            viewed["people"][0]["person"]["display_name"],
+            serde_json::json!("test-sub's person")
+        );
+        // Someone else's company: a 404 before its people are asked for
+        // (the stub panics if they are).
+        let (status, _) = company_call(
+            claims(),
+            Request::get(company_path(AZ_OTHERS_COMPANY))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, list) = company_call(
+            claims(),
+            Request::get("/companies/suggestions")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list[0]["line"], serde_json::json!("test-sub's line"));
+
+        let (status, links) = link_call(
+            claims(),
+            Request::get("/people/company-links")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            links[0]["company"]["name"],
+            serde_json::json!("test-sub's company")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_line_is_linked_for_the_caller_and_checked_from_the_request_alone() {
+    let post = |body: serde_json::Value| json_req("POST", "/companies/link-line", body);
+    let (status, body) = company_call(
+        fake_claims(),
+        post(serde_json::json!({ "line": "  Analytical Engines " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["company"]["name"],
+        serde_json::json!("test-sub: Analytical Engines")
+    );
+    assert_eq!(body["linked"], serde_json::json!(3));
+
+    // To a company of the caller's; someone else's is a missing one.
+    let to = |id: u128| post(serde_json::json!({ "line": "Acme", "company": Uuid::from_u128(id) }));
+    assert_eq!(company_call(fake_claims(), to(1)).await.0, StatusCode::OK);
+    for claims in [fake_claims, admin_claims] {
+        let foreign = company_call(claims(), to(AZ_OTHERS_COMPANY)).await;
+        let missing = company_call(claims(), to(AZ_MISSING)).await;
+        assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+        assert_eq!(foreign, missing);
+    }
+
+    // A blank or overlong line is a 422 whatever the company, and the
+    // refusal quotes none of it.
+    for line in ["   ".to_string(), "secret".repeat(40)] {
+        for company in [1, AZ_OTHERS_COMPANY] {
+            let (status, body) = company_call(
+                fake_claims(),
+                post(serde_json::json!({ "line": line, "company": Uuid::from_u128(company) })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{company:x}");
+            assert!(!body.to_string().contains("secret"), "{body}");
+        }
     }
 }

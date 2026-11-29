@@ -193,6 +193,7 @@ async fn main() -> anyhow::Result<()> {
         permissions: Arc::new(PgPermissionRepo::new(pool.clone())),
         people: Arc::new(repo::person::PgPersonRepo::new(pool.clone())),
         companies: Arc::new(repo::company::PgCompanyRepo::new(pool.clone())),
+        company_links: Arc::new(repo::company_link::PgCompanyLinkRepo::new(pool.clone())),
         mentions: Arc::new(repo::mention::PgMentionRepo::new(pool.clone())),
         briefs: Arc::new(repo::brief::PgBriefRepo::new(pool.clone())),
         focus: Arc::new(repo::project_focus::PgFocusRepo::new(pool.clone())),

@@ -412,10 +412,15 @@ details.
 |--------|------|-------------|
 | GET | `/api/companies` | The caller's companies, by name, as cards (id, names, industry, website, description). Owner only: no sharing, no admin access. Takes no search text |
 | POST | `/api/companies` | Create. Only `name` is required; `website` and each key link's `url` must start with `http://` or `https://` (**422** otherwise). Never refused for its domain |
-| GET | `/api/companies/{id}` | `{ company, same_domain }`: the company, and the caller's other companies whose website has the same host (a warning only). Another account's company is a **404** |
-| PUT / DELETE | `/api/companies/{id}` | Replace or delete. PUT requires `expected_updated_at` (the `updated_at` as read, exactly): if the company changed since, **412** and nothing is written |
+| GET | `/api/companies/{id}` | `{ company, same_domain, people }`: the company, the caller's other companies whose website has the same host (a warning only), and the caller's people linked to it. Another account's company is a **404** |
+| PUT / DELETE | `/api/companies/{id}` | Replace or delete. PUT requires `expected_updated_at` (the `updated_at` as read, exactly): if the company changed since, **412** and nothing is written. DELETE gives the company's name back, as their company line, to each linked person who has none |
 | POST | `/api/companies/same-domain` | Body `{ website, exclude? }`: the caller's companies at that website's host (at most 20), for a warning before a save |
-| GET | `/api/people?q=` | The caller's people; `q` searches name, company, email and phone |
+| GET | `/api/companies/suggestions` | The company lines typed on the caller's people: each line, who carries it, and the caller's companies of that name. A read: nothing is made |
+| POST | `/api/companies/link-line` | Body `{ line, company? }`: link everyone who carries the line to that company (absent: a new one named as the line) and take the line off them. **422** when nobody carries it |
+| GET | `/api/people/company-links` | Every link of the caller's (`person_id`, `company`, `title`) |
+| GET | `/api/people/{id}/companies` | The companies a person is linked to, with their title at each |
+| PUT / DELETE | `/api/people/{id}/companies/{company_id}` | Link them (body `{ title? }`), or set the link's title; unlink. At most 20 companies a person. A person or company of another account is a **404** |
+| GET | `/api/people?q=` | The caller's people; `q` searches name, company (the line, or a linked company's name), email and phone |
 | POST | `/api/people` | Create. An email address that another of the caller's people already lists refuses it: **409** with `matches` (those people: id, name, their spelling of the address). The same address twice on one person is **422**. "The same address" ignores the spaces around it and ASCII case. `?confirm=true` no longer saves anyway |
 | GET / PUT / DELETE | `/api/people/{id}` | Read, replace or delete one of the caller's people (deleting removes their memberships). PUT takes an optional `expected_updated_at` (the person's `updated_at` as read): if the person has changed since, **412** and nothing is written. PUT answers the same **409** for an address *added* that another of the caller's people lists; one the person already had never refuses it |
 | GET | `/api/people/{id}/usages` | "Used in": the nodes a person appears on, with their role |

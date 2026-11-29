@@ -133,6 +133,10 @@ pub struct ViewedCompany {
     pub company: Company,
     #[serde(default)]
     pub same_domain: Vec<CompanyRef>,
+    /// The caller's people linked to it, by name (S10b): the reverse view
+    /// of a person's links. Also what a delete's confirmation counts.
+    #[serde(default)]
+    pub people: Vec<crate::company_link::CompanyPerson>,
 }
 
 /// Create a company, or the fields of a replace (PUT). Only the name is

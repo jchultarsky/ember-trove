@@ -5,6 +5,16 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-11-28)
 
+- **In progress: S10b, People linked to Companies** (#373; owner
+  decisions 2026-11-29: account numbers split off into their own slice,
+  several companies per person with a title per link, the link replaces
+  the text line, deleting a company puts its name back as text). PR 1:
+  migration 060 (`person_companies`, both ends of one owner by composite
+  foreign keys), `common::company_link`, `repo/company_link.rs`, the
+  routes, the merge tool, backup format 17. PR 2: the page. Rules:
+  "People linked to Companies" in `.claude/rules/api.md`. A release
+  needs the VM snapshot first (migration). **After it:** account
+  numbers (encryption, the key, backups: owner decisions), then S11a.
 - **v3.35.0 shipped: S10a, the Company entity** (#368, PRs #369 and
   #370; ONTOLOGY §8, §14; owner decisions of 2026-11-28: the core
   record, backups hold a company in full, the domain warning is keyed

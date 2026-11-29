@@ -43,6 +43,9 @@ pub trait CompanyRepo: Send + Sync {
         input: &CompanyInput,
         expected: DateTime<Utc>,
     ) -> Result<Company, EmberTroveError>;
+    /// Deletes it and its links. Each person linked to it who has no
+    /// company line gets its name back as one (S10b). `AlreadyExists`
+    /// (409) when a lock is not had in time: try again.
     async fn delete(&self, owner: &str, id: CompanyId) -> Result<(), EmberTroveError>;
     /// The owner's companies whose website has the domain `key`
     /// (`common::company::domain_key`), without `exclude`. For the
@@ -336,15 +339,69 @@ impl CompanyRepo for PgCompanyRepo {
     }
 
     async fn delete(&self, owner: &str, id: CompanyId) -> Result<(), EmberTroveError> {
-        let done = sqlx::query("DELETE FROM companies WHERE id = $1 AND owner_id = $2")
+        use super::company_link::{begin_write, lock_people_table, write_failed};
+        const WHAT: &str = "delete company";
+        // S10b: the people linked to it get its name back as their
+        // company line, where they have none (owner decision,
+        // 2026-11-29), so that deleting a company does not lose who was
+        // there. The lock order is `repo::company_link`'s: the keys, the
+        // company's row, then the people, in id order.
+        //
+        // READ COMMITTED (the pool's default): `people` is written.
+        let mut tx = self.pool.begin().await.map_err(write_failed(WHAT))?;
+        begin_write(&mut tx, owner, WHAT).await?;
+        // Held for the whole delete: a link made meanwhile waits for it
+        // (`hold_company`) and then finds no company.
+        let name: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM companies WHERE id = $1 AND owner_id = $2 FOR UPDATE",
+        )
+        .bind(id.0)
+        .bind(owner)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(write_failed(WHAT))?;
+        let Some(name) = name else {
+            return Err(not_found());
+        };
+        lock_people_table(&mut tx, WHAT).await?;
+        // Every person it is linked to, held in id order before any is
+        // written (`.claude/rules/api.md`: a transaction that writes
+        // several people).
+        sqlx::query(
+            "SELECT 1 FROM people p \
+             WHERE p.owner_id = $2 \
+               AND EXISTS (SELECT 1 FROM person_companies l \
+                           WHERE l.person_id = p.id AND l.company_id = $1) \
+             ORDER BY p.id FOR UPDATE OF p",
+        )
+        .bind(id.0)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await
+        .map_err(write_failed(WHAT))?;
+        // The name, and their title there where they have no position.
+        // A person who has a line of their own keeps it.
+        sqlx::query(
+            "UPDATE people p SET company = $3, \
+                    position = COALESCE(NULLIF(btrim(p.position), ''), l.title) \
+             FROM person_companies l \
+             WHERE l.person_id = p.id AND l.company_id = $1 AND p.owner_id = $2 \
+               AND NULLIF(btrim(COALESCE(p.company, '')), '') IS NULL",
+        )
+        .bind(id.0)
+        .bind(owner)
+        .bind(&name)
+        .execute(&mut *tx)
+        .await
+        .map_err(write_failed(WHAT))?;
+        // The links go with it (the cascade).
+        sqlx::query("DELETE FROM companies WHERE id = $1 AND owner_id = $2")
             .bind(id.0)
             .bind(owner)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
-            .map_err(internal("delete company"))?;
-        if done.rows_affected() == 0 {
-            return Err(not_found());
-        }
+            .map_err(write_failed(WHAT))?;
+        tx.commit().await.map_err(write_failed(WHAT))?;
         Ok(())
     }
 
