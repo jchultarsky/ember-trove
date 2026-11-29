@@ -123,9 +123,19 @@ impl CascadeConfirm {
     }
 }
 
+/// Whether the confirmation is on screen, asked from where there is no
+/// context: the merge dialog is not opened beside it.
+#[must_use]
+pub fn on_screen() -> bool {
+    GLOBAL
+        .with(std::cell::Cell::get)
+        .is_some_and(CascadeConfirm::is_open)
+}
+
 /// Open the dialog with `request`. Returns whether it was opened. It is
 /// not when another question is already on screen (two saves answered at
-/// once: that one stays), when the page it was asked on has been left
+/// once: that one stays; the merge dialog counts), when the page it was
+/// asked on has been left
 /// meanwhile, or when there is no dialog. The caller then treats the
 /// question as unanswered.
 pub fn ask(request: CascadeRequest) -> bool {
@@ -134,6 +144,8 @@ pub fn ask(request: CascadeRequest) -> bool {
     };
     if confirm.request.try_with_untracked(Option::is_some) != Some(false)
         || request.asked_on != current_path()
+        // Never two questions at once: each closes or deletes something.
+        || super::merge_people::on_screen()
     {
         return false;
     }
@@ -203,11 +215,20 @@ pub fn CascadeConfirmModal() -> impl IntoView {
     let changed = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let back_ref: NodeRef<html::Button> = NodeRef::new();
+    // Which press of the commit button is being waited on. One that got
+    // no answer in time is given up on (the dialog must not stay locked on
+    // a request that never settles), and its answer is told apart.
+    let attempt = StoredValue::new(0u32);
+    // Which opening of the dialog: an answer belongs to the question it
+    // was given in.
+    let opening = StoredValue::new(0u32);
 
     // A new question starts clean, and the safe button has the keyboard.
     Effect::new(move |was_open: Option<bool>| {
         let open = show.get();
         if open && was_open != Some(true) {
+            attempt.update_value(|v| *v = v.wrapping_add(1));
+            opening.update_value(|v| *v = v.wrapping_add(1));
             busy.set(false);
             changed.set(false);
             error.set(None);
@@ -247,6 +268,29 @@ pub fn CascadeConfirmModal() -> impl IntoView {
         };
         busy.set(true);
         error.set(None);
+        let mine = attempt.get_value().wrapping_add(1);
+        attempt.set_value(mine);
+        // Still the question the press was made in, and still the press
+        // being waited on.
+        let asked_in = opening.get_value();
+        let same_question = move || {
+            opening.try_get_value() == Some(asked_in)
+                && request.try_with_untracked(Option::is_some) == Some(true)
+        };
+        let waited_on = move || same_question() && attempt.try_get_value() == Some(mine);
+        // The timer does not wait for the request: one that never settles
+        // would keep the dialog locked, with no way back.
+        gloo_timers::callback::Timeout::new(common::save_watch::GIVE_UP_AFTER_MS, move || {
+            if waited_on() && busy.try_get_untracked() == Some(true) {
+                busy.try_set(false);
+                error.try_set(Some(
+                    "No answer yet. It may still be saved: go back and look at the \
+                     project before you try again."
+                        .to_string(),
+                ));
+            }
+        })
+        .forget();
         wasm_bindgen_futures::spawn_local(async move {
             let saved = crate::api::declare_project_state(
                 asked.node_id,
@@ -254,6 +298,23 @@ pub fn CascadeConfirmModal() -> impl IntoView {
                 Some(&asked.plan.token),
             )
             .await;
+            // A refusal of a press that a later press replaced says
+            // nothing about the one being waited on.
+            if same_question() && !waited_on() && saved.is_err() {
+                return;
+            }
+            if !same_question() {
+                // An answer to a press that was given up on, after the
+                // person went back: the asker was told "not closed", so
+                // only say what happened. A refusal changed nothing.
+                if saved.is_ok() {
+                    crate::components::toast::push_toast(
+                        crate::components::toast::ToastLevel::Success,
+                        "The project was closed after all. Reload to see it.",
+                    );
+                }
+                return;
+            }
             match saved {
                 Ok(node) => {
                     request.try_set(None);

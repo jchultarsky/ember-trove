@@ -404,6 +404,12 @@ pub fn CompanyEditor(
         let Some(key) = draft_key.get_value() else {
             return;
         };
+        // Not a draft whose save is still on its way (the page was left
+        // and come back to before the answer): reopened, it would hold
+        // what is being saved, and a second Save would make it twice.
+        if crate::draft::is_form_saving(&key) {
+            return;
+        }
         let Some(stored) = crate::draft::read_company_draft(&key) else {
             return;
         };
@@ -579,11 +585,17 @@ pub fn CompanyEditor(
         };
         saving.set(true);
         let key = draft_key.get_value();
+        if let Some(key) = &key {
+            crate::draft::set_form_saving(key, true);
+        }
         wasm_bindgen_futures::spawn_local(async move {
             let result = match version {
                 Some((id, at)) => crate::api::update_company(id, &input, at).await,
                 None => crate::api::create_company(&input).await,
             };
+            if let Some(key) = &key {
+                crate::draft::set_form_saving(key, false);
+            }
             saving.try_set(false);
             match result {
                 Ok(company) => {
@@ -999,13 +1011,26 @@ fn CompanyView(id: CompanyId) -> impl IntoView {
     });
     let editor_open = RwSignal::new(false);
     let confirm_delete = RwSignal::new(false);
-    let loaded = move || viewed.get().and_then(Result::ok).map(|v| v.company);
+    // What the last save here answered with. A resource keeps its old
+    // value while it reads again, so until that read lands the page's
+    // company is the one from before the save: a form opened then showed
+    // the old values, and its save was refused as "changed somewhere
+    // else". The newer of the two is the company.
+    let saved = RwSignal::new(None::<Company>);
+    let loaded = move || {
+        let read = viewed.get().and_then(Result::ok).map(|v| v.company)?;
+        Some(match saved.get() {
+            Some(s) if s.updated_at > read.updated_at => s,
+            _ => read,
+        })
+    };
     let current =
         Signal::derive(move || loaded().map(|c| CompanyInput::from(&c)).unwrap_or_default());
     // The version a save is made from.
     let based_on = Signal::derive(move || loaded().map(|c| c.updated_at));
     let name = Signal::derive(move || loaded().map(|c| c.name).unwrap_or_default());
-    let on_saved = Callback::new(move |_: Company| {
+    let on_saved = Callback::new(move |company: Company| {
+        saved.try_set(Some(company));
         version.try_update(|v| *v += 1);
         push_toast(ToastLevel::Success, "Saved.");
     });
@@ -1062,8 +1087,8 @@ fn CompanyView(id: CompanyId) -> impl IntoView {
                         }.into_any(),
                         Ok(v) => view! {
                             <CompanyCard viewed=v
-                                // Not while a refetch is on its way: the
-                                // form would open on nothing.
+                                // Not before there is a company to
+                                // fill the form from.
                                 on_edit=Callback::new(move |()| {
                                     if based_on.get_untracked().is_some() {
                                         editor_open.set(true);

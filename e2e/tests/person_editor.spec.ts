@@ -177,3 +177,25 @@ test('a save that lands after its page was left keeps no draft', async ({ page, 
   const found: Person[] = await (await request.get(`/api/people?q=${stamp}`)).json();
   expect(found).toHaveLength(1);
 });
+
+test('a refused save with nothing typed does not promise a kept draft', async ({ page, request }) => {
+  const stamp = newStamp();
+  const ada = await person(request, { display_name: `e2e Ada ${stamp}` });
+
+  await page.goto(`/people/${ada.id}`);
+  await card(page).getByRole('button', { name: 'Edit person' }).click();
+  await expect(editor(page)).toBeVisible();
+
+  // She is changed elsewhere; this tab typed nothing and presses Save.
+  const elsewhere = await request.put(`/api/people/${ada.id}`, {
+    data: { display_name: ada.display_name, position: `Elsewhere ${stamp}`, emails: [] },
+  });
+  expect(elsewhere.status()).toBe(200);
+  await editor(page).getByRole('button', { name: 'Save' }).click();
+  const refused = editor(page).getByRole('alert');
+  await expect(refused).toContainText('Not saved. This person was changed somewhere else');
+  await expect(refused).toContainText('Reload the page');
+  // There is nothing to offer after the reload, so nothing is promised.
+  await expect(refused).not.toContainText('kept on this device');
+  expect(await drafts(page)).toBe(0);
+});

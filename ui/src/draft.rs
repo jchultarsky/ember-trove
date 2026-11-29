@@ -266,6 +266,36 @@ pub fn clear_person_draft_if(key: &str, fingerprint: u64) {
     }
 }
 
+thread_local! {
+    /// Draft keys whose form is being saved right now, by a request that
+    /// may outlive the page it was sent from.
+    static SAVING: std::cell::RefCell<std::collections::HashSet<String>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+/// A save of the form kept under `key` is on its way (`true`) or has
+/// been answered (`false`).
+pub fn set_form_saving(key: &str, saving: bool) {
+    SAVING.with(|s| {
+        let mut s = s.borrow_mut();
+        if saving {
+            s.insert(key.to_string());
+        } else {
+            s.remove(key);
+        }
+    });
+}
+
+/// Whether a save of the form kept under `key` is still on its way. A
+/// page that is left and come back to before the answer must not offer
+/// the kept draft again: the dialog it opened would hold what is being
+/// saved, with nothing to close it, and a second Save would make it
+/// twice. If the save fails the draft is still stored, for the next visit.
+#[must_use]
+pub fn is_form_saving(key: &str) -> bool {
+    SAVING.with(|s| s.borrow().contains(key))
+}
+
 /// How many dialogs that keep a draft are open, so the update banner can
 /// say that reloading keeps their input (#170). Provided at the app root.
 #[derive(Clone, Copy)]

@@ -236,6 +236,40 @@ test('a save from a page that is out of date writes nothing', async ({ page, req
   ).toBe(412);
 });
 
+test('an edit opened before the page has read a save again starts from what was saved', async ({ page, request }) => {
+  const stamp = `${Date.now()}`;
+  const c = await makeCompany(request, { name: `${MARK} Twice ${stamp}`, industry: 'Before' });
+  const card = page.getByTestId('company-card');
+
+  await page.goto(`/companies/${c.id}`);
+  await card.getByRole('button', { name: 'Edit company' }).click();
+  await editor(page).getByRole('textbox', { name: 'Industry' }).fill('First save');
+
+  // The page's read of the company after the save is held.
+  const held: (() => Promise<void>)[] = [];
+  const read = (url: URL) => url.pathname === `/api/companies/${c.id}`;
+  await page.route(read, (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    held.push(() => route.continue());
+  });
+  await editor(page).getByRole('button', { name: 'Save' }).click();
+  await expect(editor(page)).toHaveCount(0);
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+
+  // Edit again while it is on its way: the form holds what was saved, and
+  // its save is made from that version, so it goes through.
+  await card.getByRole('button', { name: 'Edit company' }).click();
+  await expect(editor(page).getByRole('textbox', { name: 'Industry' })).toHaveValue('First save');
+  await editor(page).getByRole('textbox', { name: 'Description' }).fill('Second save');
+  await editor(page).getByRole('button', { name: 'Save' }).click();
+  await expect(editor(page)).toHaveCount(0);
+  for (const go of held) await go();
+  await page.unroute(read);
+  const stored = (await (await request.get(`/api/companies/${c.id}`)).json()).company;
+  expect(stored.industry).toBe('First save');
+  expect(stored.description).toBe('Second save');
+});
+
 test('what is typed for a new company survives a reload, and Escape can be undone', async ({ page }) => {
   const stamp = `${Date.now()}`;
   const name = `${MARK} Draft ${stamp}`;
