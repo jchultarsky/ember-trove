@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.35.0] - 2026-11-28
+
 ### Added
 - **Companies** (S10a, #368; ONTOLOGY §8). A registry of organisations
   beside People: a record, not a node, and not the free-text company
