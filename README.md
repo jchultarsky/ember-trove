@@ -410,7 +410,7 @@ details.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/companies` | The caller's companies, by name, as cards (id, name, industry, website, description). Owner only: no sharing, no admin access. Takes no search text |
+| GET | `/api/companies` | The caller's companies, by name, as cards (id, names, industry, website, description). Owner only: no sharing, no admin access. Takes no search text |
 | POST | `/api/companies` | Create. Only `name` is required; `website` and each key link's `url` must start with `http://` or `https://` (**422** otherwise). Never refused for its domain |
 | GET | `/api/companies/{id}` | `{ company, same_domain }`: the company, and the caller's other companies whose website has the same host (a warning only). Another account's company is a **404** |
 | PUT / DELETE | `/api/companies/{id}` | Replace or delete. PUT requires `expected_updated_at` (the `updated_at` as read, exactly): if the company changed since, **412** and nothing is written |

@@ -8,6 +8,7 @@ pub mod bulk_permissions_view;
 pub mod calendar_view;
 pub mod captures_view;
 pub mod change_password_modal;
+pub mod companies_view;
 pub mod dark_mode_toggle;
 pub mod data_health_view;
 pub mod due_date_field;

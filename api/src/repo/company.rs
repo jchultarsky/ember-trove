@@ -203,14 +203,16 @@ impl CompanyRepo for PgCompanyRepo {
         struct Row {
             id: Uuid,
             name: String,
+            legal_name: Option<String>,
+            alternate_names: Json<Vec<String>>,
             industry: Option<String>,
             website: Option<String>,
             description: Option<String>,
             updated_at: DateTime<Utc>,
         }
         let rows = sqlx::query_as::<_, Row>(
-            "SELECT id, name, industry, website, description, updated_at FROM companies \
-             WHERE owner_id = $1 ORDER BY lower(name), id",
+            "SELECT id, name, legal_name, alternate_names, industry, website, description, \
+             updated_at FROM companies WHERE owner_id = $1 ORDER BY lower(name), id",
         )
         .bind(owner)
         .fetch_all(&self.pool)
@@ -221,6 +223,8 @@ impl CompanyRepo for PgCompanyRepo {
             .map(|r| CompanySummary {
                 id: CompanyId(r.id),
                 name: r.name,
+                legal_name: r.legal_name,
+                alternate_names: r.alternate_names.0,
                 industry: r.industry,
                 website: r.website,
                 description: r.description,

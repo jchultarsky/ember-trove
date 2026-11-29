@@ -28,10 +28,11 @@ use crate::components::node_people::{MembershipDraft, MembershipFields};
 use crate::components::page_header::PageHeader;
 use crate::components::toast::{ToastLevel, push_toast, push_undo_toast};
 
-const INPUT_CLASS: &str = "w-full text-sm bg-stone-100 dark:bg-stone-800 text-stone-800 \
+pub(crate) const INPUT_CLASS: &str = "w-full text-sm bg-stone-100 dark:bg-stone-800 text-stone-800 \
      dark:text-stone-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 \
      focus:ring-amber-500";
-const LABEL_CLASS: &str = "block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1";
+pub(crate) const LABEL_CLASS: &str =
+    "block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1";
 /// Helper text under a field, tied to it with `aria-describedby`.
 pub(crate) const HINT_CLASS: &str = "block mt-1 text-xs text-stone-500 dark:text-stone-400";
 
@@ -122,7 +123,7 @@ pub fn ContactAction(kind: ContactKind, point: ContactPoint) -> impl IntoView {
 /// ([`Flagged`]). A marked row is `aria-invalid`, and the mark is worked
 /// out from what the rows hold now, so it goes when the row is put right.
 #[component]
-fn ContactListEditor(
+pub(crate) fn ContactListEditor(
     kind: ContactKind,
     points: RwSignal<Vec<ContactPoint>>,
     #[prop(optional)] flagged: Option<RwSignal<Flagged>>,
@@ -1295,7 +1296,7 @@ fn listed_twice(emails: &[ContactPoint]) -> bool {
 
 /// What a save was refused for, for marking rows (S8a).
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Flagged {
+pub(crate) struct Flagged {
     /// Keys of addresses that belong to someone else: a row is marked
     /// while it holds one.
     taken: Vec<String>,

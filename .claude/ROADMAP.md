@@ -9,12 +9,16 @@ Keep it current as part of each change (see `POLICY.md` §10).
   owner decisions of 2026-11-28: the core record, backups hold a company
   in full, the domain warning is keyed on the website only, no
   suggestions from `people.company` until S10b). The data and the API
-  are built: migration 059, `common::company`, `/api/companies`, backup
-  format 16, the purge. **Not released** (a migration: VM snapshot
-  first). **Next:** the page (`/companies`, `/companies/{id}`, sidebar
-  and palette entries, `seed.ts`), then the release; then S10b (links
-  between people and companies, account numbers). Rules: "Companies" in
-  `.claude/rules/api.md`.
+  are built (PR #369): migration 059, `common::company`,
+  `/api/companies`, backup format 16, the purge. So is the page (second
+  PR): `/companies`, `/companies/{id}`, the editor with its draft and
+  domain warning, sidebar and palette entries, `companies.spec.ts`.
+  **Not released** (a migration: VM snapshot first). **Next:** the
+  release; then S10b (links between people and companies, account
+  numbers, what `people.company` becomes). Not built, on purpose:
+  companies in the palette's search and in global search (nothing of a
+  company is indexed). Rules: "Companies" in `.claude/rules/api.md` and
+  `.claude/rules/leptos.md`.
 
 - **v3.34.0 shipped: help lines in the Brief editor** (#317, PR #318).
   Pitch says it takes Markdown; Points says one point per line and

@@ -458,8 +458,9 @@ cargo check && cargo clippy -- -D warnings
   `same_domain` compares that column. Don't parse an address in SQL, and
   don't add a unique index on it.
 - **No typed text in a query string.** The list answers all of the
-  owner's companies as `CompanySummary` (no contact detail, key link or
-  body) and the page filters them; the domain check is a POST with the
+  owner's companies as `CompanySummary` (the names, industry, website
+  and description; no contact detail, key link or body) and the page
+  filters them with `CompanySummary::matches`; the domain check is a POST with the
   website in its body. So an account holds at most `MAX_COMPANIES`
   (checked in the insert; a bound on the list's answer, not a quota:
   creates made at once can each pass at the last place, and a restore

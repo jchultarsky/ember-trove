@@ -7,9 +7,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **Companies, in the API** (S10a, #368; ONTOLOGY §8). A registry of
-  organisations beside People: a record, not a node, and not the
-  free-text company line on a person (which is unchanged).
+- **Companies** (S10a, #368; ONTOLOGY §8). A registry of organisations
+  beside People: a record, not a node, and not the free-text company
+  line on a person (which is unchanged).
+  - **Companies** in the sidebar and the command palette ("Go to
+    Companies"). `/companies` lists yours, with a filter box that finds
+    a company by any of its names, its industry, its website or its
+    description. `/companies/{id}` is a company's page: its names, its
+    website and key links as links, its contact details, its notes as
+    Markdown.
+  - One editor for a new company and an edit. A website or a key link
+    typed without `https://` gets it. What you type is kept on this
+    device while the dialog is open and offered again after a reload;
+    Escape with changes can be undone.
+  - While you type a website, the editor names your other companies at
+    that domain. It is a warning: the save goes through.
   - `GET`/`POST /api/companies`, `GET`/`PUT`/`DELETE /api/companies/{id}`.
     A company has a name (the only required field), a legal name,
     alternate names, a website, an industry, a short description, labeled
@@ -22,7 +34,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   - A save carries the version it was made from (`expected_updated_at`,
     required, the `updated_at` as read, to the microsecond): from a page
     that is out of date it is a 412 and writes nothing.
-  - No page yet: that is the next change.
+  - The list's cards carry the legal and alternate names too, so the
+    page can filter on them without a search request.
 - Migration 059 adds the `companies` table. It touches no person.
 
 ### Changed

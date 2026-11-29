@@ -25,7 +25,7 @@
 //! All operations are infallible — a missing `localStorage` (private
 //! browsing, SSR) degrades to "no draft", same as `recent.rs`.
 
-use common::form_draft::PersonFormDraft;
+use common::form_draft::{CompanyFormDraft, PersonFormDraft};
 use common::save_watch::{
     EditDraft, LEGACY_CREATE_DRAFT_KEY, Sweep, create_draft_key, edit_draft_key, is_draft_key,
     is_expired, sweep,
@@ -189,6 +189,36 @@ pub fn write_person_draft(key: &str, draft: &PersonFormDraft) -> bool {
         return false;
     }
     let draft = PersonFormDraft {
+        saved_at: Some(now_ms()),
+        ..draft.clone()
+    };
+    match (storage(), serde_json::to_string(&draft)) {
+        (Some(s), Ok(json)) => s.set_item(key, &json).is_ok(),
+        _ => false,
+    }
+}
+
+/// Read the company draft stored under `key` (a
+/// `common::form_draft::CompanyForm` key), if any. An expired one is
+/// removed.
+pub fn read_company_draft(key: &str) -> Option<CompanyFormDraft> {
+    let s = storage()?;
+    let d = CompanyFormDraft::parse(&s.get_item(key).ok().flatten()?)?;
+    if is_expired(d.saved_at, now_ms()) {
+        let _ = s.remove_item(key);
+        return None;
+    }
+    Some(d)
+}
+
+/// Keep what a company dialog holds, and say whether it was stored (as
+/// [`write_person_draft`]: a full localStorage is a normal case, and
+/// nothing is stored after logout).
+pub fn write_company_draft(key: &str, draft: &CompanyFormDraft) -> bool {
+    if LOGGED_OUT.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let draft = CompanyFormDraft {
         saved_at: Some(now_ms()),
         ..draft.clone()
     };
