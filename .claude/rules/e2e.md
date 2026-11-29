@@ -303,6 +303,14 @@ CI job is too slow a feedback loop for selector work.
   `e2e co` and `wipeCompanies` removes those for both identities before
   and after each test: `GET /api/companies` takes no search text. The
   list's filter is `getByRole('searchbox', { name: 'Filter companies' })`.
+- **The person editor across a slow read or answer** (2026-11-28,
+  person_editor.spec.ts): hold the page's re-read of a person with a
+  `page.route` on the exact pathname `/api/people/{id}` (GET only,
+  `fallback()` for the rest), installed **after** the merge plan is on
+  screen: the plan reads the person too. Sidebar entries are buttons
+  ("group People"), not links: `getByRole('button', { name: /People$/ })`.
+  The Undo toast can sit under a dialog's backdrop: `dispatchEvent('click')`.
+  Drafts on the device are counted from `localStorage` keys.
 - **The merge dialog is an `alertdialog`** named "Merge two people"
   (2026-11-20, S8c), not a `dialog`: `getByRole('dialog')` finds the
   person editor and not it. Two people who share an address can't be

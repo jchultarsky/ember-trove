@@ -48,6 +48,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ### Fixed
 - A person's notes or address holding a NUL character answered 500. It
   is a 422 now, as for a company's text.
+- **The person editor** (found by the review of the Companies page):
+  - A form brought back with Undo right after a merge, before the page
+    had read the person again, could be saved over the merge. A save
+    now carries the version its values were read at, and such a save is
+    refused ("changed somewhere else").
+  - Undo pressed after the dialog had been opened again loaded the old
+    form over the one in use. It now does nothing then.
+  - Leaving the page while a save was on its way kept a draft of what
+    had just been saved, offered again on the next visit (and the app
+    could stop responding to input). The draft now goes with the save.
 
 ### Security
 - A company is its owner's alone: never shared, and the admin role does
