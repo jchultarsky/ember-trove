@@ -3,7 +3,25 @@
 Living document: current state, backlog, and the decisions behind the architecture.
 Keep it current as part of each change (see `POLICY.md` §10).
 
-## Current state (2026-11-27)
+## Current state (2026-11-28)
+
+- **v3.35.0 shipped: S10a, the Company entity** (#368, PRs #369 and
+  #370; ONTOLOGY §8, §14; owner decisions of 2026-11-28: the core
+  record, backups hold a company in full, the domain warning is keyed
+  on the website only, no suggestions from `people.company` until
+  S10b). Migration 059, `common::company`, `/api/companies`, backup
+  format 16, the purge; `/companies`, `/companies/{id}`, the editor
+  with its draft and domain warning, sidebar and palette entries.
+  With it: the person-editor fixes of PR #371 and the review leftovers
+  of PR #372 (dialogs that give up on a request with no answer, a
+  save's answer bound to its opening, no draft offered while its save
+  is on its way). Not built, on purpose: companies in the palette's
+  search and in global search (nothing of a company is indexed).
+  Not covered by a test: the merge and cascade dialogs asked at once,
+  and the late-answer paths after a give-up. **Next:** S10b (links
+  between people and companies, account numbers, what `people.company`
+  becomes). Rules: "Companies" in `.claude/rules/api.md` and
+  `.claude/rules/leptos.md`.
 
 - **v3.34.0 shipped: help lines in the Brief editor** (#317, PR #318).
   Pitch says it takes Markdown; Points says one point per line and
@@ -22,12 +40,11 @@ Keep it current as part of each change (see `POLICY.md` §10).
   Backup format 15. Not built, by decision: an undo, a report of
   leftover mentions, and "Update" for stale labels. A form set aside
   (a kept draft, an Undo, back from the merge dialog) goes back onto
-  the person as they are now (`PersonFormDraft::rebased_on`). Left from
-  the reviews, all low: a merge POST that never settles leaves the
-  dialog unclosable (as the cascade's); "Couldn't merge" is said for a
-  failed plan read; the stale-save notice can promise a kept draft when
-  nothing was typed; the cascade and merge dialogs can both be open on
-  Data health. **Next:** S10a
+  the person as they are now (`PersonFormDraft::rebased_on`). The four
+  low findings left from its reviews (a merge POST that never settles,
+  "Couldn't merge" for a failed plan read, a kept draft promised with
+  nothing typed, the cascade and merge dialogs both open) were fixed
+  with S10a's release. **Next:** S10a
   (the Company entity). Rules: "Merging two people" and "Aliases" in
   `.claude/rules/api.md`, "Merging two people is one dialog" in
   `.claude/rules/leptos.md`.

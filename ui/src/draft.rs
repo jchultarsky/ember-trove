@@ -25,7 +25,7 @@
 //! All operations are infallible — a missing `localStorage` (private
 //! browsing, SSR) degrades to "no draft", same as `recent.rs`.
 
-use common::form_draft::PersonFormDraft;
+use common::form_draft::{CompanyFormDraft, PersonFormDraft};
 use common::save_watch::{
     EditDraft, LEGACY_CREATE_DRAFT_KEY, Sweep, create_draft_key, edit_draft_key, is_draft_key,
     is_expired, sweep,
@@ -198,6 +198,36 @@ pub fn write_person_draft(key: &str, draft: &PersonFormDraft) -> bool {
     }
 }
 
+/// Read the company draft stored under `key` (a
+/// `common::form_draft::CompanyForm` key), if any. An expired one is
+/// removed.
+pub fn read_company_draft(key: &str) -> Option<CompanyFormDraft> {
+    let s = storage()?;
+    let d = CompanyFormDraft::parse(&s.get_item(key).ok().flatten()?)?;
+    if is_expired(d.saved_at, now_ms()) {
+        let _ = s.remove_item(key);
+        return None;
+    }
+    Some(d)
+}
+
+/// Keep what a company dialog holds, and say whether it was stored (as
+/// [`write_person_draft`]: a full localStorage is a normal case, and
+/// nothing is stored after logout).
+pub fn write_company_draft(key: &str, draft: &CompanyFormDraft) -> bool {
+    if LOGGED_OUT.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let draft = CompanyFormDraft {
+        saved_at: Some(now_ms()),
+        ..draft.clone()
+    };
+    match (storage(), serde_json::to_string(&draft)) {
+        (Some(s), Ok(json)) => s.set_item(key, &json).is_ok(),
+        _ => false,
+    }
+}
+
 /// Drop a form draft (saved, cancelled, dismissed or discarded).
 pub fn clear_form_draft(key: &str) {
     if let Some(s) = storage() {
@@ -234,6 +264,36 @@ pub fn clear_person_draft_if(key: &str, fingerprint: u64) {
     if same {
         clear_form_draft(key);
     }
+}
+
+thread_local! {
+    /// Draft keys whose form is being saved right now, by a request that
+    /// may outlive the page it was sent from.
+    static SAVING: std::cell::RefCell<std::collections::HashSet<String>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+/// A save of the form kept under `key` is on its way (`true`) or has
+/// been answered (`false`).
+pub fn set_form_saving(key: &str, saving: bool) {
+    SAVING.with(|s| {
+        let mut s = s.borrow_mut();
+        if saving {
+            s.insert(key.to_string());
+        } else {
+            s.remove(key);
+        }
+    });
+}
+
+/// Whether a save of the form kept under `key` is still on its way. A
+/// page that is left and come back to before the answer must not offer
+/// the kept draft again: the dialog it opened would hold what is being
+/// saved, with nothing to close it, and a second Save would make it
+/// twice. If the save fails the draft is still stored, for the next visit.
+#[must_use]
+pub fn is_form_saving(key: &str) -> bool {
+    SAVING.with(|s| s.borrow().contains(key))
 }
 
 /// How many dialogs that keep a draft are open, so the update banner can

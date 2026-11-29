@@ -457,6 +457,8 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                         <Route path=path!("/notes")          view=NotesView />
                         <Route path=path!("/people")         view=crate::components::people_view::PeopleView />
                         <Route path=path!("/people/:id")     view=crate::components::people_view::PersonRoute />
+                        <Route path=path!("/companies")      view=crate::components::companies_view::CompaniesView />
+                        <Route path=path!("/companies/:id")  view=crate::components::companies_view::CompanyRoute />
                         <Route path=path!("/templates")      view=TemplatesView />
                         <Route path=path!("/data-health")    view=DataHealthView />
                                 <Route path=path!("/webhooks")       view=WebhooksView />
@@ -627,6 +629,10 @@ fn section_title(path: &str) -> &'static str {
         "Person"
     } else if path.starts_with("/people") {
         "People"
+    } else if path.starts_with("/companies/") {
+        "Company"
+    } else if path.starts_with("/companies") {
+        "Companies"
     } else if path == "/nodes/new" {
         "New Node"
     } else if path.starts_with("/nodes/") && path.ends_with("/edit") {

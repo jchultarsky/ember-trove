@@ -40,6 +40,8 @@ pub struct AppState {
     pub permissions: Arc<dyn PermissionRepo>,
     /// People and memberships (#147). Owner-scoped, no admin bypass.
     pub people: Arc<dyn PersonRepo>,
+    /// Companies (S10a, #368). Owner-scoped, no admin bypass.
+    pub companies: Arc<dyn crate::repo::company::CompanyRepo>,
     /// Mentions of people in text (S9). Reads only: the rows are written
     /// by the statements that write the text. Each read is for a reader
     /// in person.

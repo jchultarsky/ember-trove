@@ -366,6 +366,58 @@ test('a plan that changed is shown again, and a refusal leaves nothing to press'
   for (const p of [ada, abe]) expect((await request.get(`/api/people/${p.id}`)).status()).toBe(200);
 });
 
+test('a merge that gets no answer gives the dialog back; a plan that can’t be read says so', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90_000);
+  const stamp = newStamp();
+  const ada = await person(request, { display_name: `e2e Ada ${stamp}` });
+  const abe = await person(request, { display_name: `e2e Abe ${stamp}`, company: `Initech ${stamp}` });
+
+  await page.goto(`/people/${ada.id}`);
+  await card(page).getByRole('button', { name: 'Merge with another person' }).click();
+
+  // The plan can't be read: that is what is said, not that a merge failed.
+  const plan = (url: URL) => url.pathname === `/api/people/${ada.id}/merge` && url.searchParams.has('from');
+  await page.route(plan, (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '' }) : route.fallback(),
+  );
+  await dialog(page).getByRole('searchbox').fill(abe.display_name);
+  await dialog(page).getByTestId('merge-candidate').click();
+  await expect(dialog(page)).toContainText('Couldn’t read what the merge would do');
+  await expect(dialog(page)).not.toContainText('Couldn’t merge');
+  await expect(dialog(page).getByTestId('merge-confirm')).toHaveCount(0);
+  await page.unroute(plan);
+  await dialog(page).getByTestId('merge-back').click();
+  await expect(dialog(page)).toHaveCount(0);
+
+  // The merge is sent and never answered. The dialog does not stay
+  // locked: it says there is no answer, and Go back works again.
+  await card(page).getByRole('button', { name: 'Merge with another person' }).click();
+  await dialog(page).getByRole('searchbox').fill(abe.display_name);
+  await dialog(page).getByTestId('merge-candidate').click();
+  await expect(dialog(page).getByTestId('merge-confirm')).toBeVisible();
+  const held: (() => Promise<void>)[] = [];
+  const merge = (url: URL) => url.pathname === `/api/people/${ada.id}/merge`;
+  await page.route(merge, (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    held.push(() => route.abort());
+  });
+  await dialog(page).getByTestId('merge-confirm').click();
+  await expect(dialog(page).getByTestId('merge-confirm')).toHaveAttribute('aria-disabled', 'true');
+  await expect(dialog(page).getByRole('alert').filter({ hasText: 'No answer yet' })).toBeVisible({
+    timeout: 25_000,
+  });
+  await expect(dialog(page).getByTestId('merge-confirm')).toHaveAttribute('aria-disabled', 'false');
+  await dialog(page).getByTestId('merge-back').click();
+  await expect(dialog(page)).toHaveCount(0);
+  for (const settle of held) await settle();
+  await page.unroute(merge);
+  // Nothing reached the server: both are still there.
+  for (const p of [ada, abe]) expect((await request.get(`/api/people/${p.id}`)).status()).toBe(200);
+});
+
 test('an edit from before a merge is refused, and says to reload', async ({ page, request }) => {
   const stamp = newStamp();
   const ada = await person(request, { display_name: `e2e Ada ${stamp}` });

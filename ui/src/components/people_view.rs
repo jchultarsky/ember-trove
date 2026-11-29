@@ -28,10 +28,11 @@ use crate::components::node_people::{MembershipDraft, MembershipFields};
 use crate::components::page_header::PageHeader;
 use crate::components::toast::{ToastLevel, push_toast, push_undo_toast};
 
-const INPUT_CLASS: &str = "w-full text-sm bg-stone-100 dark:bg-stone-800 text-stone-800 \
+pub(crate) const INPUT_CLASS: &str = "w-full text-sm bg-stone-100 dark:bg-stone-800 text-stone-800 \
      dark:text-stone-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 \
      focus:ring-amber-500";
-const LABEL_CLASS: &str = "block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1";
+pub(crate) const LABEL_CLASS: &str =
+    "block text-xs font-medium text-stone-500 dark:text-stone-400 mb-1";
 /// Helper text under a field, tied to it with `aria-describedby`.
 pub(crate) const HINT_CLASS: &str = "block mt-1 text-xs text-stone-500 dark:text-stone-400";
 
@@ -122,7 +123,7 @@ pub fn ContactAction(kind: ContactKind, point: ContactPoint) -> impl IntoView {
 /// ([`Flagged`]). A marked row is `aria-invalid`, and the mark is worked
 /// out from what the rows hold now, so it goes when the row is put right.
 #[component]
-fn ContactListEditor(
+pub(crate) fn ContactListEditor(
     kind: ContactKind,
     points: RwSignal<Vec<ContactPoint>>,
     #[prop(optional)] flagged: Option<RwSignal<Flagged>>,
@@ -443,7 +444,20 @@ pub fn PersonEditor(
     let draft = PersonDraft::new();
     let baseline = StoredValue::new(PersonInput::default());
     // Set by Undo, so reopening keeps the restored values.
+    // Which opening of the dialog this is: a save's answer acts on the
+    // form only in the opening it was pressed in.
+    let opening = StoredValue::new(0u32);
     let restoring = StoredValue::new(false);
+    // The version the form's values were read at: taken with them, each
+    // time the form is filled from `initial` or put onto it, never when
+    // Save is pressed. Read at Save, it is the page's newest version, and
+    // a form put back while the page was still reading the person again
+    // (an Undo right after a merge) passed the check and wrote its older
+    // values over the change.
+    let read_at = StoredValue::new(None::<chrono::DateTime<chrono::Utc>>);
+    let stamp = move || {
+        read_at.try_set_value(based_on.and_then(|v| v.try_get_untracked().flatten()));
+    };
     // The merge dialog is standing in for this editor (S8c): that one
     // closing keeps the draft, so a reload with the merge dialog up still
     // has what was typed.
@@ -573,15 +587,15 @@ pub fn PersonEditor(
     // it holds nothing beyond what the dialog opened with. `try_` access:
     // this also runs while the page unmounts the editor. True when what
     // the dialog holds is safe here: stored, or nothing worth storing.
-    let try_keep = move || -> bool {
+    // `kept_state` tells those two apart: `Some(true)` only when a draft
+    // was written, `None` when it could not be.
+    let kept_state = move || -> Option<bool> {
         if open.try_get_untracked() != Some(true) {
-            return false;
+            return None;
         }
-        let Some(Some(key)) = draft_key.try_get_value() else {
-            return false;
-        };
+        let key = draft_key.try_get_value().flatten()?;
         let (Some(person), Some(base)) = (draft.try_read(), baseline.try_get_value()) else {
-            return false;
+            return None;
         };
         let typed = |f: fn(&MembershipDraft) -> RwSignal<String>| {
             membership
@@ -602,12 +616,13 @@ pub fn PersonEditor(
             rebased: recovered.try_get_untracked().flatten() == Some(true),
         };
         if d.is_dirty() {
-            crate::draft::write_person_draft(&key, &d)
+            crate::draft::write_person_draft(&key, &d).then_some(true)
         } else {
             crate::draft::clear_form_draft(&key);
-            true
+            Some(false)
         }
     };
+    let try_keep = move || kept_state().is_some();
     let keep = move || {
         try_keep();
     };
@@ -637,7 +652,13 @@ pub fn PersonEditor(
         }
         checked.set_value(true);
         let key = draft_key.get_value();
-        let stored = key.as_deref().and_then(crate::draft::read_person_draft);
+        // Not a draft whose save is still on its way (the page was left
+        // and come back to before the answer): reopened, it would hold
+        // what is being saved, and a second Save would make it twice.
+        let stored = key
+            .as_deref()
+            .filter(|k| !crate::draft::is_form_saving(k))
+            .and_then(crate::draft::read_person_draft);
         let current = initial.get_untracked();
         let offered = stored.as_ref().map(|d| d.recovery(&current));
         // S8c: the person was changed since this edit was kept (saved
@@ -720,6 +741,7 @@ pub fn PersonEditor(
                 };
                 draft.load(over.person);
                 baseline.set_value(base);
+                stamp();
                 carried.set(Some(Carried {
                     source_fp,
                     report,
@@ -742,6 +764,7 @@ pub fn PersonEditor(
             FormRecovery::Offer { changed } => {
                 draft.load(d.person);
                 baseline.set_value(d.base);
+                stamp();
                 if let Some(m) = membership {
                     m.role.set(d.role);
                     m.note.set(d.note);
@@ -779,6 +802,7 @@ pub fn PersonEditor(
             }
         }
         if is_open && was_open != Some(true) {
+            opening.update_value(|n| *n = n.wrapping_add(1));
             duplicate.set(None);
             error.set(None);
             flagged.set(Flagged::default());
@@ -794,6 +818,7 @@ pub fn PersonEditor(
             } else {
                 draft.load(initial.get_untracked());
                 baseline.set_value(draft.read());
+                stamp();
                 if let Some(m) = membership {
                     m.clear();
                 }
@@ -821,19 +846,61 @@ pub fn PersonEditor(
             focus_flagged();
             return;
         }
+        // The version the form's values were read at, not the page's
+        // newest. A page that passes one always has it by the time a form
+        // is filled; without it the save would go unchecked.
+        let version = read_at.get_value();
+        if matches!(target, EditorTarget::Existing(_)) && based_on.is_some() && version.is_none() {
+            error.set(Some(
+                "Not saved: the person has not finished loading. Try again.".to_string(),
+            ));
+            return;
+        }
         saving.set(true);
         let was_carried = carried.get_untracked();
+        let key = draft_key.get_value();
+        let asked_in = opening.get_value();
+        if let Some(key) = &key {
+            crate::draft::set_form_saving(key, true);
+        }
+        let saved_fp = common::person_carry::person_fingerprint(&input);
         wasm_bindgen_futures::spawn_local(async move {
             let result = match target {
                 EditorTarget::New => crate::api::create_person(&input).await,
-                EditorTarget::Existing(id) => {
-                    let version = based_on.and_then(|v| v.try_get_untracked().flatten());
-                    crate::api::update_person(id, &input, version).await
-                }
+                EditorTarget::Existing(id) => crate::api::update_person(id, &input, version).await,
             };
+            if let Some(key) = &key {
+                crate::draft::set_form_saving(key, false);
+            }
             saving.try_set(false);
+            // The answer belongs to the opening Save was pressed in. The
+            // dialog may have been closed and opened again since (Cancel
+            // is not held back by a save), or the page left.
+            if opening.try_get_value() != Some(asked_in) {
+                if let Ok(SavePerson::Saved(p)) = result {
+                    // Saved all the same. The draft goes only if it still
+                    // holds what was saved: a later opening may have
+                    // typed something else under the same key, and the
+                    // unmount of a page that was left kept what it held.
+                    if let Some(key) = &key {
+                        crate::draft::clear_person_draft_if(key, saved_fp);
+                    }
+                    if let (Some(c), Some(Some(source))) =
+                        (&was_carried, source_key.try_get_value())
+                    {
+                        crate::draft::clear_person_draft_if(&source, c.source_fp);
+                    }
+                    on_saved.try_run(p);
+                }
+                // A refusal is not the form on screen's to show.
+                return;
+            }
             match result {
                 Ok(SavePerson::Saved(p)) => {
+                    // Saved: this dialog's draft goes.
+                    if let Some(key) = &key {
+                        crate::draft::clear_form_draft(key);
+                    }
                     // S8b: what was typed for a new person is on this one
                     // now, so that dialog's draft goes: only now, and only
                     // if it still holds what was carried.
@@ -843,7 +910,8 @@ pub fn PersonEditor(
                         crate::draft::clear_person_draft_if(&source, c.source_fp);
                     }
                     open.try_set(false);
-                    on_saved.run(p);
+                    // The page may be gone, and its callback with it.
+                    on_saved.try_run(p);
                 }
                 // Refused: an address here is someone else's (§7.1).
                 Ok(SavePerson::Collides(w)) => {
@@ -870,7 +938,10 @@ pub fn PersonEditor(
                     status: status @ (404 | 412),
                     ..
                 }) if matches!(target, EditorTarget::Existing(_)) => {
-                    error.try_set(Some(stale_save_message(status == 404, try_keep())));
+                    // A draft is promised only when one was written: with
+                    // nothing typed there is none to offer after a reload.
+                    let kept = kept_state() == Some(true);
+                    error.try_set(Some(stale_save_message(status == 404, kept)));
                 }
                 // A refusal the API explained (a list over its limit, a
                 // value it won't take) reads as its own sentence.
@@ -980,6 +1051,7 @@ pub fn PersonEditor(
             (EditorTarget::Existing(_), Some(now)) if now != read => now,
             _ => {
                 draft.load(typed);
+                stamp();
                 return false;
             }
         };
@@ -991,6 +1063,7 @@ pub fn PersonEditor(
         .rebased_on(&now);
         draft.load(rebased);
         baseline.try_set_value(now);
+        stamp();
         true
     };
 
@@ -1059,6 +1132,12 @@ pub fn PersonEditor(
             push_undo_toast(
                 "Changes discarded",
                 std::sync::Arc::new(move || {
+                    // The page may have been left meanwhile, or the dialog
+                    // opened again: an Undo then loaded over the form in
+                    // use.
+                    if open.try_get_untracked() != Some(false) {
+                        return;
+                    }
                     // Never two dialogs: a merge dialog that is open goes
                     // first, and one that is saving is not interrupted.
                     if let Some(merge) = merge_dialog {
@@ -1070,6 +1149,12 @@ pub fn PersonEditor(
                             );
                             return;
                         }
+                    }
+                    // Going back from a merge this editor asked for has
+                    // reopened it, with what was typed there: that form
+                    // is in use now, and stays.
+                    if open.try_get_untracked() != Some(false) {
+                        return;
                     }
                     let changed = put_back(typed.clone(), read.clone());
                     restoring.set_value(true);
@@ -1295,7 +1380,7 @@ fn listed_twice(emails: &[ContactPoint]) -> bool {
 
 /// What a save was refused for, for marking rows (S8a).
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Flagged {
+pub(crate) struct Flagged {
     /// Keys of addresses that belong to someone else: a row is marked
     /// while it holds one.
     taken: Vec<String>,

@@ -98,15 +98,27 @@ impl MergePeople {
     }
 }
 
+/// Whether the merge dialog is on screen, asked from where there is no
+/// context: the cascade's confirmation is not opened beside it.
+#[must_use]
+pub fn on_screen() -> bool {
+    GLOBAL
+        .with(std::cell::Cell::get)
+        .is_some_and(MergePeople::is_open)
+}
+
 /// Open the dialog with `request`. Returns whether it was opened: not
-/// when one is on screen already, when the page it was asked on has been
-/// left, or when there is no dialog.
+/// when one is on screen already (this one or the cascade's confirmation),
+/// when the page it was asked on has been left, or when there is no
+/// dialog.
 pub fn ask(request: MergeAsk) -> bool {
     let Some(dialog) = GLOBAL.with(std::cell::Cell::get) else {
         return false;
     };
     if dialog.request.try_with_untracked(Option::is_some) != Some(false)
         || request.asked_on != current_path()
+        // Never two questions at once: each deletes or closes something.
+        || super::cascade_confirm::on_screen()
     {
         return false;
     }
@@ -132,17 +144,28 @@ fn told_apart_by(person: &Person) -> String {
     .join(" \u{b7} ")
 }
 
-/// A failed merge, in words for the person. The API's own sentence where
-/// it gave one; a missing person is said here, because the API's words
-/// for it name neither of the two.
-fn said(e: &UiError) -> String {
+/// What the dialog was doing when the API failed it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Doing {
+    /// Reading what the merge would do: nothing was asked to change.
+    ReadingThePlan,
+    Merging,
+}
+
+/// A failed read of the plan or a failed merge, in words for the person.
+/// The API's own sentence where it gave one; a missing person is said
+/// here, because the API's words for it name neither of the two.
+fn said(doing: Doing, e: &UiError) -> String {
     match e {
         UiError::Api { status: 404, .. } => "One of these two is no longer in your registry \
              (deleted, or merged already). Go back and look again."
             .to_string(),
-        e => e
-            .explained()
-            .unwrap_or_else(|| format!("Couldn\u{2019}t merge: {e}")),
+        e => e.explained().unwrap_or_else(|| match doing {
+            Doing::ReadingThePlan => {
+                format!("Couldn\u{2019}t read what the merge would do: {e}")
+            }
+            Doing::Merging => format!("Couldn\u{2019}t merge: {e}"),
+        }),
     }
 }
 
@@ -184,6 +207,13 @@ pub fn MergePeopleModal() -> impl IntoView {
     let settling = RwSignal::new(false);
     // Only the latest read is shown.
     let read_v = StoredValue::new(0u32);
+    // Which press of Merge is being waited on. A press that got no answer
+    // in time is given up on (the dialog must not stay locked on a request
+    // that never settles), and its answer, if one comes, is told apart.
+    let attempt = StoredValue::new(0u32);
+    // Which opening of the dialog: an answer belongs to the question it
+    // was given in.
+    let opening = StoredValue::new(0u32);
     let back_ref: NodeRef<html::Button> = NodeRef::new();
 
     // Read the plan for the pair as it is now, and the two people.
@@ -208,7 +238,7 @@ pub fn MergePeopleModal() -> impl IntoView {
                 return;
             }
             cards.try_set(people);
-            plan.try_set(Some(answered.map_err(|e| said(&e))));
+            plan.try_set(Some(answered.map_err(|e| said(Doing::ReadingThePlan, &e))));
         });
     };
 
@@ -225,6 +255,8 @@ pub fn MergePeopleModal() -> impl IntoView {
             // An answer still on its way to an earlier question is not
             // this one's.
             read_v.update_value(|v| *v = v.wrapping_add(1));
+            attempt.update_value(|v| *v = v.wrapping_add(1));
+            opening.update_value(|v| *v = v.wrapping_add(1));
             let asked = request.get_untracked();
             pair.set(asked.map(|a| (a.kept, a.other)));
             load();
@@ -309,8 +341,54 @@ pub fn MergePeopleModal() -> impl IntoView {
         }
         busy.set(true);
         error.set(None);
+        let mine = attempt.get_value().wrapping_add(1);
+        attempt.set_value(mine);
+        // Still the question the press was made in, and still the press
+        // being waited on.
+        let asked_in = opening.get_value();
+        let same_question = move || {
+            opening.try_get_value() == Some(asked_in)
+                && request.try_with_untracked(Option::is_some) == Some(true)
+        };
+        let waited_on = move || same_question() && attempt.try_get_value() == Some(mine);
+        // The timer does not wait for the request: one that never settles
+        // would keep the dialog locked, with no way back.
+        Timeout::new(common::save_watch::GIVE_UP_AFTER_MS, move || {
+            if waited_on() && busy.try_get_untracked() == Some(true) {
+                busy.try_set(false);
+                error.try_set(Some(
+                    "No answer yet. The merge may still go through: go back and look at \
+                     both people before you try again."
+                        .to_string(),
+                ));
+            }
+        })
+        .forget();
         wasm_bindgen_futures::spawn_local(async move {
-            match crate::api::merge_people(kept, other, &shown.token).await {
+            let answered = crate::api::merge_people(kept, other, &shown.token).await;
+            // A refusal of a press that a later press replaced says
+            // nothing about the one being waited on.
+            if same_question() && !waited_on() && answered.is_err() {
+                return;
+            }
+            if !same_question() {
+                // An answer to a press that was given up on, after the
+                // person went back: the asker was told "not merged", so
+                // only say what happened. A refusal changed nothing.
+                if answered.is_ok() {
+                    if let Some(Some(sub)) = subject.try_get_value() {
+                        for id in [kept, other] {
+                            crate::draft::clear_form_draft(&PersonForm::Edit(id).key(&sub));
+                        }
+                    }
+                    push_toast(
+                        ToastLevel::Success,
+                        "The merge went through after all. Reload to see it.",
+                    );
+                }
+                return;
+            }
+            match answered {
                 Ok(person) => {
                     // What this device kept of either is of a person who
                     // is gone, or of a card that no longer reads so.
@@ -356,7 +434,7 @@ pub fn MergePeopleModal() -> impl IntoView {
                         // goes, and its Merge button with it.
                         Err(e) => {
                             if read_v.try_get_value() == Some(v) {
-                                plan.try_set(Some(Err(said(&e))));
+                                plan.try_set(Some(Err(said(Doing::ReadingThePlan, &e))));
                             }
                         }
                     }
@@ -366,7 +444,7 @@ pub fn MergePeopleModal() -> impl IntoView {
                     }
                 }
                 Err(e) => {
-                    error.try_set(Some(said(&e)));
+                    error.try_set(Some(said(Doing::Merging, &e)));
                     busy.try_set(false);
                     if current_path() != asked.asked_on {
                         dialog.withdraw();
@@ -731,17 +809,27 @@ mod tests {
     fn a_failed_merge_is_said_in_words() {
         // The API's own sentence, where it gave one.
         assert_eq!(
-            said(&UiError::api(
-                409,
-                "another change to these people is in progress: try again"
-            )),
+            said(
+                Doing::Merging,
+                &UiError::api(
+                    409,
+                    "another change to these people is in progress: try again"
+                )
+            ),
             "Another change to these people is in progress: try again"
         );
         // A missing person: which of the two is never said.
-        let gone = said(&UiError::api(404, "person not found"));
+        let gone = said(Doing::Merging, &UiError::api(404, "person not found"));
         assert!(gone.starts_with("One of these two"), "{gone}");
         // Anything else is not passed on as if it were a sentence.
-        let broke = said(&UiError::api(500, "boom"));
+        let broke = said(Doing::Merging, &UiError::api(500, "boom"));
         assert!(broke.starts_with("Couldn\u{2019}t merge"), "{broke}");
+        // A plan that could not be read is not a merge that failed.
+        let unread = said(Doing::ReadingThePlan, &UiError::api(500, "boom"));
+        assert!(
+            unread.starts_with("Couldn\u{2019}t read what the merge would do"),
+            "{unread}"
+        );
+        assert!(!unread.contains("Couldn\u{2019}t merge"), "{unread}");
     }
 }

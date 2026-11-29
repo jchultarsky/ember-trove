@@ -6,6 +6,93 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.35.0] - 2026-11-28
+
+### Added
+- **Companies** (S10a, #368; ONTOLOGY §8). A registry of organisations
+  beside People: a record, not a node, and not the free-text company
+  line on a person (which is unchanged).
+  - **Companies** in the sidebar and the command palette ("Go to
+    Companies"). `/companies` lists yours, with a filter box that finds
+    a company by any of its names, its industry, its website or its
+    description. `/companies/{id}` is a company's page: its names, its
+    website and key links as links, its contact details, its notes as
+    Markdown.
+  - One editor for a new company and an edit. A website or a key link
+    typed without `https://` gets it. What you type is kept on this
+    device while the dialog is open and offered again after a reload;
+    Escape with changes can be undone.
+  - While you type a website, the editor names your other companies at
+    that domain. It is a warning: the save goes through.
+  - `GET`/`POST /api/companies`, `GET`/`PUT`/`DELETE /api/companies/{id}`.
+    A company has a name (the only required field), a legal name,
+    alternate names, a website, an industry, a short description, labeled
+    emails, phones and addresses, a time zone, key links (a payroll
+    portal, a help desk) and free Markdown.
+  - The domain is a **warning**, never a refusal: a company's answer
+    names your other companies whose website has the same host, and
+    `POST /api/companies/same-domain` answers the same for a website as
+    typed (at most 20 are named). No save is refused for it.
+  - A save carries the version it was made from (`expected_updated_at`,
+    required, the `updated_at` as read, to the microsecond): from a page
+    that is out of date it is a 412 and writes nothing.
+  - The list's cards carry the legal and alternate names too, so the
+    page can filter on them without a search request.
+- Migration 059 adds the `companies` table. It touches no person.
+
+### Changed
+- **Backup format 16.** An archive carries every account's companies, in
+  full. A release before this one refuses a format-16 archive. An archive
+  of format 3 to 15 still restores; it holds no company, so the companies
+  there now are left as they are, and the restore preview says so.
+- Deleting an account deletes its companies; the preview counts them.
+
+### Fixed
+- A person's notes or address holding a NUL character answered 500. It
+  is a 422 now, as for a company's text.
+- **The person editor** (found by the review of the Companies page):
+  - A form brought back with Undo right after a merge, before the page
+    had read the person again, could be saved over the merge. A save
+    now carries the version its values were read at, and such a save is
+    refused ("changed somewhere else").
+  - Undo pressed after the dialog had been opened again loaded the old
+    form over the one in use. It now does nothing then.
+  - Leaving the page while a save was on its way kept a draft of what
+    had just been saved, offered again on the next visit (and the app
+    could stop responding to input). The draft now goes with the save.
+  - A save's answer now acts only on the opening of the dialog it was
+    pressed in. Cancelled and opened again while a save was on its way,
+    the dialog was closed by the late answer and what had been typed
+    since was dropped, draft included; and Undo pressed while a merge
+    asked from the editor was on screen loaded the old form over the
+    one that came back.
+  - A save refused because the person changed elsewhere no longer says
+    "what you typed is kept on this device" when nothing was typed.
+- **A company's page**: Edit pressed right after a save, before the page
+  had read the company again, opened the form on the values from before
+  the save, and saving it was refused as "changed somewhere else". The
+  page now starts from what the save answered.
+- **The person and company editors**: leaving the page while a save was
+  on its way and coming back before the answer reopened the form from
+  its draft, with what was being saved; a second Save then made a second
+  person or company. The draft is not offered while its save is on its
+  way.
+- **The merge dialog and the close-a-project confirmation**:
+  - A request that never gets an answer no longer leaves the dialog
+    locked with no way out. After 15 seconds it says there is no answer
+    yet and Go back works again; if the answer comes after that, a
+    message says the change went through.
+  - A plan that can't be read says so, in place of "Couldn't merge".
+  - The two are never on screen together.
+
+### Security
+- A company is its owner's alone: never shared, and the admin role does
+  not reach it. Someone else's company answers exactly as a missing one
+  does. No route takes typed text in a query string, and nothing of a
+  company is logged, sent to a webhook, indexed for search or exported.
+- A website and a key link must be `http://` or `https://` addresses, on
+  a save and on a restore: they are shown as links.
+
 ## [3.34.0] - 2026-11-27
 
 ### Changed

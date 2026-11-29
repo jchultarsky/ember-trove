@@ -62,7 +62,7 @@ pub trait AccountRepo: Send + Sync {
     /// - their nodes go, with everything on them, shared or not;
     /// - their notes go, on any node; their live tasks on other people's
     ///   nodes pass to the node's owner (off My Day), and the rest go;
-    /// - their captures, People, tags, templates, saved searches,
+    /// - their captures, People, Companies, tags, templates, saved searches,
     ///   favorites, webhooks and editor settings go;
     /// - grants to them go; what stays on other people's nodes and names
     ///   them (History entries, version authorship, `granted_by`) is
@@ -242,6 +242,12 @@ impl AccountRepo for PgAccountRepo {
                 subject_id,
             )
             .await?,
+            companies: count(
+                &mut conn,
+                "SELECT count(*) FROM companies WHERE owner_id = $1",
+                subject_id,
+            )
+            .await?,
             files: count(&mut conn, FILES, subject_id).await?,
             settings,
         })
@@ -321,6 +327,13 @@ impl AccountRepo for PgAccountRepo {
             subject_id,
         )
         .await?;
+        // S10a: nothing hangs on a company yet, and no node reaches it.
+        let companies = exec(
+            &mut tx,
+            "DELETE FROM companies WHERE owner_id = $1",
+            subject_id,
+        )
+        .await?;
         // Before the nodes, so favorites of their own nodes are counted
         // here rather than vanishing in the cascade.
         let mut settings = 0;
@@ -372,6 +385,7 @@ impl AccountRepo for PgAccountRepo {
             tasks_handed_over,
             captures,
             people,
+            companies,
             files,
             settings,
         })

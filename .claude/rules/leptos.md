@@ -24,7 +24,7 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   <Route path=path!("/tasks/captures") view=|| view!{ <TasksView active=TasksTab::Captures/> } />
   ```
 - **URL map:** `/tasks/my-day` · `/tasks/captures` · `/tasks/calendar` · `/dashboard` ·
-  `/graph` · `/search` · `/notes` · `/people` · `/people/:id` · `/nodes` · `/nodes/new` · `/nodes/:id` ·
+  `/graph` · `/search` · `/notes` · `/people` · `/people/:id` · `/companies` · `/companies/:id` · `/nodes` · `/nodes/new` · `/nodes/:id` ·
   `/nodes/:id/edit` · `/tags` · `/templates` · `/data-health` · `/webhooks` · `/admin/users` · `/admin/permissions` ·
   `/admin/backup` · `/admin/performance`. Legacy `/my-day`, `/inbox`, `/calendar` redirect to `/tasks/...`
   (bookmarks/PWA shortcuts predating v2.3.0). The Inbox became Captures (S4c,
@@ -417,17 +417,98 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   `stale_save_message`: it says to reload, and promises a kept draft
   only when `try_keep()` stored one. Any other write of a person from
   the browser sends its version the same way.
-  - **The version is read when Save is pressed, so it proves nothing
-    about the form.** A form that was set aside and comes back (a kept
-    draft, Undo, back from the merge dialog) may have been read before
-    the person changed, and would pass the check and write the old
-    values back. Every such path goes through
+  - **The version travels with the form's values** (`read_at`, set by
+    `stamp()`), never read when Save is pressed (2026-11-28; the company
+    editor does the same). `stamp()` is called wherever the form is
+    filled from `initial` or put onto it: a fresh opening, the restore
+    effect, `put_back`. Read at Save it was the page's newest version,
+    and a form put back while the page was still reading the person
+    again (Undo right after a merge) passed the check and wrote its
+    older values over the merge. A new place that loads the form calls
+    `stamp()` beside the load.
+  - A form that was set aside and comes back (a kept draft, Undo, back
+    from the merge dialog) may have been read before the person
+    changed. Every such path goes through
     `PersonFormDraft::rebased_on` (`put_back`, and the restore effect):
     only what was typed, on the person as they are now, with the
     `CHANGED_SINCE` notice (`rebased` keeps it across a reload). A new
     way to bring a form back does the same.
+  - **An Undo acts only while its dialog is closed**
+    (`open == Some(false)`): pressed after the dialog was opened again,
+    it loaded over the form in use. And **a save that succeeds clears
+    its draft key itself**, and calls `on_saved.try_run`: the page may
+    have been left while the request was on its way, and then no
+    closing drops the draft the unmount kept (and `run` on the page's
+    disposed callback panicked).
   - After a 412 the merge dialog ignores Merge for `SETTLE_MS`: a
     second press meant for the old plan must not confirm the new one.
+  - **A save's answer acts on the form only in the opening it was
+    pressed in** (`opening`, bumped by the open effect; 2026-11-29).
+    Cancel is not held back by a save, so the dialog can be closed and
+    opened again before the answer. A late success then clears the
+    draft only if it still holds what was saved
+    (`clear_person_draft_if`), and a late refusal is dropped. An Undo
+    checks `open` again after it sent a merge dialog back: going back
+    reopens the editor it was asked from.
+  - **A draft is not offered while its save is on its way**
+    (`draft::set_form_saving` / `is_form_saving`, a thread-local, since
+    the request outlives its page). A page left and come back to before
+    the answer would reopen the form with what is being saved, and
+    nothing closes it. The company editor does the same; a new editor
+    with a restore effect does too.
+  - "Kept on this device" is said only when a draft was written
+    (`kept_state() == Some(true)`), not when there was nothing to keep.
+- **A page that re-reads after a save uses the save's own answer
+  until the read lands** (`CompanyView`'s `saved`): a `LocalResource`
+  keeps its old value while it reloads, so "is there a value" does not
+  mean "it is the saved one". Where the Edit button sits inside a
+  `<Suspense>` that falls back during the read (the person page), it
+  can't be pressed then and this is not needed.
+- **A confirmation dialog gives up on a request that doesn't answer**
+  (the merge dialog and the cascade's; 2026-11-29). A timer of
+  `save_watch::GIVE_UP_AFTER_MS`, which does not wait for the request,
+  releases `busy` and says there is no answer yet, so Go back works.
+  An answer is told apart by `opening` (which question) and `attempt`
+  (which press): a success in the same question is carried out as
+  usual; a success after the person went back only says so in a toast
+  (the asker was already told `on_back`); a refusal of a press that was
+  replaced or left is dropped. A new dialog that saves does the same.
+- **The merge dialog and the cascade's confirmation are never open
+  together**: each `ask` refuses while the other is `on_screen()`. A
+  third dialog of that kind joins both checks.
+- **Companies** (S10a, #368; `companies_view.rs`): the registry, a
+  company's page and `CompanyEditor`, modelled on the person editor.
+  - **Nothing typed goes into a URL.** The list is whole and the filter
+    box filters it in the page (`CompanySummary::matches`, in `common`);
+    the domain check is `api::companies_at_domain`, a POST. Don't add a
+    `?q=` to the page or the API.
+  - **The editor's draft is `CompanyFormDraft`** (`common::form_draft`,
+    `draft::write_company_draft`), under the form-draft prefix, so
+    logout wipes it and the sweep expires it. A form that comes back
+    (a kept draft, Undo) over a company changed since goes through
+    `CompanyFormDraft::rebased_on`: Save sends the version the page
+    read last, which proves nothing about a form read earlier.
+  - Save runs `common::company::normalize` on `for_sending(typed)`
+    first (a website or key link typed without a scheme gets
+    `https://`), so a refusal is the API's own sentence without the
+    round trip. A 412 or 404 is `stale_save_message`, which promises a
+    kept draft only when `try_keep()` stored one.
+  - **The domain warning never blocks.** It is asked 400 ms after the
+    website stops changing, only the latest answer is shown, and a
+    failed ask says nothing (a secondary read). Its links leave the
+    dialog open, so the unmount keeps the draft.
+  - The editor's own lists (`NameListEditor`, `KeyLinkEditor`) track
+    their signal and write typing through untracked: a load redraws
+    them, a keystroke does not.
+  - **A web address is an `href` only through `web_link`**, which
+    checks `is_web_url` again in the page. The body is
+    `render_markdown_plain` (sanitized; no wiki links, no mentions: a
+    company is never shared, and its text names nobody).
+  - Rows and the back control are `<a href>`. Delete is
+    `DeleteConfirmModal` without `details` (nothing hangs on a company
+    yet; when S10b links people, it gets counts).
+  - The icon is `sidebar::COMPANIES_ICON` (`work`, already in the font
+    subset).
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.
