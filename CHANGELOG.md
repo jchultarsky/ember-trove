@@ -58,6 +58,30 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   - Leaving the page while a save was on its way kept a draft of what
     had just been saved, offered again on the next visit (and the app
     could stop responding to input). The draft now goes with the save.
+  - A save's answer now acts only on the opening of the dialog it was
+    pressed in. Cancelled and opened again while a save was on its way,
+    the dialog was closed by the late answer and what had been typed
+    since was dropped, draft included; and Undo pressed while a merge
+    asked from the editor was on screen loaded the old form over the
+    one that came back.
+  - A save refused because the person changed elsewhere no longer says
+    "what you typed is kept on this device" when nothing was typed.
+- **A company's page**: Edit pressed right after a save, before the page
+  had read the company again, opened the form on the values from before
+  the save, and saving it was refused as "changed somewhere else". The
+  page now starts from what the save answered.
+- **The person and company editors**: leaving the page while a save was
+  on its way and coming back before the answer reopened the form from
+  its draft, with what was being saved; a second Save then made a second
+  person or company. The draft is not offered while its save is on its
+  way.
+- **The merge dialog and the close-a-project confirmation**:
+  - A request that never gets an answer no longer leaves the dialog
+    locked with no way out. After 15 seconds it says there is no answer
+    yet and Go back works again; if the answer comes after that, a
+    message says the change went through.
+  - A plan that can't be read says so, in place of "Couldn't merge".
+  - The two are never on screen together.
 
 ### Security
 - A company is its owner's alone: never shared, and the admin role does

@@ -442,6 +442,40 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     disposed callback panicked).
   - After a 412 the merge dialog ignores Merge for `SETTLE_MS`: a
     second press meant for the old plan must not confirm the new one.
+  - **A save's answer acts on the form only in the opening it was
+    pressed in** (`opening`, bumped by the open effect; 2026-11-29).
+    Cancel is not held back by a save, so the dialog can be closed and
+    opened again before the answer. A late success then clears the
+    draft only if it still holds what was saved
+    (`clear_person_draft_if`), and a late refusal is dropped. An Undo
+    checks `open` again after it sent a merge dialog back: going back
+    reopens the editor it was asked from.
+  - **A draft is not offered while its save is on its way**
+    (`draft::set_form_saving` / `is_form_saving`, a thread-local, since
+    the request outlives its page). A page left and come back to before
+    the answer would reopen the form with what is being saved, and
+    nothing closes it. The company editor does the same; a new editor
+    with a restore effect does too.
+  - "Kept on this device" is said only when a draft was written
+    (`kept_state() == Some(true)`), not when there was nothing to keep.
+- **A page that re-reads after a save uses the save's own answer
+  until the read lands** (`CompanyView`'s `saved`): a `LocalResource`
+  keeps its old value while it reloads, so "is there a value" does not
+  mean "it is the saved one". Where the Edit button sits inside a
+  `<Suspense>` that falls back during the read (the person page), it
+  can't be pressed then and this is not needed.
+- **A confirmation dialog gives up on a request that doesn't answer**
+  (the merge dialog and the cascade's; 2026-11-29). A timer of
+  `save_watch::GIVE_UP_AFTER_MS`, which does not wait for the request,
+  releases `busy` and says there is no answer yet, so Go back works.
+  An answer is told apart by `opening` (which question) and `attempt`
+  (which press): a success in the same question is carried out as
+  usual; a success after the person went back only says so in a toast
+  (the asker was already told `on_back`); a refusal of a press that was
+  replaced or left is dropped. A new dialog that saves does the same.
+- **The merge dialog and the cascade's confirmation are never open
+  together**: each `ask` refuses while the other is `on_screen()`. A
+  third dialog of that kind joins both checks.
 - **Companies** (S10a, #368; `companies_view.rs`): the registry, a
   company's page and `CompanyEditor`, modelled on the person editor.
   - **Nothing typed goes into a URL.** The list is whole and the filter

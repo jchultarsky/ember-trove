@@ -37,12 +37,11 @@ Keep it current as part of each change (see `POLICY.md` §10).
   Backup format 15. Not built, by decision: an undo, a report of
   leftover mentions, and "Update" for stale labels. A form set aside
   (a kept draft, an Undo, back from the merge dialog) goes back onto
-  the person as they are now (`PersonFormDraft::rebased_on`). Left from
-  the reviews, all low: a merge POST that never settles leaves the
-  dialog unclosable (as the cascade's); "Couldn't merge" is said for a
-  failed plan read; the stale-save notice can promise a kept draft when
-  nothing was typed; the cascade and merge dialogs can both be open on
-  Data health. **Next:** S10a
+  the person as they are now (`PersonFormDraft::rebased_on`). The four
+  low findings left from its reviews (a merge POST that never settles,
+  "Couldn't merge" for a failed plan read, a kept draft promised with
+  nothing typed, the cascade and merge dialogs both open) were fixed
+  with S10a's release. **Next:** S10a
   (the Company entity). Rules: "Merging two people" and "Aliases" in
   `.claude/rules/api.md`, "Merging two people is one dialog" in
   `.claude/rules/leptos.md`.
