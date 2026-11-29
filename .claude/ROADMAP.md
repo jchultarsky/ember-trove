@@ -5,19 +5,22 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-11-28)
 
-- **S10a in progress: the Company entity** (#368; ONTOLOGY §8, §14;
-  owner decisions of 2026-11-28: the core record, backups hold a company
-  in full, the domain warning is keyed on the website only, no
-  suggestions from `people.company` until S10b). The data and the API
-  are built (PR #369): migration 059, `common::company`,
-  `/api/companies`, backup format 16, the purge. So is the page (second
-  PR): `/companies`, `/companies/{id}`, the editor with its draft and
-  domain warning, sidebar and palette entries, `companies.spec.ts`.
-  **Not released** (a migration: VM snapshot first). **Next:** the
-  release; then S10b (links between people and companies, account
-  numbers, what `people.company` becomes). Not built, on purpose:
-  companies in the palette's search and in global search (nothing of a
-  company is indexed). Rules: "Companies" in `.claude/rules/api.md` and
+- **v3.35.0 shipped: S10a, the Company entity** (#368, PRs #369 and
+  #370; ONTOLOGY §8, §14; owner decisions of 2026-11-28: the core
+  record, backups hold a company in full, the domain warning is keyed
+  on the website only, no suggestions from `people.company` until
+  S10b). Migration 059, `common::company`, `/api/companies`, backup
+  format 16, the purge; `/companies`, `/companies/{id}`, the editor
+  with its draft and domain warning, sidebar and palette entries.
+  With it: the person-editor fixes of PR #371 and the review leftovers
+  of PR #372 (dialogs that give up on a request with no answer, a
+  save's answer bound to its opening, no draft offered while its save
+  is on its way). Not built, on purpose: companies in the palette's
+  search and in global search (nothing of a company is indexed).
+  Not covered by a test: the merge and cascade dialogs asked at once,
+  and the late-answer paths after a give-up. **Next:** S10b (links
+  between people and companies, account numbers, what `people.company`
+  becomes). Rules: "Companies" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
 
 - **v3.34.0 shipped: help lines in the Brief editor** (#317, PR #318).
