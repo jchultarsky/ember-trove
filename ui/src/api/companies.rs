@@ -68,3 +68,27 @@ pub async fn companies_at_domain(
     )
     .await
 }
+
+/// The company lines typed on the caller's people (S10b): each line, who
+/// carries it, and the caller's companies of that name. A read.
+pub async fn fetch_line_suggestions() -> Result<Vec<common::company_link::LineSuggestion>, UiError>
+{
+    get_json("/companies/suggestions").await
+}
+
+/// Link everyone who carries `line` to `company` (`None`: a new company
+/// named as the line) and take the line off them. The line travels in
+/// the body.
+pub async fn link_company_line(
+    line: &str,
+    company: Option<CompanyId>,
+) -> Result<common::company_link::LinkedLine, UiError> {
+    post_json(
+        "/companies/link-line",
+        &common::company_link::LinkLineRequest {
+            line: line.to_string(),
+            company,
+        },
+    )
+    .await
+}

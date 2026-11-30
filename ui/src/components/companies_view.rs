@@ -21,10 +21,11 @@ use common::person::ContactPoint;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_params_map};
 
+use crate::components::company_links::{CompanyPeople, LineSuggestions};
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::{IconButton, IconButtonVariant};
 use crate::components::load_error::LoadError;
-use crate::components::modals::delete_confirm::DeleteConfirmModal;
+use crate::components::modals::delete_confirm::{DeleteConfirmModal, DeleteDetails};
 use crate::components::modals::{ModalPlacement, ModalShell};
 use crate::components::page_header::PageHeader;
 use crate::components::people_view::{
@@ -901,6 +902,11 @@ pub fn CompaniesView() -> impl IntoView {
                     prop:value=move || query.get()
                     on:input=move |ev| query.set(event_target_value(&ev))
                 />
+                // S10b: the company names typed on people. Linking one
+                // may make a company, so the list is read again.
+                <LineSuggestions on_linked=Callback::new(move |()| {
+                    version.try_update(|v| *v += 1);
+                }) />
                 // Transition, not Suspense: a refetch after a create keeps
                 // the current list on screen.
                 <Transition fallback=|| view! { <p class="text-sm text-stone-400">"Loading\u{2026}"</p> }>
@@ -1034,6 +1040,17 @@ fn CompanyView(id: CompanyId) -> impl IntoView {
         version.try_update(|v| *v += 1);
         push_toast(ToastLevel::Success, "Saved.");
     });
+    // S10b: what the delete takes with it, from the page's own read of
+    // the company. Delete stays off until that read is on screen.
+    let delete_details = Signal::derive(move || match viewed.get() {
+        None => DeleteDetails::Counting,
+        Some(Err(_)) => DeleteDetails::Failed,
+        Some(Ok(v)) => DeleteDetails::Counted {
+            losses: common::company_link::delete_losses(v.people.len()),
+            kept: 0,
+            warning: common::company_link::delete_note(v.people.len()),
+        },
+    });
     let delete = Callback::new(move |()| {
         confirm_delete.set(false);
         wasm_bindgen_futures::spawn_local(async move {
@@ -1068,6 +1085,7 @@ fn CompanyView(id: CompanyId) -> impl IntoView {
                     item_name=name
                     on_confirm=delete
                     on_cancel=Callback::new(move |()| confirm_delete.set(false))
+                    details=delete_details
                 />
                 // Transition: a refetch after a save keeps the page on
                 // screen, and its scroll.
@@ -1128,9 +1146,7 @@ fn CompanyCard(
     let ViewedCompany {
         company,
         same_domain,
-        // The company's people (S10b, #373): the section for them comes
-        // with the page's own change.
-        ..
+        people,
     } = viewed;
     let subtitle = [company.legal_name.clone(), company.industry.clone()]
         .into_iter()
@@ -1247,6 +1263,8 @@ fn CompanyCard(
                     "Just a name so far. Edit to add a website, contact details, key links or notes."
                 </p>
             })}
+            // S10b: the reverse view of the links.
+            <CompanyPeople people=people />
         </div>
     }
 }

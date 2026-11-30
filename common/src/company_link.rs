@@ -200,16 +200,26 @@ pub fn suggestions(holders: &[LineHolder], companies: &[CompanySummary]) -> Vec<
     let mut out: Vec<LineSuggestion> = by_key
         .into_values()
         .map(|group| {
-            // The spelling most of them use; of two used equally, the
-            // first in order, so the answer does not change between reads.
-            let mut spellings: BTreeMap<&str, usize> = BTreeMap::new();
+            // The spelling most of them use, with runs of white space as
+            // one (a company may be named as it). Of two used equally:
+            // one with both capitals and small letters before one typed
+            // all in either, then the last in order, so the answer does
+            // not change between reads.
+            let mut spellings: BTreeMap<String, usize> = BTreeMap::new();
             for h in &group {
-                *spellings.entry(h.line.trim()).or_default() += 1;
+                let spelt = h.line.split_whitespace().collect::<Vec<_>>().join(" ");
+                *spellings.entry(spelt).or_default() += 1;
             }
+            let mixed =
+                |s: &str| s.chars().any(char::is_uppercase) && s.chars().any(char::is_lowercase);
             let line = spellings
                 .iter()
-                .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
-                .map(|(s, _)| (*s).to_string())
+                .max_by(|a, b| {
+                    a.1.cmp(b.1)
+                        .then_with(|| mixed(a.0).cmp(&mixed(b.0)))
+                        .then_with(|| a.0.cmp(b.0))
+                })
+                .map(|(s, _)| s.clone())
                 .unwrap_or_default();
             let mut people: Vec<PersonName> = group
                 .iter()
@@ -300,6 +310,52 @@ pub struct LinkedLine {
 #[must_use]
 pub fn replaces_line(line: Option<&str>, company: &CompanySummary) -> bool {
     line.is_some_and(|l| names_company(l, company))
+}
+
+// ── Words the pages share ───────────────────────────────────────────────────
+
+/// Who carries a line, in a few words: up to three names, then how many
+/// more.
+#[must_use]
+pub fn who(people: &[PersonName]) -> String {
+    const SHOWN: usize = 3;
+    let names: Vec<&str> = people
+        .iter()
+        .take(SHOWN)
+        .map(|p| p.display_name.as_str())
+        .collect();
+    match people.len().saturating_sub(SHOWN) {
+        0 => names.join(", "),
+        more => format!("{} and {more} more", names.join(", ")),
+    }
+}
+
+/// What deleting a company with `people` linked to it takes with it, for
+/// the confirmation: the links. Empty when nobody is linked.
+#[must_use]
+pub fn delete_losses(people: usize) -> Vec<String> {
+    match people {
+        0 => Vec::new(),
+        1 => vec!["its link to 1 person".to_string()],
+        n => vec![format!("its links to {n} people")],
+    }
+}
+
+/// What the delete does besides (owner decision, 2026-11-29): the name
+/// goes back as text. Said apart from the losses: it is not one.
+#[must_use]
+pub fn delete_note(people: usize) -> Option<String> {
+    match people {
+        0 => None,
+        1 => Some(
+            "That person keeps the company\u{2019}s name as their company line, if they have none."
+                .to_string(),
+        ),
+        _ => Some(
+            "Those people keep the company\u{2019}s name as their company line, where they have none."
+                .to_string(),
+        ),
+    }
 }
 
 // ── Merging two people (S8c) ────────────────────────────────────────────────
@@ -514,6 +570,14 @@ mod tests {
         let a = [holder(1, "A", "acme"), holder(2, "B", "Acme")];
         let b = [holder(2, "B", "Acme"), holder(1, "A", "acme")];
         assert_eq!(suggestions(&a, &[])[0].line, suggestions(&b, &[])[0].line);
+        // And not the one typed all in capitals.
+        let shouted = [holder(1, "A", "ACME CO"), holder(2, "B", "Acme Co")];
+        assert_eq!(suggestions(&shouted, &[])[0].line, "Acme Co");
+        // Nor the one typed all small, and never with a run of spaces.
+        let small = [holder(1, "A", "acme  co"), holder(2, "B", "Acme Co")];
+        assert_eq!(suggestions(&small, &[])[0].line, "Acme Co");
+        let spaced = [holder(1, "A", "Acme   Co")];
+        assert_eq!(suggestions(&spaced, &[])[0].line, "Acme Co");
     }
 
     #[test]
@@ -572,6 +636,36 @@ mod tests {
         assert!(replaces_line(Some(" initech "), &c));
         assert!(!replaces_line(Some("Initrode"), &c));
         assert!(!replaces_line(None, &c));
+    }
+
+    #[test]
+    fn who_carries_a_line_is_said_in_a_few_names() {
+        let named = |names: &[&str]| -> Vec<PersonName> {
+            names
+                .iter()
+                .enumerate()
+                .map(|(n, name)| PersonName {
+                    id: pid(n as u128),
+                    display_name: (*name).to_string(),
+                })
+                .collect()
+        };
+        assert_eq!(who(&named(&["Ada"])), "Ada");
+        assert_eq!(who(&named(&["Ada", "Abe", "Cy"])), "Ada, Abe, Cy");
+        assert_eq!(
+            who(&named(&["Ada", "Abe", "Cy", "Di", "Ed"])),
+            "Ada, Abe, Cy and 2 more"
+        );
+    }
+
+    #[test]
+    fn a_company_delete_says_what_goes_and_what_is_kept() {
+        assert!(delete_losses(0).is_empty());
+        assert_eq!(delete_note(0), None);
+        assert_eq!(delete_losses(1), ["its link to 1 person"]);
+        assert_eq!(delete_losses(4), ["its links to 4 people"]);
+        assert!(delete_note(1).is_some_and(|n| n.starts_with("That person")));
+        assert!(delete_note(4).is_some_and(|n| n.starts_with("Those people")));
     }
 
     fn link(n: u128, title: Option<&str>) -> LinkIn {

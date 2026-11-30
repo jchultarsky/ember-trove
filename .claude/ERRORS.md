@@ -510,3 +510,18 @@ Append new entries as you learn them. Format: **Symptom → Cause → Fix → da
 - **Also:** a control rebuilt by a reactive closure loses the keyboard on
   every change. Keep one element and make its attributes and children
   reactive (the chip's button), so focus survives a choice.
+
+## A callback made inside a reactive closure, closing that closure's own view (2026-11-29, S10b)
+
+- **Symptom:** `RuntimeError: unreachable` in the browser (a WASM panic)
+  right after a request answers, from a `spawn_local` continuation. The
+  e2e fixtures fail the test on "uncaught page errors"; a release build
+  prints no message.
+- **Cause:** `{move || open.get().then(|| view! { <Form on_done=Callback::new(move |x| { open.set(false); … }) /> })}`.
+  The `Callback` is made inside the closure, so the closure's owner owns
+  it. Running it sets `open` to false, the closure runs again and
+  disposes that owner, and with it the callback that is still running.
+- **Fix:** make the callback in the component's own scope, outside the
+  closure that renders the form, and pass the handle in. Do the work
+  first and close last. A plain `on:click` handler that closes its own
+  view is fine; a stored `Callback` is not.
