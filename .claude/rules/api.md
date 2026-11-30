@@ -579,6 +579,70 @@ cargo check && cargo clippy -- -D warnings
 - Nothing about a link goes to History, a webhook, the activity log,
   search or the export.
 
+## Company account numbers (S10c, #376; ONTOLOGY §8.1, §14)
+
+- A row of `company_accounts(id, company_id, owner_id, label, number,
+  key_fingerprint, …)` (migration 061). `number` is ciphertext. The
+  rules are `common::company_account`; the SQL is
+  `repo/company_account.rs`; the key is `api/src/data_key.rs`.
+- **The data key** is `DATA_KEY` (64 hex), its own key, never
+  `COOKIE_KEY` (owner decisions, 2026-11-29). AES-256-GCM from
+  `aws-lc-rs`, a random nonce per value, stored as
+  `nonce || ciphertext || tag`.
+  - Unset or blank: the feature is **off** (`state.data_key` is `None`).
+    Add, change-the-number and reveal answer 422
+    (`company_account::UNAVAILABLE`), decided before any lookup. Never
+    fall back to plain text.
+  - Set and malformed: startup stops. The error names the variable and
+    the rule, never the value.
+  - It protects a backup archive, a dump, an SQL read and the
+    database's log. Not someone who holds the running machine. Don't
+    describe it as more.
+- **A value is sealed for its place** (`data_key::Place`): kind, owner,
+  company id, row id, as associated data. Bytes copied to another row
+  or account do not open. `ACCOUNT_KIND` and `FINGERPRINT_OF` are part
+  of every stored value: changing either orphans them all.
+- **The route seals; the repo never holds a number.** The row's id is
+  chosen in the route (it is part of the place). `Sealed`'s `Debug`
+  shows a length; the request types' `Debug` shows nothing. The route
+  tests' stub panics on a number in the clear.
+- **A number is answered by one route**, `POST
+  /companies/{id}/accounts/{account_id}/reveal`, with `Cache-Control:
+  no-store`. A POST on purpose: no URL holds it and nothing caches it.
+  `CompanyAccount` (the list, and every write's answer) has no field
+  for it. Don't add the number to `ViewedCompany`, a summary, search,
+  History, a webhook, the activity log or the export.
+- **SECURITY: owner only, no admin bypass.** `CompanyAccountRepo` takes
+  the owner as `&str`; a row is found by id, company **and** owner. A
+  foreign company or row is the same 404, in the same words, as a
+  missing one. The foreign key names the company by `(id, owner_id)`,
+  so no writer can hang one account's number on another's company.
+- **`key_fingerprint`** says which key made a row (`DataKey::fingerprint`,
+  an HMAC of a fixed label: not a secret). `readable` in the list is
+  "this installation's key made it". A row of another key is kept and
+  shown as unreadable (422 `UNREADABLE` on reveal), never deleted: the
+  right key brings it back. A matching fingerprint that still fails to
+  open is logged with the row's id only.
+- A label alone can be changed, and a row removed, with no key.
+- **No lock order of its own.** A write holds a key share on its
+  company through the foreign key; a company gone meanwhile reads as
+  "company not found". The limit (20) is a bound, not a quota.
+- **Backup format 18**: `company_accounts: Option<Vec<AccountRecord>>`,
+  the ciphertext in hex, read by `repo::company_account::list_all_on`
+  in the snapshot. The backup has no key and opens nothing. `Some`
+  replaces the live rows; `None` (before 18) puts the live ones back
+  where their company is there after the restore. Either way only what
+  `company_account::restorable` lets through, against the companies
+  **as the database holds them after the restore**. The preview counts
+  the rows this installation can't read.
+- **Purge**: with the account's companies (cascade); the sweep test
+  covers `company_accounts.owner_id`.
+- **Not built**: rotating the key (re-encrypt by fingerprint). A key
+  changed by hand makes every stored number unreadable until it is put
+  back.
+- An older image does not start on a database that has 061
+  (`VersionMissing`), as for every migration.
+
 ## Captures (#234)
 
 - A capture is unclassified Inbox input (`captures`, migration 043). Notes

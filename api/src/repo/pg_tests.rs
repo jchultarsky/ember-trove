@@ -5621,6 +5621,11 @@ async fn seed_two_accounts(pool: &PgPool) -> (uuid::Uuid, uuid::Uuid, uuid::Uuid
         "INSERT INTO person_companies (person_id, company_id, owner_id)
             SELECT p.id, c.id, p.owner_id FROM people p JOIN companies c ON c.owner_id = p.owner_id"
             .to_string(),
+        // S10c: an account number on each account's company.
+        "INSERT INTO company_accounts (id, company_id, owner_id, label, number, key_fingerprint)
+            SELECT gen_random_uuid(), c.id, c.owner_id, 'no.', decode(repeat('ab', 40), 'hex'), 1
+            FROM companies c"
+            .to_string(),
         // Mentions (S9): each account's person on the shared node of each,
         // and in each note its author's person.
         format!("INSERT INTO node_mentions (node_id, person_id)
@@ -5773,6 +5778,7 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
         ("SELECT count(*) FROM people", 1),
         ("SELECT count(*) FROM companies", 1),
         ("SELECT count(*) FROM person_companies", 1), // B's own link
+        ("SELECT count(*) FROM company_accounts", 1), // on B's company
         ("SELECT count(*) FROM node_mentions", 1),    // B's person on B's node
         ("SELECT count(*) FROM note_mentions", 1),    // in B's note on B's node
         ("SELECT count(*) FROM tags", 1),
@@ -20336,5 +20342,503 @@ mod company_link_tests {
         none.person_companies = Some(Vec::new());
         restore(&pool, &none).await;
         assert!(all_links(&r).await.is_empty());
+    }
+}
+
+// ── Companies' account numbers (S10c, #376; ONTOLOGY §8.1, §14) ──────────────
+
+mod company_account_tests {
+    use super::*;
+    use crate::data_key::{DataKey, Place};
+    use crate::repo::company::{CompanyRepo, PgCompanyRepo};
+    use crate::repo::company_account::{
+        ACCOUNT_NOT_FOUND, COMPANY_NOT_FOUND, CompanyAccountRepo, PgCompanyAccountRepo, Sealed,
+    };
+    use common::backup::BackupData;
+    use common::company::{Company, CompanyInput};
+    use common::company_account::{AccountRecord, MAX_ACCOUNTS_PER_COMPANY, TOO_MANY};
+    use common::id::{CompanyAccountId, CompanyId};
+    use uuid::Uuid;
+
+    const KEY: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    const NUMBER: &str = "ACC-4471-0042";
+
+    struct Repos {
+        companies: PgCompanyRepo,
+        accounts: PgCompanyAccountRepo,
+        key: DataKey,
+    }
+
+    #[allow(clippy::expect_used)]
+    fn repos(pool: &PgPool) -> Repos {
+        Repos {
+            companies: PgCompanyRepo::new(pool.clone()),
+            accounts: PgCompanyAccountRepo::new(pool.clone()),
+            key: DataKey::from_hex(KEY).expect("key"),
+        }
+    }
+
+    impl Repos {
+        #[allow(clippy::expect_used)]
+        async fn company(&self, owner: &str, name: &str) -> Company {
+            self.companies
+                .create(
+                    owner,
+                    &CompanyInput {
+                        name: name.into(),
+                        ..CompanyInput::default()
+                    },
+                )
+                .await
+                .expect("company")
+        }
+
+        /// Sealed as the route seals it: for this owner, company and row.
+        #[allow(clippy::expect_used)]
+        fn seal(&self, owner: &str, company: CompanyId, id: CompanyAccountId, n: &str) -> Sealed {
+            let ids = [company.0, id.0];
+            Sealed {
+                bytes: self
+                    .key
+                    .seal(
+                        Place {
+                            kind: "company_account",
+                            owner,
+                            ids: &ids,
+                        },
+                        n,
+                    )
+                    .expect("seal"),
+                key_fingerprint: self.key.fingerprint(),
+            }
+        }
+
+        fn open(
+            &self,
+            owner: &str,
+            company: CompanyId,
+            id: CompanyAccountId,
+            s: &Sealed,
+        ) -> String {
+            let ids = [company.0, id.0];
+            self.key
+                .open(
+                    Place {
+                        kind: "company_account",
+                        owner,
+                        ids: &ids,
+                    },
+                    &s.bytes,
+                )
+                .unwrap_or_else(|e| format!("did not open: {e}"))
+        }
+
+        #[allow(clippy::expect_used)]
+        async fn add(
+            &self,
+            owner: &str,
+            company: CompanyId,
+            label: &str,
+            n: &str,
+        ) -> CompanyAccountId {
+            let id = CompanyAccountId::new();
+            self.accounts
+                .create(owner, company, id, label, &self.seal(owner, company, id, n))
+                .await
+                .expect("add");
+            id
+        }
+
+        #[allow(clippy::expect_used)]
+        async fn labels(&self, owner: &str, company: CompanyId) -> Vec<String> {
+            self.accounts
+                .list(owner, company)
+                .await
+                .expect("list")
+                .into_iter()
+                .map(|a| a.label)
+                .collect()
+        }
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn count(pool: &PgPool, sql: &str) -> i64 {
+        sqlx::query_scalar(sql)
+            .fetch_one(pool)
+            .await
+            .expect("count")
+    }
+
+    fn not_found(e: &EmberTroveError) -> String {
+        assert!(
+            matches!(e, EmberTroveError::NotFound(_)),
+            "not a NotFound: {e:?}"
+        );
+        e.to_string()
+    }
+
+    /// SECURITY (§14): a row is found only by its id, its company and its
+    /// owner together. Another account, at the owner's company or at the
+    /// owner's row, is told what a missing one is told, and nothing is
+    /// read, changed or removed for it.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn an_account_number_is_its_owners_alone(pool: PgPool) {
+        let r = repos(&pool);
+        let acme = r.company("alice", "Acme").await;
+        let other = r.company("alice", "Other").await;
+        let bobco = r.company("bob", "Bobco").await;
+        let id = r.add("alice", acme.id, "Customer no.", NUMBER).await;
+        let missing_company = CompanyId(Uuid::new_v4());
+        let missing_row = CompanyAccountId::new();
+
+        assert_eq!(r.labels("alice", acme.id).await, ["Customer no."]);
+        let stored = r.accounts.sealed("alice", acme.id, id).await.expect("read");
+        assert_eq!(r.open("alice", acme.id, id, &stored), NUMBER);
+
+        // The company: someone else's and a missing one alike.
+        let gone = not_found(&r.accounts.list("alice", missing_company).await.unwrap_err());
+        assert!(gone.contains(COMPANY_NOT_FOUND));
+        assert_eq!(
+            not_found(&r.accounts.list("bob", acme.id).await.unwrap_err()),
+            gone
+        );
+        let mine_for_theirs = r.seal("bob", acme.id, missing_row, "1");
+        for (owner, company) in [
+            ("bob", acme.id),
+            ("alice", bobco.id),
+            ("alice", missing_company),
+        ] {
+            let e = r
+                .accounts
+                .create(
+                    owner,
+                    company,
+                    CompanyAccountId::new(),
+                    "x",
+                    &mine_for_theirs,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(not_found(&e), gone);
+        }
+
+        // The row: someone else's, under another company, and missing.
+        let no_row = not_found(
+            &r.accounts
+                .sealed("alice", acme.id, missing_row)
+                .await
+                .unwrap_err(),
+        );
+        assert!(no_row.contains(ACCOUNT_NOT_FOUND));
+        for (owner, company) in [("bob", acme.id), ("bob", bobco.id), ("alice", other.id)] {
+            assert_eq!(
+                not_found(&r.accounts.sealed(owner, company, id).await.unwrap_err()),
+                no_row
+            );
+            assert_eq!(
+                not_found(
+                    &r.accounts
+                        .update(owner, company, id, "theirs now", None)
+                        .await
+                        .unwrap_err()
+                ),
+                no_row
+            );
+            assert_eq!(
+                not_found(&r.accounts.remove(owner, company, id).await.unwrap_err()),
+                no_row
+            );
+        }
+        // Untouched by all of that.
+        assert_eq!(r.labels("alice", acme.id).await, ["Customer no."]);
+        assert!(r.labels("bob", bobco.id).await.is_empty());
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM company_accounts").await,
+            1
+        );
+
+        // Its owner changes the label alone, then the number, then removes it.
+        r.accounts
+            .update("alice", acme.id, id, "Client id", None)
+            .await
+            .expect("label");
+        let kept = r.accounts.sealed("alice", acme.id, id).await.expect("read");
+        assert_eq!(kept.bytes, stored.bytes, "a label alone leaves the number");
+        let row = r
+            .accounts
+            .update(
+                "alice",
+                acme.id,
+                id,
+                "Client id",
+                Some(&r.seal("alice", acme.id, id, "N-2")),
+            )
+            .await
+            .expect("number");
+        assert_eq!(row.label, "Client id");
+        let now = r.accounts.sealed("alice", acme.id, id).await.expect("read");
+        assert_eq!(r.open("alice", acme.id, id, &now), "N-2");
+        r.accounts
+            .remove("alice", acme.id, id)
+            .await
+            .expect("remove");
+        assert!(r.labels("alice", acme.id).await.is_empty());
+    }
+
+    /// §14: encrypted at rest. No column of the row holds the number, and
+    /// the bytes that are there open only for the row they were sealed
+    /// for.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn the_database_holds_no_number_in_the_clear(pool: PgPool) {
+        let r = repos(&pool);
+        let acme = r.company("alice", "Acme").await;
+        let id = r.add("alice", acme.id, "Customer no.", NUMBER).await;
+        let second = r.add("alice", acme.id, "Second", "N-2").await;
+
+        let whole_row: String =
+            sqlx::query_scalar("SELECT row_to_json(a)::text FROM company_accounts a WHERE id = $1")
+                .bind(id.0)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(!whole_row.contains(NUMBER), "{whole_row}");
+        let in_bytes: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM company_accounts WHERE position($1::bytea in number) > 0",
+        )
+        .bind(NUMBER.as_bytes())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(in_bytes, 0);
+
+        // Copied onto another row of the same company by someone with
+        // the database: they do not open there.
+        sqlx::query(
+            "UPDATE company_accounts SET number = (SELECT number FROM company_accounts WHERE id = $1) \
+             WHERE id = $2",
+        )
+        .bind(id.0)
+        .bind(second.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let moved = r
+            .accounts
+            .sealed("alice", acme.id, second)
+            .await
+            .expect("read");
+        assert!(
+            r.open("alice", acme.id, second, &moved)
+                .starts_with("did not open")
+        );
+    }
+
+    /// The limit, and the database's own word on whose company a row may
+    /// name: a writer that skipped every check still can't hang one
+    /// account's number on another's company.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_company_holds_so_many_and_a_row_names_only_its_owners_company(pool: PgPool) {
+        let r = repos(&pool);
+        let acme = r.company("alice", "Acme").await;
+        for n in 0..MAX_ACCOUNTS_PER_COMPANY {
+            r.add("alice", acme.id, &format!("no. {n}"), "1").await;
+        }
+        let id = CompanyAccountId::new();
+        let e = r
+            .accounts
+            .create(
+                "alice",
+                acme.id,
+                id,
+                "one more",
+                &r.seal("alice", acme.id, id, "1"),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&e, EmberTroveError::Validation(m) if m == TOO_MANY),
+            "{e:?}"
+        );
+        // Another company of hers is not full.
+        let other = r.company("alice", "Other").await;
+        r.add("alice", other.id, "no.", "1").await;
+
+        let raw = sqlx::query(
+            "INSERT INTO company_accounts (id, company_id, owner_id, label, number, key_fingerprint) \
+             VALUES (gen_random_uuid(), $1, 'bob', 'x', decode(repeat('ab', 40), 'hex'), 1)",
+        )
+        .bind(other.id.0)
+        .execute(&pool)
+        .await;
+        assert!(raw.is_err(), "bob's row on alice's company was stored");
+    }
+
+    /// A company's account numbers go with it, and with its account.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn deleting_a_company_takes_its_account_numbers(pool: PgPool) {
+        let r = repos(&pool);
+        let acme = r.company("alice", "Acme").await;
+        let other = r.company("alice", "Other").await;
+        r.add("alice", acme.id, "no.", NUMBER).await;
+        r.add("alice", other.id, "no.", NUMBER).await;
+        r.companies.delete("alice", acme.id).await.expect("delete");
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM company_accounts").await,
+            1
+        );
+        assert_eq!(r.labels("alice", other.id).await, ["no."]);
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn snapshot(pool: &PgPool) -> BackupData {
+        let mut tx = crate::backup::begin_snapshot(pool).await.expect("begin");
+        let data = crate::backup::read_snapshot(&mut tx).await.expect("read");
+        drop(tx);
+        serde_json::from_str(&serde_json::to_string(&data).expect("write")).expect("read back")
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn restore(pool: &PgPool, data: &BackupData) {
+        let mut tx = pool.begin().await.expect("begin");
+        crate::backup::restore_into(&mut tx, data)
+            .await
+            .expect("restore");
+        tx.commit().await.expect("commit");
+    }
+
+    /// Backup format 18 (owner decision, 2026-11-29): the archive holds
+    /// the ciphertext and never the number, and a restore puts back
+    /// exactly what it held, readable with the same key.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn account_numbers_survive_a_backup_round_trip_as_ciphertext(pool: PgPool) {
+        let r = repos(&pool);
+        let acme = r.company("alice", "Acme").await;
+        let bobco = r.company("bob", "Bobco").await;
+        let id = r.add("alice", acme.id, "Customer no.", NUMBER).await;
+        let bobs = r.add("bob", bobco.id, "Bob's", "B-1").await;
+
+        let data = snapshot(&pool).await;
+        let written = serde_json::to_string(&data).expect("write");
+        assert!(!written.contains(NUMBER), "the archive holds a number");
+        assert!(!written.contains("B-1\""));
+        assert_eq!(data.company_accounts.as_ref().map(Vec::len), Some(2));
+
+        // Since the backup: one changed, one removed, one added.
+        r.accounts
+            .update(
+                "alice",
+                acme.id,
+                id,
+                "Later",
+                Some(&r.seal("alice", acme.id, id, "LATER")),
+            )
+            .await
+            .expect("change");
+        r.accounts
+            .remove("bob", bobco.id, bobs)
+            .await
+            .expect("remove");
+        r.add("alice", acme.id, "Added later", "X").await;
+
+        restore(&pool, &data).await;
+        assert_eq!(r.labels("alice", acme.id).await, ["Customer no."]);
+        let back = r.accounts.sealed("alice", acme.id, id).await.expect("read");
+        assert_eq!(r.open("alice", acme.id, id, &back), NUMBER);
+        let back = r
+            .accounts
+            .sealed("bob", bobco.id, bobs)
+            .await
+            .expect("read");
+        assert_eq!(r.open("bob", bobco.id, bobs, &back), "B-1");
+    }
+
+    /// SECURITY: an archive is a file someone can edit. A record that
+    /// puts one account's number on another's company does not come
+    /// back, whichever account it says it is of, nor one on a company
+    /// the archive does not hold; and ciphertext re-labelled as another
+    /// row's does not open there. The restore itself goes through.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_restore_leaves_out_an_account_number_across_accounts(pool: PgPool) {
+        let r = repos(&pool);
+        let acme = r.company("alice", "Acme").await;
+        let bobco = r.company("bob", "Bobco").await;
+        let id = r.add("alice", acme.id, "Customer no.", NUMBER).await;
+        let mut data = snapshot(&pool).await;
+        let honest = data.company_accounts.clone().expect("accounts");
+        let forged = |company: CompanyId, owner: &str| AccountRecord {
+            id: CompanyAccountId::new(),
+            company_id: company,
+            owner_id: owner.to_string(),
+            ..honest[0].clone()
+        };
+        // Alice's ciphertext, said to be Bob's row on Bob's company.
+        let relabelled = forged(bobco.id, "bob");
+        data.company_accounts = Some(vec![
+            forged(bobco.id, "alice"),
+            forged(acme.id, "bob"),
+            forged(CompanyId(Uuid::new_v4()), "alice"),
+            relabelled.clone(),
+            honest[0].clone(),
+        ]);
+
+        restore(&pool, &data).await;
+        assert_eq!(r.labels("alice", acme.id).await, ["Customer no."]);
+        let back = r.accounts.sealed("alice", acme.id, id).await.expect("read");
+        assert_eq!(r.open("alice", acme.id, id, &back), NUMBER);
+        // The re-labelled one is a row of Bob's now, and tells him nothing.
+        assert_eq!(r.labels("bob", bobco.id).await, ["Customer no."]);
+        let theirs = r
+            .accounts
+            .sealed("bob", bobco.id, relabelled.id)
+            .await
+            .expect("read");
+        assert!(
+            r.open("bob", bobco.id, relabelled.id, &theirs)
+                .starts_with("did not open")
+        );
+    }
+
+    /// An archive from before format 18 never held an account number.
+    /// Replacing the companies takes the live ones with them: they are
+    /// put back where their company is there afterwards, and nowhere
+    /// else. One from before companies leaves everything as it is.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn an_older_archive_keeps_the_live_account_numbers_that_still_fit(pool: PgPool) {
+        let r = repos(&pool);
+        let acme = r.company("alice", "Acme").await;
+
+        // Format 17: companies, and no account numbers.
+        let mut older = snapshot(&pool).await;
+        older.company_accounts = None;
+
+        // Since then: a number on Acme, and one on a company made later.
+        let later = r.company("alice", "Later").await;
+        let id = r.add("alice", acme.id, "Customer no.", NUMBER).await;
+        r.add("alice", later.id, "no.", "1").await;
+
+        restore(&pool, &older).await;
+        assert_eq!(r.labels("alice", acme.id).await, ["Customer no."]);
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM company_accounts").await,
+            1
+        );
+        let back = r.accounts.sealed("alice", acme.id, id).await.expect("read");
+        assert_eq!(r.open("alice", acme.id, id, &back), NUMBER);
+
+        // From before companies (format 15): they stay, and so do theirs.
+        let mut oldest = older.clone();
+        oldest.companies = None;
+        oldest.person_companies = None;
+        restore(&pool, &oldest).await;
+        assert_eq!(r.labels("alice", acme.id).await, ["Customer no."]);
+
+        // An archive that says "none" empties them.
+        let mut none = older;
+        none.company_accounts = Some(Vec::new());
+        restore(&pool, &none).await;
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM company_accounts").await,
+            0
+        );
     }
 }

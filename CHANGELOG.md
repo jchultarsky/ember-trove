@@ -6,6 +6,35 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Account numbers on a Company** (S10c, #376; ONTOLOGY §8.1): a label
+  and a number ("Customer no.", "my employee id"), up to 20 a company.
+  This release is the data and the API
+  (`/api/companies/{id}/accounts`); the page follows.
+
+### Security
+- **Account numbers are encrypted at rest** (ONTOLOGY §14), with a data
+  key of the installation's own (`DATA_KEY`, AES-256-GCM), separate from
+  the session key. Each value is bound to its account, company and row,
+  so stored bytes copied elsewhere do not open.
+  - A number is never part of a list. It is answered only when its
+    owner asks for that one number, by a request no browser caches.
+    Owner only: the admin role does not reach it.
+  - **Without `DATA_KEY` the feature is off**; nothing is stored
+    unencrypted instead. A key that is set and malformed stops startup.
+  - **Backups hold the encrypted value** (format 18). A restore brings
+    numbers back only where the same key is set, and the restore
+    preview says how many it can't read. **Keep a copy of the key
+    somewhere else.**
+  - What this protects: a number in a backup archive, a database dump,
+    or the database's log. It does not protect against someone who has
+    the running server, who has the key too.
+  - §14 said key links and contact details were encrypted as well. They
+    are not, and it now says so (owner decision).
+
+### Documentation
+- `DATA_KEY` in the README, the deploy guide and the env templates.
+
 ## [3.36.0] - 2026-11-29
 
 ### Added

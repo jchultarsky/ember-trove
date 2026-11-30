@@ -5,6 +5,18 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-11-29)
 
+- **In progress: S10c, Company account numbers** (#376; owner
+  decisions 2026-11-29: a data key of its own in the environment,
+  backups hold the ciphertext, account numbers only, no key = feature
+  off). PR 1: `api/src/data_key.rs` (AES-256-GCM, `aws-lc-rs`),
+  migration 061 (`company_accounts`), `common::company_account`,
+  `repo/company_account.rs`, the routes, backup format 18. PR 2: the
+  page (an Accounts section on the company page, applied at once,
+  masked until revealed). Rules: "Company account numbers" in
+  `.claude/rules/api.md`. A release needs the VM snapshot (migration)
+  **and `DATA_KEY` set on the server, with a copy kept elsewhere by the
+  owner**; without it the feature is off there. Not built: key
+  rotation. **After it:** S11a.
 - **v3.36.0 shipped: S10b, People linked to Companies** (#373, PRs
   #374 and #375; ONTOLOGY §8.1; owner decisions of 2026-11-29: account
   numbers split off into their own slice, several companies per person

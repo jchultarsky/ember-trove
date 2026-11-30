@@ -4,6 +4,7 @@ mod backfill;
 mod backup;
 mod cli;
 mod config;
+mod data_key;
 mod error;
 mod notify;
 mod object_store;
@@ -57,6 +58,18 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Config::from_env()?;
+
+    // The data key (S10c). Unset: account numbers are off. Set and wrong:
+    // stop, so a typo can't switch encryption off quietly. The error
+    // names the variable and the rule, never the value.
+    let data_key = data_key::DataKey::from_env()
+        .map_err(|e| anyhow::anyhow!("invalid value for {}: {e}", data_key::VAR))?
+        .map(Arc::new);
+    if data_key.is_some() {
+        tracing::info!("data key set: account numbers are encrypted at rest");
+    } else {
+        tracing::info!("DATA_KEY not set: account numbers are switched off");
+    }
 
     let pool = repo::pool_options()
         .max_connections(10)
@@ -194,6 +207,10 @@ async fn main() -> anyhow::Result<()> {
         people: Arc::new(repo::person::PgPersonRepo::new(pool.clone())),
         companies: Arc::new(repo::company::PgCompanyRepo::new(pool.clone())),
         company_links: Arc::new(repo::company_link::PgCompanyLinkRepo::new(pool.clone())),
+        company_accounts: Arc::new(repo::company_account::PgCompanyAccountRepo::new(
+            pool.clone(),
+        )),
+        data_key,
         mentions: Arc::new(repo::mention::PgMentionRepo::new(pool.clone())),
         briefs: Arc::new(repo::brief::PgBriefRepo::new(pool.clone())),
         focus: Arc::new(repo::project_focus::PgFocusRepo::new(pool.clone())),

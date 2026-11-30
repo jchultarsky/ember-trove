@@ -19,6 +19,8 @@ export PATH="$PATH:/Applications/Docker.app/Contents/Resources/bin"
 # throwaway, NOT a secret — local http dev only (same approach as e2e.sh).
 # Must be exactly 128 HEX chars (the api validates length AND hex-decodes it).
 export COOKIE_KEY="${COOKIE_KEY:-$(python3 -c "print('0123456789abcdef'*8)")}"
+# The data key (account numbers): throwaway too, so the feature is on.
+export DATA_KEY="${DATA_KEY:-$(python3 -c "print('fedcba9876543210'*4)")}"
 
 COMPOSE=(docker compose
   -f deploy/docker-compose.yml -f deploy/docker-compose.local-auth.yml)

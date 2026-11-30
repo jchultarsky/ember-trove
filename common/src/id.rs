@@ -73,3 +73,4 @@ uuid_newtype!(WebhookId);
 uuid_newtype!(PersonId);
 uuid_newtype!(MembershipId);
 uuid_newtype!(CompanyId);
+uuid_newtype!(CompanyAccountId);

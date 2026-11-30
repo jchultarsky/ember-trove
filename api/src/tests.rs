@@ -2443,6 +2443,8 @@ fn test_state() -> AppState {
         people: Arc::new(StubPersonRepo),
         companies: Arc::new(StubCompanyRepo),
         company_links: Arc::new(StubCompanyLinkRepo),
+        company_accounts: Arc::new(StubCompanyAccountRepo::default()),
+        data_key: Some(Arc::new(account_key(ACCOUNT_KEY_A))),
         mentions: Arc::new(StubMentionRepo),
         briefs: Arc::new(StubBriefRepo),
         focus: Arc::new(StubFocusRepo),
@@ -9783,4 +9785,547 @@ async fn a_line_is_linked_for_the_caller_and_checked_from_the_request_alone() {
             assert!(!body.to_string().contains("secret"), "{body}");
         }
     }
+}
+
+// ── Account numbers (S10c, #376) ────────────────────────────────────────────
+
+const ACCOUNT_KEY_A: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+const ACCOUNT_KEY_B: &str = "ff0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+fn account_key(hex: &str) -> crate::data_key::DataKey {
+    crate::data_key::DataKey::from_hex(hex).unwrap()
+}
+
+/// An admin who is not the owner: the role must open nothing here.
+fn another_admin() -> common::auth::AuthClaims {
+    common::auth::AuthClaims {
+        sub: "an-admin".to_string(),
+        ..admin_claims()
+    }
+}
+
+fn a_stranger() -> common::auth::AuthClaims {
+    common::auth::AuthClaims {
+        sub: "a-stranger".to_string(),
+        ..fake_claims()
+    }
+}
+
+/// A number no test's stored bytes, list or refusal may hold.
+const ACCOUNT_NUMBER: &str = "ACC-4471-0042";
+
+struct StoredAccount {
+    owner: String,
+    company: common::id::CompanyId,
+    id: common::id::CompanyAccountId,
+    label: String,
+    number: crate::repo::company_account::Sealed,
+}
+
+/// Rows in memory, under the real repo's rules: a company is the
+/// caller's by the stub companies' rule, and a row is found only by its
+/// id, company **and** owner. It panics if a route hands it a number in
+/// the clear.
+#[derive(Default)]
+struct StubCompanyAccountRepo {
+    rows: std::sync::Mutex<Vec<StoredAccount>>,
+}
+
+fn must_be_sealed(number: &crate::repo::company_account::Sealed) {
+    let clear = ACCOUNT_NUMBER.as_bytes();
+    assert!(
+        !number.bytes.windows(clear.len()).any(|w| w == clear),
+        "a route handed the repo a number in the clear"
+    );
+}
+
+fn stub_account_row(a: &StoredAccount) -> crate::repo::company_account::AccountRow {
+    crate::repo::company_account::AccountRow {
+        id: a.id,
+        label: a.label.clone(),
+        key_fingerprint: a.number.key_fingerprint,
+        updated_at: stub_company_version(),
+    }
+}
+
+#[async_trait]
+impl crate::repo::company_account::CompanyAccountRepo for StubCompanyAccountRepo {
+    async fn list(
+        &self,
+        owner: &str,
+        company: common::id::CompanyId,
+    ) -> Result<Vec<crate::repo::company_account::AccountRow>, EmberTroveError> {
+        stub_company_owned(company, owner)?;
+        Ok(self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a.owner == owner && a.company == company)
+            .map(stub_account_row)
+            .collect())
+    }
+    async fn create(
+        &self,
+        owner: &str,
+        company: common::id::CompanyId,
+        id: common::id::CompanyAccountId,
+        label: &str,
+        number: &crate::repo::company_account::Sealed,
+    ) -> Result<crate::repo::company_account::AccountRow, EmberTroveError> {
+        stub_company_owned(company, owner)?;
+        must_be_sealed(number);
+        assert_eq!(label, label.trim(), "the route tidies the label");
+        let stored = StoredAccount {
+            owner: owner.to_string(),
+            company,
+            id,
+            label: label.to_string(),
+            number: number.clone(),
+        };
+        let row = stub_account_row(&stored);
+        self.rows.lock().unwrap().push(stored);
+        Ok(row)
+    }
+    async fn update(
+        &self,
+        owner: &str,
+        company: common::id::CompanyId,
+        id: common::id::CompanyAccountId,
+        label: &str,
+        number: Option<&crate::repo::company_account::Sealed>,
+    ) -> Result<crate::repo::company_account::AccountRow, EmberTroveError> {
+        let mut rows = self.rows.lock().unwrap();
+        let row = rows
+            .iter_mut()
+            .find(|a| a.owner == owner && a.company == company && a.id == id)
+            .ok_or_else(|| EmberTroveError::NotFound("account number not found".to_string()))?;
+        row.label = label.to_string();
+        if let Some(number) = number {
+            must_be_sealed(number);
+            row.number = number.clone();
+        }
+        Ok(stub_account_row(row))
+    }
+    async fn sealed(
+        &self,
+        owner: &str,
+        company: common::id::CompanyId,
+        id: common::id::CompanyAccountId,
+    ) -> Result<crate::repo::company_account::Sealed, EmberTroveError> {
+        self.rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|a| a.owner == owner && a.company == company && a.id == id)
+            .map(|a| a.number.clone())
+            .ok_or_else(|| EmberTroveError::NotFound("account number not found".to_string()))
+    }
+    async fn remove(
+        &self,
+        owner: &str,
+        company: common::id::CompanyId,
+        id: common::id::CompanyAccountId,
+    ) -> Result<(), EmberTroveError> {
+        let mut rows = self.rows.lock().unwrap();
+        let before = rows.len();
+        rows.retain(|a| !(a.owner == owner && a.company == company && a.id == id));
+        if rows.len() == before {
+            return Err(EmberTroveError::NotFound(
+                "account number not found".to_string(),
+            ));
+        }
+        Ok(())
+    }
+    /// The backup's read. No route may reach it.
+    async fn list_all(
+        &self,
+    ) -> Result<Vec<common::company_account::AccountRecord>, EmberTroveError> {
+        unimplemented!("a route asked for every account's account numbers")
+    }
+}
+
+/// One installation across several requests: the rows stay.
+struct AccountsApp {
+    state: AppState,
+    repo: Arc<StubCompanyAccountRepo>,
+}
+
+impl AccountsApp {
+    fn with_key(key: Option<&str>) -> Self {
+        let repo = Arc::new(StubCompanyAccountRepo::default());
+        let state = AppState {
+            company_accounts: repo.clone(),
+            data_key: key.map(|k| Arc::new(account_key(k))),
+            ..test_state()
+        };
+        Self { state, repo }
+    }
+
+    /// The same rows on an installation with another key (or none).
+    fn rekeyed(&self, key: Option<&str>) -> Self {
+        let state = AppState {
+            data_key: key.map(|k| Arc::new(account_key(k))),
+            ..self.state.clone()
+        };
+        Self {
+            state,
+            repo: self.repo.clone(),
+        }
+    }
+
+    async fn call(
+        &self,
+        claims: common::auth::AuthClaims,
+        req: Request<Body>,
+    ) -> (StatusCode, axum::http::HeaderMap, serde_json::Value) {
+        let resp = Router::new()
+            .nest("/companies", crate::routes::companies::router())
+            .layer(axum::Extension(claims))
+            .with_state(self.state.clone())
+            .oneshot(req)
+            .await
+            .unwrap();
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            headers,
+            serde_json::from_slice(&body).unwrap_or_default(),
+        )
+    }
+
+    async fn add(&self, company: u128, label: &str, number: &str) -> String {
+        let (status, _, body) = self
+            .call(
+                fake_claims(),
+                json_req(
+                    "POST",
+                    &accounts_path(company),
+                    serde_json::json!({ "label": label, "number": number }),
+                ),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        body["id"].as_str().unwrap().to_string()
+    }
+}
+
+fn accounts_path(company: u128) -> String {
+    format!("/companies/{}/accounts", Uuid::from_u128(company))
+}
+
+fn account_path(company: u128, account: &str) -> String {
+    format!("{}/{account}", accounts_path(company))
+}
+
+fn reveal_req(company: u128, account: &str) -> Request<Body> {
+    Request::post(format!("{}/reveal", account_path(company, account)))
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn bare(method: &str, path: &str) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn company_account_routes_registered() {
+    let (c, a) = (Uuid::new_v4(), Uuid::new_v4());
+    assert_route_registered("GET", &format!("/companies/{c}/accounts")).await;
+    assert_route_registered("POST", &format!("/companies/{c}/accounts")).await;
+    assert_route_registered("PUT", &format!("/companies/{c}/accounts/{a}")).await;
+    assert_route_registered("DELETE", &format!("/companies/{c}/accounts/{a}")).await;
+    assert_route_registered("POST", &format!("/companies/{c}/accounts/{a}/reveal")).await;
+}
+
+/// SECURITY (§14): the number is encrypted before the repo sees it (the
+/// stub panics on one in the clear), is in no list and no write's
+/// answer, and comes back from the one route that names it, uncached.
+#[tokio::test]
+async fn an_account_number_is_stored_sealed_and_answered_only_when_revealed() {
+    let app = AccountsApp::with_key(Some(ACCOUNT_KEY_A));
+    let (status, _, added) = app
+        .call(
+            fake_claims(),
+            json_req(
+                "POST",
+                &accounts_path(1),
+                serde_json::json!({ "label": "  Customer no. ", "number": format!(" {ACCOUNT_NUMBER} ") }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(added["label"], "Customer no.");
+    assert_eq!(added["readable"], true);
+    assert!(!added.to_string().contains(ACCOUNT_NUMBER), "{added}");
+    let id = added["id"].as_str().unwrap().to_string();
+
+    let (status, _, list) = app
+        .call(fake_claims(), bare("GET", &accounts_path(1)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["available"], true);
+    assert_eq!(list["accounts"].as_array().unwrap().len(), 1);
+    assert!(!list.to_string().contains(ACCOUNT_NUMBER), "{list}");
+    assert!(list["accounts"][0].get("number").is_none());
+
+    let (status, headers, shown) = app.call(fake_claims(), reveal_req(1, &id)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(shown, serde_json::json!({ "number": ACCOUNT_NUMBER }));
+    assert_eq!(headers["cache-control"], "no-store");
+
+    // A label alone keeps the number, and its answer holds none.
+    let (status, _, renamed) = app
+        .call(
+            fake_claims(),
+            json_req(
+                "PUT",
+                &account_path(1, &id),
+                serde_json::json!({ "label": "Client id" }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(renamed["label"], "Client id");
+    assert!(!renamed.to_string().contains(ACCOUNT_NUMBER));
+    let (_, _, shown) = app.call(fake_claims(), reveal_req(1, &id)).await;
+    assert_eq!(shown["number"], ACCOUNT_NUMBER);
+
+    // A new number replaces it.
+    let (status, _, _) = app
+        .call(
+            fake_claims(),
+            json_req(
+                "PUT",
+                &account_path(1, &id),
+                serde_json::json!({ "label": "Client id", "number": "N-2" }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, shown) = app.call(fake_claims(), reveal_req(1, &id)).await;
+    assert_eq!(shown["number"], "N-2");
+
+    let (status, _, _) = app
+        .call(fake_claims(), bare("DELETE", &account_path(1, &id)))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, _) = app.call(fake_claims(), reveal_req(1, &id)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// SECURITY (§14): owner only, no admin bypass. Someone else's company,
+/// or someone else's number on any company, answers every route exactly
+/// as a missing one does, to an admin too, and the refusal names no id.
+#[tokio::test]
+async fn someone_elses_account_number_reads_exactly_like_a_missing_one() {
+    let app = AccountsApp::with_key(Some(ACCOUNT_KEY_A));
+    let mine = app.add(1, "Customer no.", ACCOUNT_NUMBER).await;
+    let missing_account = Uuid::from_u128(AZ_MISSING).to_string();
+
+    // The owner reads it; nobody else does, an admin included.
+    let (status, _, _) = app.call(fake_claims(), reveal_req(1, &mine)).await;
+    assert_eq!(status, StatusCode::OK);
+    type Call = fn(u128, &str) -> Request<Body>;
+    let calls: [Call; 4] = [
+        |c, a| reveal_req(c, a),
+        |c, a| {
+            json_req(
+                "PUT",
+                &account_path(c, a),
+                serde_json::json!({ "label": "x", "number": "1" }),
+            )
+        },
+        |c, a| {
+            json_req(
+                "PUT",
+                &account_path(c, a),
+                serde_json::json!({ "label": "x" }),
+            )
+        },
+        |c, a| bare("DELETE", &account_path(c, a)),
+    ];
+    for call in calls {
+        // An admin and a stranger, at the owner's row.
+        for claims in [another_admin(), a_stranger()] {
+            let foreign = app.call(claims.clone(), call(1, &mine)).await;
+            let missing = app.call(claims, call(1, &missing_account)).await;
+            assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+            assert_eq!(foreign.2, missing.2, "a foreign number is told apart");
+            assert!(!foreign.2.to_string().contains(&mine), "{}", foreign.2);
+        }
+        // The owner, with the right row under the wrong company.
+        let wrong_company = app.call(fake_claims(), call(2, &mine)).await;
+        assert_eq!(wrong_company.0, StatusCode::NOT_FOUND);
+    }
+    // Still there, unchanged, after all of that.
+    let (_, _, shown) = app.call(fake_claims(), reveal_req(1, &mine)).await;
+    assert_eq!(shown["number"], ACCOUNT_NUMBER);
+
+    // The list and an add: a foreign company and a missing one alike.
+    for claims in [fake_claims(), another_admin()] {
+        for req in [
+            |c: u128| bare("GET", &accounts_path(c)),
+            |c: u128| {
+                json_req(
+                    "POST",
+                    &accounts_path(c),
+                    serde_json::json!({ "label": "x", "number": "1" }),
+                )
+            },
+        ] {
+            let foreign = app.call(claims.clone(), req(AZ_OTHERS_COMPANY)).await;
+            let missing = app.call(claims.clone(), req(AZ_MISSING)).await;
+            assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+            assert_eq!(foreign.2, missing.2);
+        }
+    }
+    // An admin's list of the owner's company holds none of the owner's.
+    let (status, _, list) = app
+        .call(another_admin(), bare("GET", &accounts_path(1)))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["accounts"], serde_json::json!([]));
+}
+
+/// Owner decision (2026-11-29): with no data key the feature is off.
+/// Nothing is stored in the clear instead, and the refusal is decided
+/// from the installation alone: the same for a company that is not the
+/// caller's.
+#[tokio::test]
+async fn without_a_data_key_no_number_is_stored_or_shown() {
+    let keyed = AccountsApp::with_key(Some(ACCOUNT_KEY_A));
+    let id = keyed.add(1, "Customer no.", ACCOUNT_NUMBER).await;
+    let app = keyed.rekeyed(None);
+
+    let add = |c: u128| {
+        json_req(
+            "POST",
+            &accounts_path(c),
+            serde_json::json!({ "label": "x", "number": ACCOUNT_NUMBER }),
+        )
+    };
+    let mine = app.call(fake_claims(), add(1)).await;
+    let foreign = app.call(fake_claims(), add(AZ_OTHERS_COMPANY)).await;
+    assert_eq!(mine.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        mine.2["error"],
+        serde_json::json!(common::company_account::UNAVAILABLE)
+    );
+    assert_eq!(mine.2, foreign.2, "decided before the company is looked at");
+    assert_eq!(app.repo.rows.lock().unwrap().len(), 1, "nothing was stored");
+
+    let (status, _, body) = app.call(fake_claims(), reveal_req(1, &id)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!body.to_string().contains(ACCOUNT_NUMBER));
+    let (status, _, _) = app
+        .call(
+            fake_claims(),
+            json_req(
+                "PUT",
+                &account_path(1, &id),
+                serde_json::json!({ "label": "x", "number": "2" }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The list says so; a label and a removal still work.
+    let (_, _, list) = app
+        .call(fake_claims(), bare("GET", &accounts_path(1)))
+        .await;
+    assert_eq!(list["available"], false);
+    assert_eq!(list["accounts"][0]["readable"], false);
+    let (status, _, _) = app
+        .call(
+            fake_claims(),
+            json_req(
+                "PUT",
+                &account_path(1, &id),
+                serde_json::json!({ "label": "Renamed" }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = app
+        .call(fake_claims(), bare("DELETE", &account_path(1, &id)))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// A number stored under another key (a restore from elsewhere) is
+/// listed as unreadable and is not answered, in words and not as a 500.
+/// So are bytes moved from another row: they are sealed for their place.
+#[tokio::test]
+async fn a_number_of_another_key_or_another_row_is_not_answered() {
+    let app = AccountsApp::with_key(Some(ACCOUNT_KEY_A));
+    let id = app.add(1, "Customer no.", ACCOUNT_NUMBER).await;
+
+    let elsewhere = app.rekeyed(Some(ACCOUNT_KEY_B));
+    let (_, _, list) = elsewhere
+        .call(fake_claims(), bare("GET", &accounts_path(1)))
+        .await;
+    assert_eq!(list["available"], true);
+    assert_eq!(list["accounts"][0]["readable"], false);
+    let (status, _, body) = elsewhere.call(fake_claims(), reveal_req(1, &id)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body["error"],
+        serde_json::json!(common::company_account::UNREADABLE)
+    );
+
+    // The same key, the bytes copied onto another row of the same
+    // company and owner.
+    let other = app.add(1, "Second", "N-2").await;
+    {
+        let mut rows = app.repo.rows.lock().unwrap();
+        let copied = rows[0].number.clone();
+        rows[1].number = copied;
+    }
+    let (status, _, body) = app.call(fake_claims(), reveal_req(1, &other)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!body.to_string().contains(ACCOUNT_NUMBER), "{body}");
+    // The row they were sealed for still opens.
+    let (_, _, shown) = app.call(fake_claims(), reveal_req(1, &id)).await;
+    assert_eq!(shown["number"], ACCOUNT_NUMBER);
+}
+
+/// A bad field is refused from the request alone: the same 422 for
+/// someone else's company, saying nothing about it and quoting nothing.
+#[tokio::test]
+async fn an_account_numbers_fields_are_checked_before_anything_is_looked_up() {
+    let app = AccountsApp::with_key(Some(ACCOUNT_KEY_A));
+    let long = "9".repeat(common::company_account::MAX_NUMBER + 1);
+    for body in [
+        serde_json::json!({ "label": "  ", "number": "1" }),
+        serde_json::json!({ "label": "x", "number": "" }),
+        serde_json::json!({ "label": "x", "number": long }),
+        serde_json::json!({ "label": "x", "number": "12\n34" }),
+        serde_json::json!({ "label": "x\u{0}y", "number": "1" }),
+    ] {
+        let mine = app
+            .call(
+                fake_claims(),
+                json_req("POST", &accounts_path(1), body.clone()),
+            )
+            .await;
+        let foreign = app
+            .call(
+                fake_claims(),
+                json_req("POST", &accounts_path(AZ_OTHERS_COMPANY), body),
+            )
+            .await;
+        assert_eq!(mine.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", mine.2);
+        assert_eq!(mine.2, foreign.2);
+        assert!(!mine.2.to_string().contains("999"), "{}", mine.2);
+    }
+    assert!(app.repo.rows.lock().unwrap().is_empty());
 }
