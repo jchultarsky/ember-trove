@@ -17,6 +17,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::birthday::{Birthday, BirthdayError};
 use crate::id::{MembershipId, NodeId, PersonId};
 use crate::node::NodeType;
 
@@ -62,8 +63,21 @@ pub struct Person {
     pub phones: Vec<ContactPoint>,
     pub addresses: Vec<ContactPoint>,
     pub notes: Option<String>,
+    /// A month and a day, and the year when known (S11b). Owner only,
+    /// like every field here.
+    pub birthday: Option<Birthday>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+impl Person {
+    /// The birthday a restore writes: the archive's, if it is a real day.
+    /// An archive is a file someone can edit, and one that is no day must
+    /// not fail the whole restore on the table's CHECK.
+    #[must_use]
+    pub fn restorable_birthday(&self) -> Option<Birthday> {
+        self.birthday.and_then(|b| b.checked().ok())
+    }
 }
 
 /// Create a person, or replace all of its fields (PUT). Only the name is
@@ -83,6 +97,11 @@ pub struct PersonInput {
     pub addresses: Vec<ContactPoint>,
     #[serde(default)]
     pub notes: Option<String>,
+    /// Always written, as `null` when there is none: a body that leaves
+    /// the key out is an older tab's, which keeps the stored birthday
+    /// ([`PersonBody::resolve`]).
+    #[serde(default)]
+    pub birthday: Option<Birthday>,
 }
 
 /// The single address of the pre-#155 shape as a list entry, if it has a
@@ -113,6 +132,9 @@ struct PersonWire {
     #[serde(default)]
     address: Option<String>,
     notes: Option<String>,
+    /// Absent from an archive made before format 21.
+    #[serde(default)]
+    birthday: Option<Birthday>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -133,6 +155,7 @@ impl From<PersonWire> for Person {
             phones: w.phones,
             addresses,
             notes: w.notes,
+            birthday: w.birthday,
             created_at: w.created_at,
             updated_at: w.updated_at,
         }
@@ -168,6 +191,11 @@ pub struct PersonBody {
     pub address: Option<String>,
     #[serde(default)]
     pub notes: Option<String>,
+    /// Absent from a tab opened before S11b, which never saw a birthday:
+    /// its save keeps the stored one. `null` clears it.
+    #[serde(default, deserialize_with = "crate::task::deser_double_opt")]
+    #[schema(value_type = Option<Birthday>)]
+    pub birthday: Option<Option<Birthday>>,
     /// The person's `updated_at` as the sender read it (S8c, #363). When
     /// it is sent, the save is applied only if the person is still at
     /// that version; else 412 and nothing is written. Without it, a tab
@@ -177,9 +205,12 @@ pub struct PersonBody {
 }
 
 impl PersonBody {
-    /// The input to save. `stored` is the person's current address list
-    /// (empty on create); it only matters for a pre-#155 body.
-    pub fn resolve(self, stored: &[ContactPoint]) -> PersonInput {
+    /// The input to save. `stored` is what the person holds now (nothing
+    /// on create); it only matters for a body from an older tab, which
+    /// left out what it never saw.
+    pub fn resolve(self, stored: Stored<'_>) -> PersonInput {
+        let birthday = self.birthday.unwrap_or(stored.birthday);
+        let stored = stored.addresses;
         let addresses = match self.addresses {
             Some(list) => list,
             None => {
@@ -201,13 +232,32 @@ impl PersonBody {
             phones: self.phones,
             addresses,
             notes: self.notes,
+            birthday,
         }
     }
 
-    /// Whether this body came from a pre-#155 client, so the caller needs
-    /// the stored addresses to [`resolve`](Self::resolve) it.
+    /// Whether this body came from an older client and left out something
+    /// it never saw, so the caller needs what is stored to
+    /// [`resolve`](Self::resolve) it.
     pub fn is_legacy(&self) -> bool {
-        self.addresses.is_none()
+        self.addresses.is_none() || self.birthday.is_none()
+    }
+}
+
+/// What a person holds now, for [`PersonBody::resolve`]: the parts an
+/// older tab's body leaves out.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stored<'a> {
+    pub addresses: &'a [ContactPoint],
+    pub birthday: Option<Birthday>,
+}
+
+impl<'a> From<&'a Person> for Stored<'a> {
+    fn from(p: &'a Person) -> Self {
+        Stored {
+            addresses: &p.addresses,
+            birthday: p.birthday,
+        }
     }
 }
 
@@ -222,6 +272,7 @@ impl From<&Person> for PersonInput {
             phones: p.phones.clone(),
             addresses: p.addresses.clone(),
             notes: p.notes.clone(),
+            birthday: p.birthday,
         }
     }
 }
@@ -248,6 +299,8 @@ pub enum PersonError {
     DuplicateEmail,
     /// A multi-line field holds a NUL, which the database can't store.
     Unstorable { field: &'static str },
+    /// The birthday is not a day, or its year is out of range.
+    Birthday(BirthdayError),
 }
 
 impl std::fmt::Display for PersonError {
@@ -272,6 +325,8 @@ impl std::fmt::Display for PersonError {
             PersonError::Unstorable { field } => {
                 write!(f, "{field} holds a character that can't be stored")
             }
+            // Names no value, as the error itself does.
+            PersonError::Birthday(e) => write!(f, "{e}"),
         }
     }
 }
@@ -293,6 +348,11 @@ pub fn normalize(input: PersonInput) -> Result<PersonInput, PersonError> {
         phones: contact_points("phones", input.phones, MAX_PHONE, valid_phone)?,
         addresses: contact_points("addresses", input.addresses, MAX_ADDRESS, |_| true)?,
         notes: optional_text("notes", input.notes, MAX_NOTES)?,
+        birthday: input
+            .birthday
+            .map(Birthday::checked)
+            .transpose()
+            .map_err(PersonError::Birthday)?,
     })
 }
 
@@ -1240,6 +1300,7 @@ mod tests {
             phones: Vec::new(),
             addresses: Vec::new(),
             notes: None,
+            birthday: None,
             created_at: now,
             updated_at: now,
         };
@@ -1274,6 +1335,11 @@ mod tests {
                 phones: vec![],
                 addresses: vec![cp("home", "1 Main St\nSpringfield", true)],
                 notes: Some("private".into()),
+                birthday: Some(Birthday {
+                    month: 12,
+                    day: 10,
+                    year: Some(1815),
+                }),
                 created_at: now,
                 updated_at: now,
             },
@@ -1301,7 +1367,11 @@ mod tests {
         // And the serialized form carries no contact fields at all.
         let json = serde_json::to_string(&MembershipView::redacted(membership("o"))).unwrap();
         assert!(
-            !json.contains("example.com") && !json.contains("private"),
+            !json.contains("example.com")
+                && !json.contains("private")
+                // Nor the birthday (S11b): not the key, not the year.
+                && !json.contains("birthday")
+                && !json.contains("1815"),
             "{json}"
         );
     }
@@ -1430,6 +1500,13 @@ mod tests {
         assert_eq!(serde_json::from_str::<Person>(&json).unwrap(), p);
     }
 
+    fn at(addresses: &[ContactPoint]) -> Stored<'_> {
+        Stored {
+            addresses,
+            birthday: None,
+        }
+    }
+
     fn body(json: serde_json::Value) -> PersonBody {
         serde_json::from_value(json).unwrap()
     }
@@ -1439,16 +1516,17 @@ mod tests {
         let b = body(serde_json::json!({
             "display_name": "Ada",
             "addresses": [{"label": "home", "value": "1 Main St", "preferred": true}],
+            "birthday": null,
         }));
         assert!(!b.is_legacy());
         let stored = [cp("office", "2 Elm St", true)];
         assert_eq!(
-            b.resolve(&stored).addresses,
+            b.resolve(at(&stored)).addresses,
             vec![cp("home", "1 Main St", true)]
         );
         // An explicit empty list clears them.
         let b = body(serde_json::json!({"display_name": "Ada", "addresses": []}));
-        assert_eq!(b.resolve(&stored).addresses, vec![]);
+        assert_eq!(b.resolve(at(&stored)).addresses, vec![]);
     }
 
     #[test]
@@ -1460,20 +1538,93 @@ mod tests {
         // A stale tab that never saw the list sends no address at all.
         let b = body(serde_json::json!({"display_name": "Ada", "address": null}));
         assert!(b.is_legacy());
-        assert_eq!(b.resolve(&stored).addresses, stored.to_vec());
+        assert_eq!(b.resolve(at(&stored)).addresses, stored.to_vec());
         // Its old single address is added when it's new...
         let b = body(serde_json::json!({
             "display_name": "Ada", "address_label": "lab", "address": "3 Oak Ave",
         }));
         let mut want = stored.to_vec();
         want.push(cp("lab", "3 Oak Ave", false));
-        assert_eq!(b.resolve(&stored).addresses, want);
+        assert_eq!(b.resolve(at(&stored)).addresses, want);
         // ...and not duplicated when it's already there.
         let b = body(serde_json::json!({"display_name": "Ada", "address": " 2 Elm St "}));
-        assert_eq!(b.resolve(&stored).addresses, stored.to_vec());
+        assert_eq!(b.resolve(at(&stored)).addresses, stored.to_vec());
         // On create (nothing stored) it becomes the preferred address.
         let b = body(serde_json::json!({"display_name": "Ada", "address": "3 Oak Ave"}));
-        assert_eq!(b.resolve(&[]).addresses, vec![cp("", "3 Oak Ave", true)]);
+        assert_eq!(
+            b.resolve(Stored::default()).addresses,
+            vec![cp("", "3 Oak Ave", true)]
+        );
+    }
+
+    #[test]
+    fn a_body_without_a_birthday_key_keeps_the_stored_birthday() {
+        let stored = Stored {
+            addresses: &[],
+            birthday: Some(Birthday {
+                month: 3,
+                day: 14,
+                year: None,
+            }),
+        };
+        // A tab from before S11b: it never saw a birthday.
+        let b = body(serde_json::json!({"display_name": "Ada", "addresses": []}));
+        assert!(b.is_legacy());
+        assert_eq!(b.resolve(stored).birthday, stored.birthday);
+        // An explicit null clears it.
+        let b = body(serde_json::json!({"display_name": "Ada", "addresses": [], "birthday": null}));
+        assert!(!b.is_legacy());
+        assert_eq!(b.resolve(stored).birthday, None);
+        // And a value replaces it.
+        let b = body(serde_json::json!({
+            "display_name": "Ada", "addresses": [],
+            "birthday": {"month": 12, "day": 10, "year": 1815},
+        }));
+        assert_eq!(
+            b.resolve(stored).birthday,
+            Some(Birthday {
+                month: 12,
+                day: 10,
+                year: Some(1815)
+            })
+        );
+    }
+
+    #[test]
+    fn the_editors_input_always_writes_the_birthday_key() {
+        // Left out, the key would read as an older tab's body and the
+        // stored birthday could never be cleared.
+        let json = serde_json::to_value(PersonInput::default()).unwrap();
+        assert_eq!(json.get("birthday"), Some(&serde_json::Value::Null));
+    }
+
+    #[test]
+    fn a_birthday_that_is_no_day_is_refused_without_naming_it() {
+        let input = PersonInput {
+            display_name: "Ada".into(),
+            birthday: Some(Birthday {
+                month: 2,
+                day: 30,
+                year: Some(1997),
+            }),
+            ..PersonInput::default()
+        };
+        let refused = normalize(input).unwrap_err();
+        assert_eq!(refused, PersonError::Birthday(BirthdayError::NotADay));
+        let said = refused.to_string();
+        assert!(!said.contains("30") && !said.contains("1997"), "{said}");
+    }
+
+    #[test]
+    fn a_person_from_an_archive_before_birthdays_has_none() {
+        let p: Person = serde_json::from_value(serde_json::json!({
+            "id": PersonId::new(), "owner_id": "o", "display_name": "Ada",
+            "company": null, "position": null, "emails": [], "phones": [],
+            "addresses": [], "notes": null,
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap();
+        assert_eq!(p.birthday, None);
     }
 
     #[test]

@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use common::{
     EmberTroveError,
+    birthday::{Birthday, BirthdayOn},
     id::{MembershipId, NodeId, PersonId},
     node::NodeType,
     person::{
@@ -118,6 +119,18 @@ pub trait PersonRepo: Send + Sync {
         node: NodeId,
         id: MembershipId,
     ) -> Result<(), EmberTroveError>;
+    /// The owner's people whose birthday falls between two days, both
+    /// included, with the day (S11b). The days are worked out by
+    /// `common::birthday::in_window`, never in SQL.
+    ///
+    /// SECURITY: the owner's own people and nobody else's. `owner` is a
+    /// `&str`, never an `Option`: there is no admin bypass on People.
+    async fn birthdays(
+        &self,
+        owner: &str,
+        from: chrono::NaiveDate,
+        to: chrono::NaiveDate,
+    ) -> Result<Vec<BirthdayOn>, EmberTroveError>;
     /// Everything, for a full (admin) backup.
     async fn list_all(&self) -> Result<(Vec<Person>, Vec<MembershipRecord>), EmberTroveError>;
 }
@@ -144,8 +157,41 @@ struct PersonRow {
     phones: Json<Vec<ContactPoint>>,
     addresses: Json<Vec<ContactPoint>>,
     notes: Option<String>,
+    birth_month: Option<i16>,
+    birth_day: Option<i16>,
+    birth_year: Option<i16>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
+}
+
+/// A birthday as its three columns hold it (migration 064). `None` unless
+/// both the month and the day are there, as the table's CHECK has it.
+pub(crate) fn birthday_from(
+    month: Option<i16>,
+    day: Option<i16>,
+    year: Option<i16>,
+) -> Option<Birthday> {
+    Some(Birthday {
+        month: u32::try_from(month?).ok()?,
+        day: u32::try_from(day?).ok()?,
+        year: year.map(i32::from),
+    })
+}
+
+/// The three columns of a birthday, to bind. One that doesn't fit a
+/// column is no birthday: `normalize` and the restore let none through.
+pub(crate) fn birthday_cols(b: Option<Birthday>) -> (Option<i16>, Option<i16>, Option<i16>) {
+    let fits = b.and_then(|b| {
+        Some((
+            i16::try_from(b.month).ok()?,
+            i16::try_from(b.day).ok()?,
+            b.year.map(i16::try_from).transpose().ok()?,
+        ))
+    });
+    match fits {
+        Some((month, day, year)) => (Some(month), Some(day), year),
+        None => (None, None, None),
+    }
 }
 
 impl From<PersonRow> for Person {
@@ -160,14 +206,15 @@ impl From<PersonRow> for Person {
             phones: r.phones.0,
             addresses: r.addresses.0,
             notes: r.notes,
+            birthday: birthday_from(r.birth_month, r.birth_day, r.birth_year),
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
     }
 }
 
-const PERSON_COLS: &str = "id, owner_id, display_name, company, position, emails, phones, \
-     addresses, notes, created_at, updated_at";
+pub(crate) const PERSON_COLS: &str = "id, owner_id, display_name, company, position, emails, \
+     phones, addresses, notes, birth_month, birth_day, birth_year, created_at, updated_at";
 
 fn internal(what: &str) -> impl Fn(sqlx::Error) -> EmberTroveError + '_ {
     move |e| EmberTroveError::Internal(format!("{what} failed: {e}"))
@@ -297,11 +344,12 @@ impl PersonRepo for PgPersonRepo {
     }
 
     async fn create(&self, owner: &str, p: &PersonInput) -> Result<Person, EmberTroveError> {
+        let born = birthday_cols(p.birthday);
         let row = sqlx::query_as::<_, PersonRow>(&format!(
             r#"
             INSERT INTO people (owner_id, display_name, company, position, emails, phones,
-                                addresses, notes)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                                addresses, notes, birth_month, birth_day, birth_year)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             RETURNING {PERSON_COLS}
             "#
         ))
@@ -313,6 +361,9 @@ impl PersonRepo for PgPersonRepo {
         .bind(Json(&p.phones))
         .bind(Json(&p.addresses))
         .bind(&p.notes)
+        .bind(born.0)
+        .bind(born.1)
+        .bind(born.2)
         .fetch_one(&self.pool)
         .await
         .map_err(save_failed("create person"))?;
@@ -335,6 +386,7 @@ impl PersonRepo for PgPersonRepo {
         //
         // SECURITY: by id **and owner**, so another account's person is
         // never locked or waited on.
+        let born = birthday_cols(p.birthday);
         let mut tx = self.pool.begin().await.map_err(internal("update person"))?;
         // The table lock the write needs, taken before the row: the row
         // lock alone takes a weaker one, and a restore's lock on the
@@ -358,7 +410,8 @@ impl PersonRepo for PgPersonRepo {
             r#"
             UPDATE people SET
                 display_name = $3, company = $4, position = $5, emails = $6, phones = $7,
-                addresses = $8, notes = $9
+                addresses = $8, notes = $9,
+                birth_month = $11, birth_day = $12, birth_year = $13
             WHERE id = $1 AND owner_id = $2
               AND CASE WHEN $10::timestamptz IS NULL
                        THEN NOT EXISTS (SELECT 1 FROM person_aliases a WHERE a.person_id = $1)
@@ -376,6 +429,9 @@ impl PersonRepo for PgPersonRepo {
         .bind(Json(&p.addresses))
         .bind(&p.notes)
         .bind(expected)
+        .bind(born.0)
+        .bind(born.1)
+        .bind(born.2)
         .fetch_optional(&mut *tx)
         .await
         .map_err(save_failed("update person"))?;
@@ -546,6 +602,35 @@ impl PersonRepo for PgPersonRepo {
             .collect())
     }
 
+    async fn birthdays(
+        &self,
+        owner: &str,
+        from: chrono::NaiveDate,
+        to: chrono::NaiveDate,
+    ) -> Result<Vec<BirthdayOn>, EmberTroveError> {
+        let rows: Vec<(Uuid, String, Option<i16>, Option<i16>, Option<i16>)> = sqlx::query_as(
+            "SELECT id, display_name, birth_month, birth_day, birth_year FROM people \
+             WHERE owner_id = $1 AND birth_month IS NOT NULL",
+        )
+        .bind(owner)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal("birthdays"))?;
+        let people: Vec<(PersonId, String, Birthday)> = rows
+            .into_iter()
+            .filter_map(|(id, name, month, day, year)| {
+                Some((PersonId(id), name, birthday_from(month, day, year)?))
+            })
+            .collect();
+        Ok(common::birthday::in_window(
+            people
+                .iter()
+                .map(|(id, name, born)| (*id, name.as_str(), *born)),
+            from,
+            to,
+        ))
+    }
+
     async fn memberships_for_node(&self, node: NodeId) -> Result<Vec<Membership>, EmberTroveError> {
         #[derive(sqlx::FromRow)]
         struct Row {
@@ -562,7 +647,8 @@ impl PersonRepo for PgPersonRepo {
             SELECT m.id AS m_id, m.node_id AS m_node_id, m.role AS m_role, m.note AS m_note,
                    m.created_at AS m_created_at,
                    p.id, p.owner_id, p.display_name, p.company, p.position, p.emails,
-                   p.phones, p.addresses, p.notes, p.created_at, p.updated_at
+                   p.phones, p.addresses, p.notes, p.birth_month, p.birth_day, p.birth_year,
+                   p.created_at, p.updated_at
             FROM node_people m JOIN people p ON p.id = m.person_id
             WHERE m.node_id = $1
             ORDER BY lower(p.display_name), m.id

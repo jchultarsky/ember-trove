@@ -409,6 +409,7 @@ mod tests {
             phones: vec![],
             addresses: vec![],
             notes: None,
+            birthday: None,
             created_at: now,
             updated_at: now,
         }

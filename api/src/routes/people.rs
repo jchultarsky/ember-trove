@@ -25,16 +25,21 @@ use axum::{
 use common::{
     EmberTroveError,
     auth::AuthClaims,
+    birthday::BirthdayOn,
     company_link::{CompanyLink, LinkInput, PersonCompany, normalize_title},
     id::{CompanyId, MembershipId, NodeId, PersonId},
     mention::PersonMention,
     ontology::Capability,
     person::{
         DuplicateMatch, DuplicateWarning, MembershipInput, MembershipUpdate, MembershipView,
-        Person, PersonBody, PersonUsage, RoleCount, normalize, normalize_membership,
+        Person, PersonBody, PersonUsage, RoleCount, Stored, normalize, normalize_membership,
     },
     person_merge::{MergePlan, MergeRequest},
 };
+
+/// The birthdays read is bounded as the events read is: the calendar
+/// asks for both over the same days.
+use common::event::MAX_WINDOW_DAYS;
 use uuid::Uuid;
 
 use crate::{
@@ -51,6 +56,7 @@ pub fn router() -> Router<AppState> {
         .route("/roles", get(role_suggestions))
         // Before `/{id}`: a literal segment.
         .route("/company-links", get(all_company_links))
+        .route("/birthdays", get(birthdays))
         .route(
             "/{id}",
             get(get_person).put(update_person).delete(delete_person),
@@ -158,6 +164,40 @@ where
     }
 }
 
+/// `GET /people/birthdays?from=&to=`: days, both included. Nothing typed
+/// is in the query string; a day is not text a person wrote.
+#[derive(Debug, serde::Deserialize)]
+struct Window {
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+}
+
+/// The caller's own People whose birthday falls in a window, with the day
+/// and, where the year is known, the age (S11b, #383; ONTOLOGY §11: a
+/// birthday is computed from the Person record, never stored as an Event).
+///
+/// SECURITY: `&claims.sub`, never `subject_scope`. There is no admin
+/// bypass on People, and a birthday is personal data about someone who is
+/// not a user. Nothing of it goes to a log, History or a webhook.
+async fn birthdays(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Query(window): Query<Window>,
+) -> Result<Json<Vec<BirthdayOn>>, ApiError> {
+    let days = (window.to - window.from).num_days();
+    if !(0..=MAX_WINDOW_DAYS).contains(&days) {
+        return Err(ApiError::Validation(format!(
+            "the days asked for must be in order and at most {MAX_WINDOW_DAYS} apart"
+        )));
+    }
+    Ok(Json(
+        state
+            .people
+            .birthdays(&claims.sub, window.from, window.to)
+            .await?,
+    ))
+}
+
 /// Create a person. An email address that another of the caller's people
 /// already lists refuses it: `409` with those people (see [`collides`]).
 async fn create_person(
@@ -165,7 +205,7 @@ async fn create_person(
     Extension(claims): Extension<AuthClaims>,
     Json(body): Json<PersonBody>,
 ) -> Result<Response, ApiError> {
-    let input = normalize(body.resolve(&[])).map_err(invalid)?;
+    let input = normalize(body.resolve(Stored::default())).map_err(invalid)?;
     let write = state.people.create(&claims.sub, &input);
     save_unless_it_collides(
         &state,
@@ -197,17 +237,19 @@ async fn update_person(
     Json(body): Json<PersonBody>,
 ) -> Result<Response, ApiError> {
     let id = PersonId(id);
-    // A pre-#155 tab doesn't send the address list: keep the stored one.
+    // An older tab leaves out what it never saw (the address list before
+    // #155, the birthday before S11b): keep what is stored of those.
     // The lookup is owner-scoped, so another owner's id is still a 404.
     let stored = if body.is_legacy() {
-        state.people.get(&claims.sub, id).await?.addresses
+        Some(state.people.get(&claims.sub, id).await?)
     } else {
-        Vec::new()
+        None
     };
+    let stored = stored.as_ref().map(Stored::from).unwrap_or_default();
     // The version the sender read, if it says (S8c): a save from a tab
     // that is out of date is a 412, not a silent overwrite.
     let expected = body.expected_updated_at;
-    let input = normalize(body.resolve(&stored)).map_err(invalid)?;
+    let input = normalize(body.resolve(stored)).map_err(invalid)?;
     let write = state.people.update(&claims.sub, id, &input, expected);
     save_unless_it_collides(&state, &claims.sub, Some(id), &input, write, StatusCode::OK).await
 }

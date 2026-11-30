@@ -613,6 +613,15 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     first opens; a failed read says so and offers a retry), without
     those already named. A change applies at once; nothing about it is
     in the event form.
+- **A person's birthday in the editor is three boxes** (S11b, #383):
+  `PersonDraft::birth_month` (the month's number, a `<select>`),
+  `birth_day`, `birth_year`. `common::birthday::from_fields` is the one
+  reading of them. `try_read` (the draft, the dirty check) takes half a
+  birthday as none; **Save checks `try_birthday` first** and says the
+  refusal in the API's words, because sent as read it would save the
+  person with no birthday. A new place that edits a person sends the
+  birthday it loaded: `PersonInput` always carries the key, and `null`
+  clears.
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.

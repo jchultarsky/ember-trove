@@ -293,6 +293,13 @@ CI job is too slow a feedback loop for selector work.
   Truncate first (`db_grain` in pg_tests), and take "the same instant"
   from one clock read, not two.
 
+- **Birthdays** (S11b, birthdays.spec.ts): the editor's group is
+  `birthday-field`, holding a `<select>`
+  (`getByRole('combobox', { name: 'Birthday month' })`; its blank choice
+  is labelled "Month") and two textboxes, "Birthday day" and one named
+  /Birthday year/. The card's line is `person-birthday`. Every person
+  there has `e2e bd` in the name and `wipe` removes them for both
+  identities.
 - **Companies** (S10a, companies.spec.ts): the editor is
   `getByRole('dialog', { name: /New company|Edit company/ })`. Test ids:
   `company-row` (holds a `link`, and `data-new` on the one just made),
