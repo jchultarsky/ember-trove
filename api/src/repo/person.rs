@@ -22,8 +22,9 @@ use uuid::Uuid;
 
 #[async_trait]
 pub trait PersonRepo: Send + Sync {
-    /// The owner's people, by name. `q` filters on name, company, email and
-    /// phone, case-insensitively.
+    /// The owner's people, by name. `q` filters on name, company (the
+    /// line, or the name of a company they are linked to; S10b), email
+    /// and phone, case-insensitively.
     async fn list(
         &self,
         owner: &str,
@@ -263,6 +264,10 @@ impl PersonRepo for PgPersonRepo {
               AND ($2::text IS NULL
                    OR lower(display_name) LIKE ('%' || $2 || '%') ESCAPE '\'
                    OR lower(coalesce(company, '')) LIKE ('%' || $2 || '%') ESCAPE '\'
+                   OR EXISTS (SELECT 1 FROM person_companies l
+                              JOIN companies c ON c.id = l.company_id
+                              WHERE l.person_id = people.id
+                                AND lower(c.name) LIKE ('%' || $2 || '%') ESCAPE '\')
                    OR lower(emails::text) LIKE ('%' || $2 || '%') ESCAPE '\'
                    OR lower(phones::text) LIKE ('%' || $2 || '%') ESCAPE '\')
             ORDER BY lower(display_name), id

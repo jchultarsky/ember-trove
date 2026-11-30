@@ -11,6 +11,9 @@
 //!   editor can't put their own contacts onto someone else's node, since
 //!   that would leak them to the node owner.
 //! - Contact details are never logged.
+//! - S10b: a person's links to companies are the caller's own at both
+//!   ends, with no admin bypass. They never ride on a membership: an
+//!   account a Project is shared with sees a member's name and role only.
 
 use axum::{
     Extension, Json, Router,
@@ -22,7 +25,8 @@ use axum::{
 use common::{
     EmberTroveError,
     auth::AuthClaims,
-    id::{MembershipId, NodeId, PersonId},
+    company_link::{CompanyLink, LinkInput, PersonCompany, normalize_title},
+    id::{CompanyId, MembershipId, NodeId, PersonId},
     mention::PersonMention,
     ontology::Capability,
     person::{
@@ -45,6 +49,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list_people).post(create_person))
         .route("/roles", get(role_suggestions))
+        // Before `/{id}`: a literal segment.
+        .route("/company-links", get(all_company_links))
         .route(
             "/{id}",
             get(get_person).put(update_person).delete(delete_person),
@@ -52,6 +58,11 @@ pub fn router() -> Router<AppState> {
         .route("/{id}/usages", get(person_usages))
         .route("/{id}/mentions", get(person_mentions))
         .route("/{id}/merge", get(merge_preview).post(merge_people))
+        .route("/{id}/companies", get(person_companies))
+        .route(
+            "/{id}/companies/{company_id}",
+            axum::routing::put(link_company).delete(unlink_company),
+        )
 }
 
 /// `/api/nodes/{node_id}/people`
@@ -312,6 +323,74 @@ async fn role_suggestions(
     Extension(claims): Extension<AuthClaims>,
 ) -> Result<Json<Vec<RoleCount>>, ApiError> {
     Ok(Json(state.people.role_counts(&claims.sub).await?))
+}
+
+// ── Companies (S10b, #373) ───────────────────────────────────────────────────
+
+/// GET /people/company-links: every link of the caller's, for a list of
+/// people that shows where each one is.
+async fn all_company_links(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+) -> Result<Json<Vec<CompanyLink>>, ApiError> {
+    Ok(Json(state.company_links.all(&claims.sub).await?))
+}
+
+/// GET /people/{id}/companies: the companies a person is linked to.
+/// 404 unless the person is the caller's own.
+async fn person_companies(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<PersonCompany>>, ApiError> {
+    Ok(Json(
+        state
+            .company_links
+            .for_person(&claims.sub, PersonId(id))
+            .await?,
+    ))
+}
+
+/// PUT /people/{id}/companies/{company_id}: link them, or set the title
+/// of the link they have. Answers the person's links as they are now.
+///
+/// - 422: the title is not one line, or too long (decided from the
+///   request alone, so it says nothing about a person or a company); or
+///   the person is linked to as many companies as one can be.
+/// - 404: the person or the company is not the caller's, or not there.
+/// - 409: the rows are held by another change. Try again.
+async fn link_company(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path((id, company_id)): Path<(Uuid, Uuid)>,
+    Json(input): Json<LinkInput>,
+) -> Result<Json<Vec<PersonCompany>>, ApiError> {
+    let title = normalize_title(input.title).map_err(|e| ApiError::Validation(e.to_string()))?;
+    Ok(Json(
+        state
+            .company_links
+            .put(
+                &claims.sub,
+                PersonId(id),
+                CompanyId(company_id),
+                title.as_deref(),
+            )
+            .await?,
+    ))
+}
+
+/// DELETE /people/{id}/companies/{company_id}. No link, a person that is
+/// not the caller's and a company that is not: one 404.
+async fn unlink_company(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path((id, company_id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .company_links
+        .remove(&claims.sub, PersonId(id), CompanyId(company_id))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ── Memberships ──────────────────────────────────────────────────────────────

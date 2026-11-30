@@ -140,11 +140,24 @@ fn companies_warning(data: &BackupData) -> Option<String> {
 /// order it is shown. Each line is a count and names nothing. One
 /// function, so a test can hold that a line is really asked for: a
 /// warning that exists and is never called says nothing to anyone.
+/// The restore preview's line for an archive that holds companies and no
+/// links (format 16): the links made since are kept where they still
+/// fit, and a company line that became a link comes back beside it.
+fn company_links_warning(data: &BackupData) -> Option<String> {
+    (data.companies.is_some() && data.person_companies.is_none()).then(|| {
+        "This backup was made before People were linked to Companies. Links that are \
+         here now stay where the person and the company are both in the backup; a \
+         company line that had become a link comes back as text beside it."
+            .to_string()
+    })
+}
+
 fn warnings_about(data: &BackupData) -> Vec<String> {
     let mut warnings = Vec::new();
     warnings.extend(loose_tasks_warning(&data.tasks));
     warnings.extend(shared_emails_warning(&data.people));
     warnings.extend(companies_warning(data));
+    warnings.extend(company_links_warning(data));
     warnings.extend(restorable_dependencies(data).warning());
     warnings.extend(edge_rules_warning(data));
     warnings.extend(folded_links_warnings(data));
@@ -346,6 +359,8 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
     let (people, node_people) = repo::person::list_all_on(&mut *conn).await?;
     // Companies (S10a): organisations' contact details and key links.
     let companies = repo::company::list_all_on(&mut *conn).await?;
+    // Their links to people (S10b).
+    let person_companies = repo::company_link::list_all_on(&mut *conn).await?;
     // Activity (#208): the History record (ONTOLOGY §10).
     let activity = repo::activity::list_all_on(&mut *conn).await?;
     // Format 5 (#281): what a restore onto an empty database used to lose.
@@ -381,6 +396,7 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
         mentions,
         person_aliases,
         companies: Some(companies),
+        person_companies: Some(person_companies),
     })
 }
 
@@ -770,6 +786,15 @@ pub(crate) async fn restore_into(
     let focus: Cow<'_, [BackupFocus]> = match &data.focus {
         Some(list) => Cow::Borrowed(list),
         None => Cow::Owned(repo::project_focus::list_all_on(&mut *conn).await?),
+    };
+
+    // Links between people and companies (S10b) hang on the people, and
+    // deleting the people cascades the live ones away. An archive that
+    // carries links replaces them; an older one never held any, so the
+    // live ones are read here and put back below where they still fit.
+    let links: Cow<'_, [common::company_link::LinkRecord]> = match &data.person_companies {
+        Some(list) => Cow::Borrowed(list),
+        None => Cow::Owned(repo::company_link::list_all_on(&mut *conn).await?),
     };
 
     // Delete all nodes (CASCADE removes edges, notes, tasks, attachments, permissions).
@@ -1366,6 +1391,7 @@ pub(crate) async fn restore_into(
     }
 
     restore_companies(&mut *conn, data).await?;
+    restore_company_links(&mut *conn, &links).await?;
 
     // The archive's files are back under their old keys: keep them out of
     // the deletion queue (the drain also skips any key a row names).
@@ -1403,6 +1429,47 @@ async fn restore_companies(
         // Cloned: the archive is borrowed, and what goes in is the
         // filtered copy.
         repo::company::insert_restored_on(&mut *conn, &c.clone().restorable()).await?;
+    }
+    Ok(())
+}
+
+/// Puts back the links between people and companies (S10b, format 17):
+/// the archive's, or for an older archive the ones that were live. The
+/// table is empty here, since the people were deleted. Only a link whose
+/// two ends are there now, both of the link's own account, comes back
+/// (`common::company_link::restorable`): the ends are read from the
+/// database as the restore has left it, never taken from the archive's
+/// word.
+///
+/// SECURITY: an archive is a file someone can edit. A link from one
+/// account's person to another's company is left out here, and the
+/// foreign keys of migration 060 would refuse it besides.
+async fn restore_company_links(
+    conn: &mut sqlx::PgConnection,
+    links: &[common::company_link::LinkRecord],
+) -> Result<(), ApiError> {
+    use common::id::{CompanyId, PersonId};
+    if links.is_empty() {
+        return Ok(());
+    }
+    let people: std::collections::HashMap<PersonId, String> =
+        sqlx::query_as::<_, (Uuid, String)>("SELECT id, owner_id FROM people")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|e| ApiError::Internal(format!("read restored people failed: {e}")))?
+            .into_iter()
+            .map(|(id, owner)| (PersonId(id), owner))
+            .collect();
+    let companies: std::collections::HashMap<CompanyId, String> =
+        sqlx::query_as::<_, (Uuid, String)>("SELECT id, owner_id FROM companies")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|e| ApiError::Internal(format!("read restored companies failed: {e}")))?
+            .into_iter()
+            .map(|(id, owner)| (CompanyId(id), owner))
+            .collect();
+    for link in common::company_link::restorable(links, &people, &companies) {
+        repo::company_link::insert_restored_on(&mut *conn, &link).await?;
     }
     Ok(())
 }
@@ -1966,7 +2033,15 @@ mod tests {
         let said = warnings_about(&data(serde_json::Value::Null));
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].contains("stay as they are"), "{said:?}");
-        assert!(warnings_about(&data(serde_json::json!([]))).is_empty());
+        // S10b: companies and no links is format 16. The links made since
+        // are kept where they fit, and the preview says that instead.
+        let said = warnings_about(&data(serde_json::json!([])));
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("linked to Companies"), "{said:?}");
+        // Format 17 carries both lists, even empty: nothing is said.
+        let mut current = data(serde_json::json!([]));
+        current.person_companies = Some(Vec::new());
+        assert!(warnings_about(&current).is_empty());
     }
 
     /// S8a (§7.1): an archive may hold people who share an address, from
@@ -1986,7 +2061,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({
                 "nodes": [], "edges": [], "tags": [], "notes": [],
                 "tasks": [], "attachments": [], "people": people,
-                "companies": [],
+                "companies": [], "person_companies": [],
             }))
             .expect("backup data")
         };

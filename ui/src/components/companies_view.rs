@@ -1128,6 +1128,9 @@ fn CompanyCard(
     let ViewedCompany {
         company,
         same_domain,
+        // The company's people (S10b, #373): the section for them comes
+        // with the page's own change.
+        ..
     } = viewed;
     let subtitle = [company.legal_name.clone(), company.industry.clone()]
         .into_iter()
