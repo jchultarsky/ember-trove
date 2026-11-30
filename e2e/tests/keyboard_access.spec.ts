@@ -43,11 +43,14 @@ test('a calendar day opens its composer from the keyboard', async ({ page }) => 
   await expect(cell).toHaveAttribute('role', 'button');
   await cell.focus();
   await page.keyboard.press('Enter');
-  const input = cell.getByPlaceholder('Task or capture…');
-  await expect(input).toBeVisible();
+  // The composer is beside the month's grid, not inside the cell (S11b).
+  const input = page.getByTestId('calendar-composer').getByRole('textbox', { name: 'Title' });
+  await expect(input).toBeFocused();
   // Typing in the composer is not taken for the cell's own key.
   await input.fill('a b');
   await expect(input).toHaveValue('a b');
   await page.keyboard.press('Escape');
   await expect(input).toBeHidden();
+  // The keyboard is back on the day it came from.
+  await expect(cell).toBeFocused();
 });

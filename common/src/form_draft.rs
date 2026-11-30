@@ -165,6 +165,8 @@ impl PersonFormDraft {
             phones: pick(&typed.phones, &read.phones, &current.phones),
             addresses: pick(&typed.addresses, &read.addresses, &current.addresses),
             notes: pick(&typed.notes, &read.notes, &current.notes),
+            // A draft from before S11b has none in either: it takes theirs.
+            birthday: pick(&typed.birthday, &read.birthday, &current.birthday),
         }
     }
 }

@@ -643,6 +643,49 @@ cargo check && cargo clippy -- -D warnings
 - An older image does not start on a database that has 061
   (`VersionMissing`), as for every migration.
 
+## Birthdays (S11b, #383; ONTOLOGY §11)
+
+- A birthday is a field of a Person: `birth_month`, `birth_day`,
+  `birth_year` (migration 064; owner decision, 2026-11-30: a month and a
+  day, the year when known). Never a DATE and never a timestamp: a DATE
+  needs a year, and a made-up one reads as a fact. The rules are
+  `common::birthday`; `birthday_from` / `birthday_cols` (repo/person.rs)
+  are the only way in and out of the three columns.
+- **Never stored as an event** (§11). The days a birthday falls on are
+  worked out in Rust (`Birthday::falls_in`, `in_window`), not in SQL:
+  29 February falls on the 28th in a year without one, nobody has a
+  birthday before their year, and an age is said only with a year.
+- **SECURITY: owner only, no admin bypass.** `PersonRepo::birthdays`
+  takes the owner as `&str` and the route passes `&claims.sub`. A
+  birthday is a field of `Person`, which only its owner receives: a
+  sharee gets `MembershipView::redacted` (name and role), and
+  `anyone_else_sees_only_name_and_role` in `common::person` checks its JSON for the key and the
+  year. Anything new that shows a person to someone else is built from
+  the redacted view, never by taking fields off `Person`.
+- A refusal names the field, never the value (`BirthdayError`'s
+  `Display`): it reaches a log. Nothing about a birthday goes to
+  History, a webhook, the activity log, search or the export.
+- **An older tab's save keeps the stored birthday.** `PersonBody.birthday`
+  is a double option: absent (a body from before S11b) keeps what is
+  stored, `null` clears, a value sets (`PersonBody::resolve(Stored)`).
+  So `PersonInput` always writes the key, as `null` when there is none
+  (`the_editors_input_always_writes_the_birthday_key`): don't add
+  `skip_serializing_if` to it, or a birthday could never be cleared.
+- **Every statement that fills a person names its columns through
+  `PERSON_COLS`** (repo/person.rs; the merge uses the same one). The
+  merge and the restore write the three columns too: a new writer of
+  `people` does as well, or it clears birthdays.
+- The carry-over and the merge treat it as a scalar field
+  (`carry_birthday`): theirs is kept, none is filled, a year theirs
+  lacks is filled, and one that can't be the same day
+  (`Birthday::agrees_with`) is reported. The merge keeps that one as
+  words in its notes line.
+- **Backup format 21.** A restore writes `Person::restorable_birthday`:
+  one that is no day (an edited archive) is left out and does not fail
+  the restore on a CHECK. An older archive's people come back with none.
+- The window of `GET /people/birthdays` is the events one
+  (`MAX_WINDOW_DAYS`): the calendar asks for both over the same days.
+
 ## Events (S11a, #379; ONTOLOGY §10, §11)
 
 - An event is a row of `events` (migration 062): a title, `on_day`

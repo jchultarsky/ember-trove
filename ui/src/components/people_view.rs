@@ -307,6 +307,11 @@ struct PersonDraft {
     phones: RwSignal<Vec<ContactPoint>>,
     addresses: RwSignal<Vec<ContactPoint>>,
     notes: RwSignal<String>,
+    /// The birthday's three boxes (S11b): the month's number, the day,
+    /// the year. All blank is no birthday.
+    birth_month: RwSignal<String>,
+    birth_day: RwSignal<String>,
+    birth_year: RwSignal<String>,
 }
 
 impl PersonDraft {
@@ -319,7 +324,22 @@ impl PersonDraft {
             phones: RwSignal::new(Vec::new()),
             addresses: RwSignal::new(Vec::new()),
             notes: RwSignal::new(String::new()),
+            birth_month: RwSignal::new(String::new()),
+            birth_day: RwSignal::new(String::new()),
+            birth_year: RwSignal::new(String::new()),
         }
+    }
+
+    /// The birthday the three boxes hold, or why they hold none. `None`
+    /// once the editor's signals are gone.
+    fn try_birthday(
+        &self,
+    ) -> Option<Result<Option<common::birthday::Birthday>, common::birthday::BirthdayError>> {
+        Some(common::birthday::from_fields(
+            &self.birth_month.try_get_untracked()?,
+            &self.birth_day.try_get_untracked()?,
+            &self.birth_year.try_get_untracked()?,
+        ))
     }
 
     fn load(&self, p: PersonInput) {
@@ -330,6 +350,14 @@ impl PersonDraft {
         self.phones.set(p.phones);
         self.addresses.set(p.addresses);
         self.notes.set(p.notes.unwrap_or_default());
+        let number = |n: Option<String>| n.unwrap_or_default();
+        self.birth_month
+            .set(number(p.birthday.map(|b| b.month.to_string())));
+        self.birth_day
+            .set(number(p.birthday.map(|b| b.day.to_string())));
+        self.birth_year.set(number(
+            p.birthday.and_then(|b| b.year).map(|y| y.to_string()),
+        ));
     }
 
     /// The current values. Untouched contact rows are left out; the server
@@ -355,6 +383,9 @@ impl PersonDraft {
             phones: rows(self.phones.try_get_untracked()?),
             addresses: rows(self.addresses.try_get_untracked()?),
             notes: opt(self.notes.try_get_untracked()?),
+            // Half a birthday is no birthday here; Save says so before it
+            // sends anything (`try_birthday`).
+            birthday: self.try_birthday()?.ok().flatten(),
         })
     }
 }
@@ -570,6 +601,7 @@ pub fn PersonEditor(
     };
     let position_hint_id = StoredValue::new(format!("{form_id}-position-hint"));
     let review_id = StoredValue::new(format!("{form_id}-carry-review"));
+    let birthday_hint_id = StoredValue::new(format!("{form_id}-birthday-hint"));
     // "Added" under a field the carry-over filled, while the field still
     // holds that (`now`): like a row's mark, it is about the value.
     let filled = move |field: CarriedField, now: String| {
@@ -835,6 +867,18 @@ pub fn PersonEditor(
         error.set(None);
         duplicate.set(None);
         flagged.set(Flagged::default());
+        // Half a birthday, or one that is no day: said here, in the
+        // API's own words, and nothing is sent. Sent as it reads, it
+        // would save the person with no birthday.
+        if let Some(Err(e)) = draft.try_birthday() {
+            let said = e.to_string();
+            let mut said: Vec<char> = said.chars().collect();
+            if let Some(first) = said.first_mut() {
+                *first = first.to_ascii_uppercase();
+            }
+            error.set(Some(format!("{}.", said.into_iter().collect::<String>())));
+            return;
+        }
         // The same address twice is refused by the API (422): say so
         // here, on the rows, without the round trip.
         if listed_twice(&input.emails) {
@@ -1294,6 +1338,48 @@ pub fn PersonEditor(
                     carried=carried />
                 <ContactListEditor kind=ContactKind::Phone points=draft.phones carried=carried />
                 <ContactListEditor kind=ContactKind::Address points=draft.addresses carried=carried />
+                // S11b: a month and a day, and the year when it is known.
+                <fieldset data-testid="birthday-field">
+                    <legend class=LABEL_CLASS>"Birthday"</legend>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <select class=format!("{INPUT_CLASS} !w-auto") aria-label="Birthday month"
+                            autocomplete="off"
+                            prop:value=move || draft.birth_month.get()
+                            on:change=move |ev| draft.birth_month.set(event_target_value(&ev))>
+                            <option value="">"Month"</option>
+                            {(1..=12u32).map(|m| view! {
+                                <option value=m.to_string()
+                                    selected=move || draft.birth_month.get() == m.to_string()>
+                                    {common::birthday::month_name(m).unwrap_or_default()}
+                                </option>
+                            }).collect_view()}
+                        </select>
+                        <input type="text" inputmode="numeric" maxlength="2" placeholder="Day"
+                            class=format!("{INPUT_CLASS} !w-20") aria-label="Birthday day"
+                            autocomplete="off"
+                            prop:value=move || draft.birth_day.get()
+                            on:input=move |ev| draft.birth_day.set(event_target_value(&ev)) />
+                        <input type="text" inputmode="numeric" maxlength="4" placeholder="Year"
+                            class=format!("{INPUT_CLASS} !w-24") aria-label="Birthday year, if you know it"
+                            aria-describedby=birthday_hint_id.get_value()
+                            autocomplete="off"
+                            prop:value=move || draft.birth_year.get()
+                            on:input=move |ev| draft.birth_year.set(event_target_value(&ev)) />
+                    </div>
+                    <span id=birthday_hint_id.get_value() class=HINT_CLASS>
+                        "The year is optional. Only you see a birthday."
+                    </span>
+                    {move || {
+                        // Tracked, so the mark goes when the boxes change.
+                        let _ = (draft.birth_month.get(), draft.birth_day.get(), draft.birth_year.get());
+                        let now = draft
+                            .try_birthday()
+                            .and_then(|b| b.ok().flatten())
+                            .map(|b| b.words())
+                            .unwrap_or_default();
+                        filled(CarriedField::Birthday, now)
+                    }}
+                </fieldset>
                 <label class="block">
                     <span class=LABEL_CLASS>"Notes"</span>
                     <textarea rows="4" class=INPUT_CLASS autocomplete="off" prop:value=move || draft.notes.get()
@@ -2028,7 +2114,8 @@ fn PersonCard(
     let empty = person.emails.is_empty()
         && person.phones.is_empty()
         && person.addresses.is_empty()
-        && person.notes.is_none();
+        && person.notes.is_none()
+        && person.birthday.is_none();
     view! {
         <div class="space-y-4" data-testid="person-card">
             <div class="flex items-start justify-between gap-3">
@@ -2053,6 +2140,12 @@ fn PersonCard(
                     {person.addresses.into_iter().map(|a| view! { <div><ContactAction kind=ContactKind::Address point=a /></div> }).collect_view()}
                 </div>
             })}
+            {person.birthday.map(|b| view! {
+                <div class="text-sm" data-testid="person-birthday">
+                    <div class=LABEL_CLASS>"Birthday"</div>
+                    <p class="text-stone-700 dark:text-stone-300">{b.words()}</p>
+                </div>
+            })}
             {person.notes.map(|n| view! {
                 <div class="text-sm">
                     <div class=LABEL_CLASS>"Notes"</div>
@@ -2060,7 +2153,7 @@ fn PersonCard(
                 </div>
             })}
             {empty.then(|| view! {
-                <p class="text-sm text-stone-400">"Just a name so far. Edit to add an email, phone, address or notes."</p>
+                <p class="text-sm text-stone-400">"Just a name so far. Edit to add an email, phone, address, birthday or notes."</p>
             })}
         </div>
     }

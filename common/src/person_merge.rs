@@ -178,6 +178,7 @@ pub fn plan_lines(plan: &MergePlan) -> Vec<String> {
         counted(report.phones.len(), "phone", "phones"),
         counted(report.addresses.len(), "address", "addresses"),
         filled(CarriedField::Notes).then(|| "notes".to_string()),
+        filled(CarriedField::Birthday).then(|| "birthday".to_string()),
     ]
     .into_iter()
     .flatten()
@@ -272,13 +273,17 @@ fn same_text(a: &str, b: &str) -> bool {
 }
 
 /// The line that keeps what the one who goes had and the kept person has
-/// otherwise: their name, company and position, each only if it differs.
+/// otherwise: their name, company, position and birthday, each only if
+/// it differs.
 /// `None` when nothing does.
 fn notes_line(report: &CarryReport) -> Option<String> {
     let parts: Vec<String> = [
         CarriedField::Name,
         CarriedField::Company,
         CarriedField::Position,
+        // A birthday that can't be the kept person's (S11b): a merge has
+        // no undo, so it is kept in words.
+        CarriedField::Birthday,
     ]
     .into_iter()
     .filter_map(|field| {
@@ -471,6 +476,7 @@ mod tests {
             phones: Vec::new(),
             addresses: Vec::new(),
             notes: None,
+            birthday: None,
             created_at: at(0),
             updated_at: at(100),
         }
@@ -524,6 +530,30 @@ mod tests {
         );
         // The same name in another case is the same name: no line.
         assert_eq!(planned.notes_line, None);
+    }
+
+    #[test]
+    fn a_merge_fills_a_missing_birthday_and_keeps_a_differing_one_in_words() {
+        use crate::birthday::Birthday;
+        let born = |month, day, year| Some(Birthday { month, day, year });
+        let kept = person(1, "Ada King");
+        let mut gone = person(2, "Ada King");
+        gone.birthday = born(12, 10, Some(1815));
+        // The kept person has none: they get it, and the plan says so.
+        let planned = plan(&kept, &gone, &[], &[], &[]);
+        assert_eq!(planned.result.birthday, born(12, 10, Some(1815)));
+        assert_eq!(planned.notes_line, None);
+        assert!(planned.report.has_filled(CarriedField::Birthday));
+        // The kept person has another day: theirs stays, and the other is
+        // one line in the notes (a merge has no undo).
+        let mut kept = kept;
+        kept.birthday = born(12, 11, None);
+        let planned = plan(&kept, &gone, &[], &[], &[]);
+        assert_eq!(planned.result.birthday, born(12, 11, None));
+        assert_eq!(
+            planned.notes_line.as_deref(),
+            Some("Merged in: birthday \u{201c}10 December 1815\u{201d}.")
+        );
     }
 
     /// Owner decision, 2026-11-19: the record that goes is deleted, so

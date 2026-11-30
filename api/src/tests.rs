@@ -1731,9 +1731,23 @@ fn stub_person_write(
         phones: input.phones.clone(),
         addresses: input.addresses.clone(),
         notes: input.notes.clone(),
+        birthday: input.birthday,
         created_at: now,
         updated_at: now,
     })
+}
+
+/// The birthday the stub's Ada is stored with (S11b).
+const STUB_BORN: common::birthday::Birthday = common::birthday::Birthday {
+    month: 12,
+    day: 10,
+    year: Some(1815),
+};
+
+thread_local! {
+    /// Whose birthdays were asked for, and over which days (S11b).
+    static BIRTHDAY_READS: std::cell::RefCell<Vec<(String, chrono::NaiveDate, chrono::NaiveDate)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 thread_local! {
@@ -1850,6 +1864,7 @@ impl crate::repo::person::PersonRepo for StubPersonRepo {
                 phones: vec![],
                 addresses: vec![],
                 notes: None,
+                birthday: (id.0.as_u128() == AZ_PERSON).then_some(STUB_BORN),
                 created_at: now,
                 // The version the stub's people are at.
                 updated_at: chrono::DateTime::UNIX_EPOCH,
@@ -1882,6 +1897,23 @@ impl crate::repo::person::PersonRepo for StubPersonRepo {
             ));
         }
         stub_person_write(owner, id, input)
+    }
+    async fn birthdays(
+        &self,
+        owner: &str,
+        from: chrono::NaiveDate,
+        to: chrono::NaiveDate,
+    ) -> Result<Vec<common::birthday::BirthdayOn>, EmberTroveError> {
+        BIRTHDAY_READS.with(|r| r.borrow_mut().push((owner.to_string(), from, to)));
+        Ok(common::birthday::in_window(
+            [(
+                common::id::PersonId(Uuid::from_u128(AZ_PERSON)),
+                "Ada",
+                STUB_BORN,
+            )],
+            from,
+            to,
+        ))
     }
     async fn merge_plan(
         &self,
@@ -5935,6 +5967,172 @@ async fn people_call(
         status,
         serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
     )
+}
+
+/// One request through the people router as `claims`.
+async fn people_call_as(
+    claims: common::auth::AuthClaims,
+    uri: &str,
+) -> (StatusCode, serde_json::Value) {
+    let resp = Router::new()
+        .nest("/people", crate::routes::people::router())
+        .layer(axum::Extension(claims))
+        .with_state(test_state())
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+/// S11b (#383; ONTOLOGY §11, §14): birthdays are read for the caller's own
+/// People and nobody else's. An admin's are not widened: the repo is asked
+/// with the admin's own subject, as for anyone.
+#[tokio::test]
+async fn birthdays_are_read_for_the_caller_alone_an_admin_included() {
+    let uri = "/people/birthdays?from=2026-12-01&to=2026-12-31";
+    BIRTHDAY_READS.with(|r| r.borrow_mut().clear());
+    let (status, body) = people_call_as(fake_claims(), uri).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The day it falls on that year and the age, worked out by the rule.
+    assert_eq!(
+        body,
+        serde_json::json!([{
+            "person_id": Uuid::from_u128(AZ_PERSON),
+            "display_name": "Ada",
+            "on_day": "2026-12-10",
+            "age": 211,
+        }])
+    );
+    let admin = common::auth::AuthClaims {
+        sub: "an-admin".to_string(),
+        ..admin_claims()
+    };
+    let (status, _) = people_call_as(admin, uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+    BIRTHDAY_READS.with(|r| {
+        assert_eq!(
+            *r.borrow(),
+            vec![
+                (fake_claims().sub, day(1), day(31)),
+                ("an-admin".to_string(), day(1), day(31)),
+            ]
+        );
+    });
+}
+
+/// The window is bounded as the events one is, and a refused one reads
+/// nothing.
+#[tokio::test]
+async fn a_birthday_window_out_of_order_or_too_long_reads_nothing() {
+    BIRTHDAY_READS.with(|r| r.borrow_mut().clear());
+    for uri in [
+        "/people/birthdays?from=2026-12-31&to=2026-12-01",
+        "/people/birthdays?from=2020-01-01&to=2026-12-01",
+    ] {
+        let (status, _) = people_call_as(fake_claims(), uri).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+    }
+    // No days at all is a bad request, not a read of everything.
+    let (status, _) = people_call_as(fake_claims(), "/people/birthdays").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    BIRTHDAY_READS.with(|r| assert!(r.borrow().is_empty()));
+    // One day is a window.
+    let (status, body) = people_call_as(
+        fake_claims(),
+        "/people/birthdays?from=2026-12-10&to=2026-12-10",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_array().map(Vec::len), Some(1));
+}
+
+/// A tab opened before S11b never saw a birthday and sends none: its save
+/// keeps the stored one. `null` clears it, and a value replaces it.
+#[tokio::test]
+async fn a_save_without_a_birthday_key_keeps_the_stored_birthday() {
+    let ada = format!("/people/{}", Uuid::from_u128(AZ_PERSON));
+    let stored = serde_json::json!({ "month": 12, "day": 10, "year": 1815 });
+    // Neither an older body (no address list either) nor a current one
+    // without the key touches it.
+    for body in [
+        serde_json::json!({ "display_name": "Ada" }),
+        serde_json::json!({ "display_name": "Ada", "addresses": [] }),
+    ] {
+        let (status, saved) = people_call("PUT", &ada, body).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(saved["birthday"], stored);
+    }
+    let (status, saved) = people_call(
+        "PUT",
+        &ada,
+        serde_json::json!({ "display_name": "Ada", "addresses": [], "birthday": null }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["birthday"], serde_json::Value::Null);
+    let (_, saved) = people_call(
+        "PUT",
+        &ada,
+        serde_json::json!({
+            "display_name": "Ada", "addresses": [], "birthday": { "month": 2, "day": 29 },
+        }),
+    )
+    .await;
+    assert_eq!(
+        saved["birthday"],
+        serde_json::json!({ "month": 2, "day": 29, "year": null })
+    );
+    // Another account's person is a 404 whatever the body leaves out.
+    let (status, _) = people_call(
+        "PUT",
+        &format!("/people/{}", Uuid::from_u128(0x5e_0f01)),
+        serde_json::json!({ "display_name": "Ada" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A birthday that is no day is a 422 that names no value, and nothing is
+/// written.
+#[tokio::test]
+async fn a_birthday_that_is_no_day_is_a_422_that_names_nothing() {
+    for (born, said) in [
+        (serde_json::json!({ "month": 2, "day": 30 }), "not a day"),
+        (serde_json::json!({ "month": 13, "day": 1 }), "not a day"),
+        (
+            serde_json::json!({ "month": 2, "day": 29, "year": 1997 }),
+            "not a day",
+        ),
+        (
+            serde_json::json!({ "month": 1, "day": 1, "year": 1066 }),
+            "year",
+        ),
+    ] {
+        let resp = people_app()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/people")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({ "display_name": "Ada", "birthday": born }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY, "{born}");
+        let text = String::from_utf8_lossy(&resp.into_body().collect().await.unwrap().to_bytes())
+            .into_owned();
+        assert!(text.contains(said), "{text}");
+        assert!(!text.contains("1997") && !text.contains("1066"), "{text}");
+    }
 }
 
 #[tokio::test]

@@ -656,6 +656,7 @@ mod tests {
             }],
             addresses: Vec::new(),
             notes: None,
+            birthday: None,
             created_at: chrono::DateTime::UNIX_EPOCH,
             updated_at: chrono::DateTime::UNIX_EPOCH,
         }

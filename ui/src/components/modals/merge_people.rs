@@ -783,6 +783,7 @@ mod tests {
             phones: Vec::new(),
             addresses: Vec::new(),
             notes: None,
+            birthday: None,
             created_at: now,
             updated_at: now,
         }
