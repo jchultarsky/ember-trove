@@ -90,6 +90,13 @@ pub struct EventList {
     pub events: Vec<ListedEvent>,
     /// The list was cut at [`LIST_LIMIT`]: there are more in the window.
     pub more: bool,
+    /// Whether this reader may add an event here. For a node's list: an
+    /// editor of the node, which is a Project or an Area. For a person's
+    /// calendar: always (an event on no node is theirs to make). The
+    /// page offers "add" by this and decides nothing about rights
+    /// itself.
+    #[serde(default)]
+    pub may_add: bool,
 }
 
 /// `POST /events` and, with a version, `PUT /events/{id}`: the whole
@@ -130,6 +137,8 @@ pub enum EventError {
     NotOneLine { field: &'static str },
     #[error("the {field} holds a character that can't be stored")]
     Unstorable { field: &'static str },
+    #[error("the time is not a time of day")]
+    NotATime,
     #[error("the day must be between the years {from} and {to}")]
     DayOutOfRange { from: i32, to: i32 },
 }
@@ -210,6 +219,70 @@ pub fn kind_holds_events(kind: &NodeType) -> bool {
 #[must_use]
 pub fn occurred(on_day: NaiveDate, today: NaiveDate) -> bool {
     on_day < today
+}
+
+/// A list of events as a page shows it: what is still to come, soonest
+/// first, and what has occurred, most recent first.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ByDay {
+    /// Today's and later, in calendar order.
+    pub upcoming: Vec<ListedEvent>,
+    /// Before today, newest first.
+    pub earlier: Vec<ListedEvent>,
+}
+
+/// Split a list (in calendar order, as the API answers it) around the
+/// reader's own today ([`occurred`]).
+#[must_use]
+pub fn by_day(events: Vec<ListedEvent>, today: NaiveDate) -> ByDay {
+    let (mut earlier, upcoming): (Vec<_>, Vec<_>) = events
+        .into_iter()
+        .partition(|e| occurred(e.event.on_day, today));
+    earlier.reverse();
+    ByDay { upcoming, earlier }
+}
+
+/// The days a person's Events page asks for: a year back and a little
+/// over a year ahead of their today, inside [`MAX_WINDOW_DAYS`].
+#[must_use]
+pub fn page_window(today: NaiveDate) -> (NaiveDate, NaiveDate) {
+    let back = chrono::Duration::days(365);
+    let ahead = chrono::Duration::days(MAX_WINDOW_DAYS - 365);
+    (
+        today.checked_sub_signed(back).unwrap_or(today),
+        today.checked_add_signed(ahead).unwrap_or(today),
+    )
+}
+
+/// An event's day, and its time when it has one, in words: "Tue 1 Dec
+/// 2026" or "Tue 1 Dec 2026, 14:30". As written: no zone is applied.
+#[must_use]
+pub fn when_words(on_day: NaiveDate, at_time: Option<NaiveTime>) -> String {
+    let day = on_day.format("%a %-d %b %Y");
+    match at_time {
+        Some(t) => format!("{day}, {}", t.format("%H:%M")),
+        None => day.to_string(),
+    }
+}
+
+/// A time of day as a form's field holds it ("14:30"), and back. A
+/// blank field is no time.
+#[must_use]
+pub fn time_field(t: Option<NaiveTime>) -> String {
+    t.map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
+}
+
+/// # Errors
+/// [`EventError::NotATime`] when the field holds something else.
+pub fn parse_time_field(field: &str) -> Result<Option<NaiveTime>, EventError> {
+    let field = field.trim();
+    if field.is_empty() {
+        return Ok(None);
+    }
+    NaiveTime::parse_from_str(field, "%H:%M")
+        .or_else(|_| NaiveTime::parse_from_str(field, "%H:%M:%S"))
+        .map(|t| Some(to_the_minute(t)))
+        .map_err(|_| EventError::NotATime)
 }
 
 /// A node an event is on or is going to, as far as the move rule needs:
@@ -412,6 +485,62 @@ mod tests {
         assert!(occurred(day(2026, 11, 29), today));
         assert!(!occurred(today, today), "today's is still to come");
         assert!(!occurred(day(2026, 12, 1), today));
+    }
+
+    #[test]
+    fn a_page_shows_what_is_to_come_soonest_first_and_what_occurred_newest_first() {
+        let listed = |id: u128, d: u32| ListedEvent {
+            event: Event {
+                id: EventId(Uuid::from_u128(id)),
+                owner_id: "ann".to_string(),
+                node_id: None,
+                title: format!("e{id}"),
+                on_day: day(2026, 11, d),
+                at_time: None,
+                label: None,
+                body: None,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            },
+            node_title: None,
+            may_edit: true,
+        };
+        let ids = |list: &[ListedEvent]| -> Vec<u128> {
+            list.iter().map(|e| e.event.id.0.as_u128()).collect()
+        };
+        let split = by_day(
+            vec![listed(1, 10), listed(2, 12), listed(3, 15), listed(4, 20)],
+            day(2026, 11, 15),
+        );
+        assert_eq!(ids(&split.upcoming), [3, 4], "today's is still to come");
+        assert_eq!(ids(&split.earlier), [2, 1]);
+
+        let (from, to) = page_window(day(2026, 11, 30));
+        assert_eq!(from, day(2025, 11, 30));
+        assert_eq!((to - from).num_days(), MAX_WINDOW_DAYS);
+    }
+
+    #[test]
+    fn a_day_and_a_time_are_worded_and_typed_as_written() {
+        let d = day(2026, 12, 1);
+        assert_eq!(when_words(d, None), "Tue 1 Dec 2026");
+        assert_eq!(
+            when_words(d, NaiveTime::from_hms_opt(14, 30, 0)),
+            "Tue 1 Dec 2026, 14:30"
+        );
+        assert_eq!(time_field(NaiveTime::from_hms_opt(9, 5, 0)), "09:05");
+        assert_eq!(time_field(None), "");
+        assert_eq!(parse_time_field("  "), Ok(None));
+        assert_eq!(
+            parse_time_field("09:05"),
+            Ok(NaiveTime::from_hms_opt(9, 5, 0))
+        );
+        assert_eq!(
+            parse_time_field("09:05:40"),
+            Ok(NaiveTime::from_hms_opt(9, 5, 0))
+        );
+        assert_eq!(parse_time_field("25:00"), Err(EventError::NotATime));
+        assert_eq!(parse_time_field("soon"), Err(EventError::NotATime));
     }
 
     #[test]

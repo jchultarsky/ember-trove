@@ -701,6 +701,13 @@ cargo check && cargo clippy -- -D warnings
   text, so the window is in the query string.
 - `may_edit` on a `ListedEvent` is the write rule read for the reader
   (`editable_by`, or the admin's `edits_all`), never on `Event`.
+  `EventList.may_add` is `POST /events`' rule read the same way: for a
+  node's list, an editor of a Project or an Area; for a calendar, true.
+  The page offers "add" by it.
+- **Occurred events reach History in the page**
+  (`common::history::merge_with_events`), as a third read beside notes
+  and changes. There is no server-side "occurred": the page gives the
+  merge each past event with its instant in the reader's own time.
 - **Lock order for an update: the node, then the event**
   (`FOR KEY SHARE` on the destination first). The account purge takes
   its nodes and then its events; left to the foreign key, a move would
@@ -721,8 +728,7 @@ cargo check && cargo clippy -- -D warnings
   `routes::events::destination`, then `insert_event` in the capture's
   transaction.
 - Nothing about an event goes to the activity log, a webhook, search
-  or the export. Occurred events reach History in the page, as a read
-  of their own (PR 2).
+  or the export.
 - Not built: people on an event (PR 3: a second table, read for its
   owner only, and the merge tool), a calendar view (S11b), milestones
   (S12). Recurrence is not planned (§11).

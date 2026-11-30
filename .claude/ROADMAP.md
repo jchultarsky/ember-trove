@@ -10,10 +10,12 @@ Keep it current as part of each change (see `POLICY.md` §10).
   most one Project or Area, plus the owner's People; a day and an
   optional time as written; occurred = its day has passed). PR 1:
   migration 062 (`events`), `common::event`, `repo/event.rs`, the
-  routes, the capture destination, the purge, backup format 19. PR 2:
-  the page (an Events section, occurred events in History, the capture
-  dialog, an Events list). PR 3: people on an event, with the merge
-  tool. Rules: "Events" in `.claude/rules/api.md`. A release needs the
+  routes, the capture destination, the purge, backup format 19 (#380).
+  PR 2: the page (the Events page with its own sidebar entry, an Events
+  section on a Project and an Area, occurred events in History, the
+  capture dialog). PR 3: people on an event, with the merge tool.
+  Rules: "Events" in `.claude/rules/api.md` and
+  `.claude/rules/leptos.md`. A release needs the
   VM snapshot (migration). **After it:** S11b (calendar view).
 - **v3.37.0 shipped: S10c, Company account numbers** (#376, PRs #377
   and #378; ONTOLOGY §8.1, §14; owner decisions of 2026-11-29: a data
