@@ -342,7 +342,12 @@ CI job is too slow a feedback loop for selector work.
   `toHaveCount(0)`. Use `localISO(n)` for days, so "past" is the
   browser's own. Every fixture's title holds `e2e ev`; `wipe` deletes
   the spec's nodes first (their events go with them), then events, then
-  captures, for both identities.
+  people, then captures, for both identities. People on a row:
+  `event-people`, `event-person` (a chip holding a `link`),
+  `event-people-private`; the chooser is
+  `getByTestId('event-person-choice')` with `selectOption({ label })`,
+  opened by "Add a person to <title>"; a chip's remove button is
+  "Take <name> off <title>".
 - **The person editor across a slow read or answer** (2026-11-28,
   person_editor.spec.ts): hold the page's re-read of a person with a
   `page.route` on the exact pathname `/api/people/{id}` (GET only,

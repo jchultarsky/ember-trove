@@ -21,7 +21,7 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::id::{EventId, NodeId};
+use crate::id::{EventId, NodeId, PersonId};
 use crate::node::NodeType;
 
 /// The longest title, in characters (the table's CHECK).
@@ -35,6 +35,10 @@ pub const MAX_WINDOW_DAYS: i64 = 800;
 /// The most events one list answers. A list that holds more says so
 /// ([`EventList::more`]); it never cuts silently.
 pub const LIST_LIMIT: usize = 500;
+/// The most People one account may name on one event.
+pub const MAX_PEOPLE_PER_EVENT: usize = 20;
+/// The 422 when an event is full. Fixed words.
+pub const TOO_MANY_PEOPLE: &str = "an event names at most 20 people";
 /// The years an event's day may fall in. Wide enough for a family's
 /// history and a long plan; narrow enough that a typo is refused.
 pub const YEARS: std::ops::RangeInclusive<i32> = 1900..=2200;
@@ -82,6 +86,55 @@ pub struct ListedEvent {
     #[serde(default)]
     pub node_title: Option<String>,
     pub may_edit: bool,
+    /// The **reader's own** People named on it (S11a, PR 3), by name.
+    /// Never anyone else's: each account's are its own, shown to it
+    /// alone, so two readers of one shared event are answered different
+    /// lists.
+    #[serde(default)]
+    pub people: Vec<EventPerson>,
+}
+
+/// One of the reader's own People on an event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct EventPerson {
+    pub person_id: PersonId,
+    pub display_name: String,
+}
+
+/// A row of `event_people` in an archive: whose person, on which event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct EventPersonRecord {
+    pub event_id: EventId,
+    pub person_id: PersonId,
+    pub owner_id: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// The rows of an archive a restore takes back: each pair once, on an
+/// event that is there after the restore, of a person who is there and
+/// belongs to the row's own account, and no more than
+/// [`MAX_PEOPLE_PER_EVENT`] of one account on one event. An archive is a
+/// file someone can edit.
+#[must_use]
+pub fn restorable_people(
+    rows: &[EventPersonRecord],
+    events: &std::collections::HashSet<EventId>,
+    people: &std::collections::HashMap<PersonId, String>,
+) -> Vec<EventPersonRecord> {
+    let mut seen = std::collections::HashSet::new();
+    let mut per: std::collections::HashMap<(EventId, &str), usize> =
+        std::collections::HashMap::new();
+    rows.iter()
+        .filter(|r| events.contains(&r.event_id))
+        .filter(|r| people.get(&r.person_id) == Some(&r.owner_id))
+        .filter(|r| seen.insert((r.event_id, r.person_id)))
+        .filter(|r| {
+            let n = per.entry((r.event_id, r.owner_id.as_str())).or_insert(0);
+            *n += 1;
+            *n <= MAX_PEOPLE_PER_EVENT
+        })
+        .cloned()
+        .collect()
 }
 
 /// A list of events, in order of day, then time (none first), then id.
@@ -504,6 +557,7 @@ mod tests {
             },
             node_title: None,
             may_edit: true,
+            people: Vec::new(),
         };
         let ids = |list: &[ListedEvent]| -> Vec<u128> {
             list.iter().map(|e| e.event.id.0.as_u128()).collect()
@@ -541,6 +595,51 @@ mod tests {
         );
         assert_eq!(parse_time_field("25:00"), Err(EventError::NotATime));
         assert_eq!(parse_time_field("soon"), Err(EventError::NotATime));
+    }
+
+    #[test]
+    fn a_restore_takes_back_only_people_of_their_own_account_on_events_that_are_there() {
+        let (e1, e2) = (EventId(Uuid::from_u128(1)), EventId(Uuid::from_u128(2)));
+        let (ann, bob) = (PersonId(Uuid::from_u128(10)), PersonId(Uuid::from_u128(11)));
+        let row = |event, person, owner: &str| EventPersonRecord {
+            event_id: event,
+            person_id: person,
+            owner_id: owner.to_string(),
+            created_at: Utc::now(),
+        };
+        let events = std::collections::HashSet::from([e1]);
+        let people = std::collections::HashMap::from([
+            (ann, "alice".to_string()),
+            (bob, "bert".to_string()),
+        ]);
+        let archive = vec![
+            row(e1, ann, "alice"),
+            row(e1, ann, "alice"),
+            row(e2, ann, "alice"),
+            // SECURITY: bert's person under alice's name.
+            row(e1, bob, "alice"),
+            row(e1, PersonId(Uuid::from_u128(99)), "alice"),
+            row(e1, bob, "bert"),
+        ];
+        let back = restorable_people(&archive, &events, &people);
+        let pairs: Vec<(PersonId, &str)> = back
+            .iter()
+            .map(|r| (r.person_id, r.owner_id.as_str()))
+            .collect();
+        assert_eq!(pairs, [(ann, "alice"), (bob, "bert")]);
+
+        // No more of one account on one event than a save allows.
+        let many: Vec<EventPersonRecord> = (0..MAX_PEOPLE_PER_EVENT as u128 + 5)
+            .map(|i| row(e1, PersonId(Uuid::from_u128(100 + i)), "alice"))
+            .collect();
+        let all: std::collections::HashMap<PersonId, String> = many
+            .iter()
+            .map(|r| (r.person_id, "alice".to_string()))
+            .collect();
+        assert_eq!(
+            restorable_people(&many, &events, &all).len(),
+            MAX_PEOPLE_PER_EVENT
+        );
     }
 
     #[test]

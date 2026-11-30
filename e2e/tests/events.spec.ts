@@ -38,6 +38,10 @@ async function wipe(who: APIRequestContext) {
   for (const e of (await events(who)).filter((e) => e.title.includes(MARK) && e.may_edit)) {
     await who.delete(`/api/events/${e.id}`);
   }
+  const people: { id: string; display_name: string }[] = await (await who.get('/api/people?limit=500')).json();
+  for (const p of people.filter((p) => p.display_name.includes(MARK))) {
+    await who.delete(`/api/people/${p.id}`);
+  }
   const captures: { id: string; body: string }[] = await (await who.get('/api/captures')).json();
   for (const c of captures.filter((c) => c.body.includes(MARK))) {
     await who.delete(`/api/captures/${c.id}`);
@@ -223,7 +227,9 @@ test('an event on a shared node is seen by its viewers, and one on no node by no
   const section = page.getByTestId('node-events');
   const row = section.getByTestId('event-row');
   await expect(row).toContainText(`${MARK} shared ${stamp}`);
-  await expect(row.getByRole('button')).toHaveCount(0);
+  await expect(row.getByRole('button', { name: /^(Edit|Delete) / })).toHaveCount(0);
+  // Naming their own people on it is theirs to do, for themself alone.
+  await expect(row.getByRole('button', { name: /^Add a person to / })).toHaveCount(1);
   await expect(section.getByRole('button', { name: 'Add an event' })).toHaveCount(0);
 
   await page.goto('/events');
@@ -239,6 +245,62 @@ test('an event on a shared node is seen by its viewers, and one on no node by no
   expect((await otherRequest.delete(`/api/nodes/${theirs.id}/permissions/${grant!.id}`)).ok()).toBeTruthy();
   expect((await events(request)).find((e) => e.id === shared.id)).toBeUndefined();
   expect((await request.get(`/api/events/${shared.id}`)).status()).toBe(404);
+});
+
+test('the people on an event are each reader\u2019s own', async ({ page, request, otherRequest }) => {
+  const stamp = `${Date.now()}`;
+  const person = async (who: APIRequestContext, name: string) => {
+    const made = await who.post('/api/people', { data: { display_name: name } });
+    expect(made.status(), await made.text()).toBe(201);
+    return (await made.json()) as { id: string };
+  };
+  const ada = await person(request, `${MARK} Ada ${stamp}`);
+  const bea = await person(otherRequest, `${MARK} Bea ${stamp}`);
+  const project = await createProject(request, `${NODE_PREFIX}${stamp}`);
+  await shareNode(request, project.id, 'e2e-other-user', 'viewer');
+  const title = `${MARK} review ${stamp}`;
+  const event = await addEvent(request, { title, on_day: localISO(3), node_id: project.id });
+
+  // Named from the row: it applies at once, and says who sees it.
+  await page.goto(`/nodes/${project.id}`);
+  const row = page.getByTestId('node-events').getByTestId('event-row');
+  await expect(row.getByTestId('event-person')).toHaveCount(0);
+  await row.getByRole('button', { name: `Add a person to ${title}` }).click();
+  await row.getByTestId('event-person-choice').selectOption({ label: `${MARK} Ada ${stamp}` });
+  const chip = row.getByTestId('event-person');
+  await expect(chip).toHaveCount(1);
+  await expect(chip.getByRole('link')).toHaveText(`${MARK} Ada ${stamp}`);
+  await expect(chip.getByRole('link')).toHaveAttribute('href', `/people/${ada.id}`);
+  await expect(row.getByTestId('event-people-private')).toBeVisible();
+  // Still there after a reload: it is stored, not page state.
+  await page.reload();
+  await expect(row.getByTestId('event-person')).toHaveCount(1);
+
+  // The viewer of the shared node: sees the event and none of my people,
+  // names their own, and neither of us is answered the other's.
+  const theirs = async () => (await (await otherRequest.get(`/api/events/${event.id}`)).json()).people;
+  const mine = async () => (await (await request.get(`/api/events/${event.id}`)).json()).people;
+  expect(await theirs()).toEqual([]);
+  expect((await otherRequest.put(`/api/events/${event.id}/people/${bea.id}`)).status()).toBe(200);
+  expect(await theirs()).toEqual([{ person_id: bea.id, display_name: `${MARK} Bea ${stamp}` }]);
+  expect(await mine()).toEqual([{ person_id: ada.id, display_name: `${MARK} Ada ${stamp}` }]);
+  const listed = (await (await otherRequest.get(`/api/nodes/${project.id}/events`)).json()).events;
+  expect(listed[0].people).toEqual([{ person_id: bea.id, display_name: `${MARK} Bea ${stamp}` }]);
+
+  // My person is not theirs to name or to take off, and reads as missing.
+  const missing = '00000000-0000-4000-8000-000000000000';
+  const gone = await otherRequest.put(`/api/events/${event.id}/people/${missing}`);
+  const foreign = await otherRequest.put(`/api/events/${event.id}/people/${ada.id}`);
+  expect(foreign.status()).toBe(404);
+  expect(await foreign.json()).toEqual(await gone.json());
+  expect((await otherRequest.delete(`/api/events/${event.id}/people/${ada.id}`)).status()).toBe(404);
+  expect(await mine()).toHaveLength(1);
+
+  // Taken off from the row.
+  await row.getByRole('button', { name: `Take ${MARK} Ada ${stamp} off ${title}` }).click();
+  await expect(row.getByTestId('event-person')).toHaveCount(0);
+  expect(await mine()).toEqual([]);
+  expect(await theirs()).toHaveLength(1);
 });
 
 test('a capture becomes an event', async ({ page, request }) => {

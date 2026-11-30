@@ -604,6 +604,15 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     differ from the sidebar's, #173).
   - The capture dialog's Event choice sends the same fields; its node
     is optional.
+  - **People on a row are the reader's own** (`EventPeople`): the row
+    shows `ListedEvent.people` as answered and then what each change
+    answers, kept in a signal of the row. It is offered to every reader
+    of the row, not by `may_edit`, and says "only you see these",
+    because on a shared node the rest of the row is not private. The
+    chooser is a `<select>` of the reader's registry (read when it
+    first opens; a failed read says so and offers a retry), without
+    those already named. A change applies at once; nothing about it is
+    in the event form.
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.

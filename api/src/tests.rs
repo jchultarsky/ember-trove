@@ -10365,9 +10365,26 @@ fn stored_event(id: Uuid, owner: &str, input: &common::event::EventInput) -> com
 struct StubEventRepo {
     rows: std::sync::Mutex<Vec<common::event::Event>>,
     asked_for: std::sync::Mutex<Vec<String>>,
+    /// (event, person, the account whose person it is).
+    named: std::sync::Mutex<Vec<(common::id::EventId, common::id::PersonId, String)>>,
 }
 
 impl StubEventRepo {
+    /// `owner`'s own people on `event`, as the Postgres repo answers
+    /// them: nobody else's rows.
+    fn people(&self, event: common::id::EventId, owner: &str) -> Vec<common::event::EventPerson> {
+        self.named
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(e, _, o)| *e == event && o == owner)
+            .map(|(_, p, _)| common::event::EventPerson {
+                person_id: *p,
+                display_name: format!("person {}", p.0.as_u128()),
+            })
+            .collect()
+    }
+
     fn as_seen(e: &common::event::Event, seen: crate::repo::event::Seen<'_>) -> bool {
         e.node_id == seen.node
             && seen
@@ -10435,6 +10452,7 @@ impl crate::repo::event::EventRepo for StubEventRepo {
                 event: e.clone(),
                 node_title: None,
                 may_edit: true,
+                people: self.people(e.id, subject),
             })
             .collect();
         Ok(common::event::EventList {
@@ -10464,6 +10482,7 @@ impl crate::repo::event::EventRepo for StubEventRepo {
                 event: e.clone(),
                 node_title: None,
                 may_edit: edits,
+                people: self.people(e.id, subject),
             })
             .collect();
         let kind = StubNodeRepo.get(node).await?.node_type;
@@ -10520,6 +10539,230 @@ impl crate::repo::event::EventRepo for StubEventRepo {
     async fn list_all(&self) -> Result<Vec<common::event::Event>, EmberTroveError> {
         unimplemented!("a route asked for every account's events")
     }
+    async fn people_of(
+        &self,
+        event: common::id::EventId,
+        owner: &str,
+    ) -> Result<Vec<common::event::EventPerson>, EmberTroveError> {
+        Ok(self.people(event, owner))
+    }
+    /// In this world a person's id says whose it is: `EV_MY_PERSON` and
+    /// `EV_MY_OTHER_PERSON` are test-sub's, `EV_THEIR_PERSON` someone
+    /// else's. Any other id is nobody's.
+    async fn add_person(
+        &self,
+        event: common::id::EventId,
+        person: common::id::PersonId,
+        owner: &str,
+    ) -> Result<Vec<common::event::EventPerson>, EmberTroveError> {
+        assert!(
+            self.rows.lock().unwrap().iter().any(|e| e.id == event),
+            "a person was named on an event the route never reached"
+        );
+        let theirs = match person.0.as_u128() {
+            EV_MY_PERSON | EV_MY_OTHER_PERSON => "test-sub",
+            EV_THEIR_PERSON => "someone-else",
+            _ => "",
+        };
+        if theirs != owner {
+            return Err(EmberTroveError::NotFound("person not found".to_string()));
+        }
+        let mut named = self.named.lock().unwrap();
+        if !named.iter().any(|(e, p, _)| *e == event && *p == person) {
+            named.push((event, person, owner.to_string()));
+        }
+        drop(named);
+        Ok(self.people(event, owner))
+    }
+    async fn remove_person(
+        &self,
+        event: common::id::EventId,
+        person: common::id::PersonId,
+        owner: &str,
+    ) -> Result<Vec<common::event::EventPerson>, EmberTroveError> {
+        let mut named = self.named.lock().unwrap();
+        let before = named.len();
+        named.retain(|(e, p, o)| !(*e == event && *p == person && o == owner));
+        if named.len() == before {
+            return Err(EmberTroveError::NotFound("person not found".to_string()));
+        }
+        drop(named);
+        Ok(self.people(event, owner))
+    }
+}
+
+const EV_MY_PERSON: u128 = 0xe7_0a01;
+const EV_MY_OTHER_PERSON: u128 = 0xe7_0a02;
+const EV_THEIR_PERSON: u128 = 0xe7_0b01;
+
+fn event_person_path(event: u128, person: u128) -> String {
+    format!(
+        "/events/{}/people/{}",
+        Uuid::from_u128(event),
+        Uuid::from_u128(person)
+    )
+}
+
+fn name_person(event: u128, person: u128) -> Request<Body> {
+    Request::put(event_person_path(event, person))
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn unname_person(event: u128, person: u128) -> Request<Body> {
+    Request::delete(event_person_path(event, person))
+        .body(Body::empty())
+        .unwrap()
+}
+
+/// SECURITY (owner decision, 2026-11-30): the People an event names are
+/// shown only to the account whose people they are. Two readers of one
+/// shared event each name their own and are answered their own, on
+/// every route that answers an event; and nobody names a person who is
+/// not theirs, or on an event they can't see.
+#[tokio::test]
+async fn an_events_people_are_each_readers_own_and_shown_to_nobody_else() {
+    let app = EventsApp::new();
+    // Someone else's event on a Project the caller edits.
+    app.seed(EV, "someone-else", Some(AZ_SHARED_PROJECT));
+    // The node's owner. This world's grants hold no row for them, so
+    // they come as an admin: the rights are not what is under test, and
+    // their people are still only their own.
+    let other = common::auth::AuthClaims {
+        sub: "someone-else".to_string(),
+        ..admin_claims()
+    };
+
+    // Each names their own person on it.
+    let (status, body) = app.call(fake_claims(), name_person(EV, EV_MY_PERSON)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    let (status, _) = app
+        .call(other.clone(), name_person(EV, EV_THEIR_PERSON))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    // Named twice: once.
+    let (_, body) = app.call(fake_claims(), name_person(EV, EV_MY_PERSON)).await;
+    assert_eq!(body.as_array().unwrap().len(), 1);
+
+    let mine = Uuid::from_u128(EV_MY_PERSON).to_string();
+    let theirs = Uuid::from_u128(EV_THEIR_PERSON).to_string();
+    let ids = |listed: &serde_json::Value| -> Vec<String> {
+        listed["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["person_id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let node_list = |who: common::auth::AuthClaims| {
+        let app = &app;
+        async move {
+            let req = Request::get(format!("/nodes/{}/events", az_node(AZ_SHARED_PROJECT).0))
+                .body(Body::empty())
+                .unwrap();
+            app.call(who, req).await.1["events"][0].clone()
+        }
+    };
+    let window = || {
+        Request::get("/events?from=2026-12-01&to=2026-12-31")
+            .body(Body::empty())
+            .unwrap()
+    };
+    // The caller: their own, on the event, its node's list and their calendar.
+    assert_eq!(
+        ids(&app.call(fake_claims(), event_get(EV)).await.1),
+        [mine.as_str()]
+    );
+    assert_eq!(ids(&node_list(fake_claims()).await), [mine.as_str()]);
+    assert_eq!(
+        ids(&app.call(fake_claims(), window()).await.1["events"][0]),
+        [mine.as_str()]
+    );
+    // The other reader: theirs, and never the caller's.
+    assert_eq!(
+        ids(&app.call(other.clone(), event_get(EV)).await.1),
+        [theirs.as_str()]
+    );
+    // An admin reads the node and its events, and nobody's people.
+    assert!(ids(&app.call(another_admin(), event_get(EV)).await.1).is_empty());
+    assert!(ids(&node_list(another_admin()).await).is_empty());
+    // A save answers the saver's own people too.
+    let stored = app.stored(EV).unwrap();
+    let (status, body) = app
+        .put(fake_claims(), &stored, Some(AZ_SHARED_PROJECT))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(ids(&body), [mine.as_str()]);
+
+    // Someone else's person, and one that doesn't exist: one answer.
+    let foreign = app
+        .call(fake_claims(), name_person(EV, EV_THEIR_PERSON))
+        .await;
+    let missing = app.call(fake_claims(), name_person(EV, EV_MISSING)).await;
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    assert_eq!(foreign, missing);
+    // Nor can the caller take the other reader's person off: to them
+    // there is no such person there.
+    let taken = app
+        .call(fake_claims(), unname_person(EV, EV_THEIR_PERSON))
+        .await;
+    assert_eq!(taken, missing);
+    assert_eq!(
+        ids(&app.call(other, event_get(EV)).await.1),
+        [theirs.as_str()]
+    );
+
+    // The caller's own comes off.
+    let (status, body) = app
+        .call(fake_claims(), unname_person(EV, EV_MY_PERSON))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!([]));
+    let again = app
+        .call(fake_claims(), unname_person(EV, EV_MY_PERSON))
+        .await;
+    assert_eq!(again.0, StatusCode::NOT_FOUND);
+}
+
+/// Naming a person needs only sight of the event (a viewer names their
+/// own people, for themself), and an event the caller can't see is a
+/// missing event before any person is looked at.
+#[tokio::test]
+async fn a_person_is_named_only_on_an_event_the_caller_can_see() {
+    let app = EventsApp::new();
+    app.seed(1, "someone-else", Some(AZ_VIEW_PROJECT));
+    app.seed(2, "someone-else", Some(AZ_FOREIGN_NODE));
+    app.seed(3, "someone-else", None);
+
+    // A viewer of its node.
+    let (status, body) = app.call(fake_claims(), name_person(1, EV_MY_PERSON)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Hidden, private to someone else, missing: the event's own 404,
+    // whoever the person is. The stub panics if the repo is reached.
+    let gone = app.call(fake_claims(), event_get(EV_MISSING)).await;
+    for event in [2, 3, EV_MISSING] {
+        for person in [EV_MY_PERSON, EV_THEIR_PERSON] {
+            assert_eq!(
+                app.call(fake_claims(), name_person(event, person)).await,
+                gone
+            );
+            assert_eq!(
+                app.call(fake_claims(), unname_person(event, person)).await,
+                gone
+            );
+        }
+        // An admin too, on someone's private event.
+        if event == 3 {
+            assert_eq!(
+                app.call(another_admin(), name_person(3, EV_MY_PERSON))
+                    .await,
+                gone
+            );
+        }
+    }
+    assert_eq!(app.repo.named.lock().unwrap().len(), 1);
 }
 
 /// One installation across several requests: the events stay.
@@ -10639,6 +10882,9 @@ async fn the_event_routes_are_registered() {
     assert_route_registered("POST", "/events").await;
     for method in ["GET", "PUT", "DELETE"] {
         assert_route_registered(method, &format!("/events/{id}")).await;
+    }
+    for method in ["PUT", "DELETE"] {
+        assert_route_registered(method, &format!("/events/{id}/people/{id}")).await;
     }
     assert_route_registered(
         "GET",

@@ -21,6 +21,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
     changes, by your own calendar. One that did not happen is changed
     or deleted there.
   - **Convert a capture into an event** from the Captures page.
+  - **People on an event**: name any of your People on an event, from
+    its row. They are shown only to you, even on a shared Project.
+    Merging two people moves the events they are named on.
   - `GET /api/events?from=&to=` (your calendar between two days),
     `POST /api/events`, `GET`/`PUT`/`DELETE /api/events/{id}`,
     `GET /api/nodes/{id}/events`.
@@ -29,8 +32,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   - Deleting a node says how many events go with it. Deleting an
     account deletes its events; one it made on someone else's node
     passes to that node's owner, as a task does.
-  - Backups carry events (format 19). An older archive leaves the live
-    ones in place where their node is still there.
+  - Backups carry events and the people they name (format 20). An
+    older archive leaves the live ones in place where they still fit.
 
 ### Security
 - **An event on a node follows the node's rights; one on no node is its
@@ -42,6 +45,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   whose share ends keeps nothing.
 - A save or a delete lands only on the event as its rights check saw
   it: one moved in between is refused.
+- **The People named on an event are each account's own.** Someone a
+  Project is shared with sees its events and none of your people on
+  them, and may name their own, which you do not see. The admin role
+  does not reach them. Backups carry them (format 20).
 
 ## [3.37.0] - 2026-11-30
 

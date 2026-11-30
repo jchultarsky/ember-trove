@@ -49,3 +49,23 @@ pub async fn update_event(
 pub async fn delete_event(id: EventId) -> Result<(), UiError> {
     delete_empty(&format!("/events/{id}")).await
 }
+
+// ── The People an event names (S11a) ────────────────────────────────────────
+//
+// Each account's own, shown to it alone. Both calls answer the caller's
+// people on the event afterwards.
+
+/// Name one of the caller's own People on an event they can see.
+pub async fn name_person_on_event(
+    event: EventId,
+    person: common::id::PersonId,
+) -> Result<Vec<common::event::EventPerson>, UiError> {
+    put_json(&format!("/events/{event}/people/{person}"), &()).await
+}
+
+pub async fn take_person_off_event(
+    event: EventId,
+    person: common::id::PersonId,
+) -> Result<Vec<common::event::EventPerson>, UiError> {
+    super::delete_json(&format!("/events/{event}/people/{person}")).await
+}

@@ -18,16 +18,20 @@
 //!   sends what `common::event::normalize` lets through, so a refusal is
 //!   the API's own sentence without the round trip.
 //! - An event's title, label and text are text. Never `inner_html`.
+//! - **The People on a row are the reader's own** (`EventPeople`): the
+//!   API answers each account its own and nobody else's, so the row
+//!   shows what it was given and says they are private. Naming a person
+//!   needs only sight of the event, not `may_edit`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Timelike, Utc};
 use common::event::{
-    EventInput, EventList, ListedEvent, MAX_BODY, MAX_LABEL, MAX_TITLE, by_day, normalize,
-    occurred, page_window, parse_time_field, time_field, when_words,
+    EventInput, EventList, EventPerson, ListedEvent, MAX_BODY, MAX_LABEL, MAX_PEOPLE_PER_EVENT,
+    MAX_TITLE, by_day, normalize, occurred, page_window, parse_time_field, time_field, when_words,
 };
 use common::history::OccurredEvent;
-use common::id::NodeId;
+use common::id::{EventId, NodeId, PersonId};
 use common::node::NodeType;
 use leptos::prelude::*;
 
@@ -395,6 +399,9 @@ pub fn EventRow(
         )
     });
     let private = show_node && event.event.node_id.is_none();
+    // The reader's own people on it, as the API answered them; then as
+    // each change here answers.
+    let people = RwSignal::new(event.people.clone());
     let (edit_label, delete_label) = (format!("Edit {title}"), format!("Delete {title}"));
     let question = format!("Delete \u{201c}{title}\u{201d}? It can\u{2019}t be brought back.");
     let stored = StoredValue::new(event);
@@ -461,6 +468,7 @@ pub fn EventRow(
                                 <p class="mt-1 text-sm text-stone-600 dark:text-stone-300 whitespace-pre-wrap break-words"
                                     data-testid="event-text">{text}</p>
                             })}
+                            <EventPeople event=id title=title.clone() people=people busy=busy />
                         </div>
                         {(may_edit && !confirming.get()).then(|| view! {
                             <div class="flex items-center gap-1">
@@ -482,6 +490,176 @@ pub fn EventRow(
             {move || editing.get().then(|| view! {
                 <EventForm editing=stored.get_value() fixed_node=fixed_node busy=busy
                     on_done=saved on_cancel=stop_editing />
+            })}
+        </div>
+    }
+}
+
+/// The reader's own People on an event: who is named, a way to name
+/// another, and a way to take one off. Each change applies at once.
+///
+/// SECURITY: nothing here is anyone else's. The API answers an account
+/// only the people it named itself, and the chooser lists the reader's
+/// own registry. The line says so, because on a shared node the rest of
+/// the row is not private.
+#[component]
+fn EventPeople(
+    event: EventId,
+    /// The event's title, for the controls' names.
+    title: String,
+    people: RwSignal<Vec<EventPerson>>,
+    busy: RwSignal<bool>,
+) -> impl IntoView {
+    let choosing = RwSignal::new(false);
+    // The reader's registry, read when the chooser first opens. `Err`:
+    // the read failed, and the chooser says so.
+    let registry = RwSignal::new(None::<Result<Vec<(PersonId, String)>, ()>>);
+    let open_chooser = move || {
+        choosing.set(true);
+        if registry.with_untracked(|r| matches!(r, Some(Ok(_)))) {
+            return;
+        }
+        registry.set(None);
+        wasm_bindgen_futures::spawn_local(async move {
+            let read = crate::api::fetch_people(None)
+                .await
+                .map(|all| {
+                    all.into_iter()
+                        .map(|p| (p.id, p.display_name))
+                        .collect::<Vec<_>>()
+                })
+                .map_err(|_| ());
+            registry.try_set(Some(read));
+        });
+    };
+    let name = move |person: PersonId| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        wasm_bindgen_futures::spawn_local(async move {
+            let answer = crate::api::name_person_on_event(event, person).await;
+            busy.try_set(false);
+            match answer {
+                Ok(now) => {
+                    people.try_set(now);
+                    choosing.try_set(false);
+                }
+                Err(e) => push_toast(ToastLevel::Error, format!("Couldn\u{2019}t add them: {e}")),
+            }
+        });
+    };
+    let take_off = move |person: PersonId| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        wasm_bindgen_futures::spawn_local(async move {
+            let answer = crate::api::take_person_off_event(event, person).await;
+            busy.try_set(false);
+            match answer {
+                Ok(now) => {
+                    people.try_set(now);
+                }
+                Err(e) => push_toast(
+                    ToastLevel::Error,
+                    format!("Couldn\u{2019}t remove them: {e}"),
+                ),
+            }
+        });
+    };
+    let full = move || people.with(|p| p.len() >= MAX_PEOPLE_PER_EVENT);
+    let add_label = format!("Add a person to {title}");
+    let select_id = format!("event-person-{event}");
+    let title = StoredValue::new(title);
+
+    view! {
+        <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="event-people">
+            <For
+                each=move || people.get()
+                key=|p| (p.person_id, p.display_name.clone())
+                children=move |p| {
+                    let id = p.person_id;
+                    let remove_label = title.with_value(|t| {
+                        format!("Take {} off {t}", p.display_name)
+                    });
+                    view! {
+                        <span class="inline-flex items-center gap-0.5 text-xs rounded-full pl-2 pr-0.5 \
+                                     bg-stone-100 dark:bg-stone-800" data-testid="event-person">
+                            <a href=format!("/people/{id}")
+                                class="text-stone-700 dark:text-stone-200 hover:underline break-words">
+                                {p.display_name.clone()}
+                            </a>
+                            <IconButton icon="close" label=remove_label
+                                on_click=Callback::new(move |()| take_off(id)) />
+                        </span>
+                    }
+                }
+            />
+            {move || (!choosing.get() && !full()).then(|| view! {
+                <IconButton icon="person_add" label=add_label.clone()
+                    on_click=Callback::new(move |()| open_chooser()) />
+            })}
+            {move || (!people.with(Vec::is_empty)).then(|| view! {
+                <span class="text-[11px] text-stone-400" data-testid="event-people-private">
+                    "People: only you see these"
+                </span>
+            })}
+            {move || choosing.get().then(|| {
+                let select_id = select_id.clone();
+                match registry.get() {
+                    None => view! { <span class="text-xs text-stone-400">"Loading\u{2026}"</span> }.into_any(),
+                    Some(Err(())) => view! {
+                        <span class="text-xs text-red-600 dark:text-red-400" role="alert">
+                            "Couldn\u{2019}t load your People. "
+                            <button type="button" class="underline cursor-pointer"
+                                on:click=move |_| open_chooser()>"Try again"</button>
+                        </span>
+                    }.into_any(),
+                    Some(Ok(all)) => {
+                        let named: Vec<PersonId> =
+                            people.with(|p| p.iter().map(|p| p.person_id).collect());
+                        let open: Vec<(PersonId, String)> =
+                            all.into_iter().filter(|(id, _)| !named.contains(id)).collect();
+                        if open.is_empty() {
+                            view! {
+                                <span class="text-xs text-stone-500" data-testid="no-people-to-add">
+                                    "Nobody else in your People to add. "
+                                    <button type="button" class="underline cursor-pointer"
+                                        on:click=move |_| choosing.set(false)>"Close"</button>
+                                </span>
+                            }.into_any()
+                        } else {
+                            view! {
+                                <span class="inline-flex items-center gap-1"
+                                    on:keydown=move |ev| {
+                                        if ev.key() == "Escape" {
+                                            // The chooser's own: not the page's.
+                                            ev.stop_propagation();
+                                            choosing.set(false);
+                                        }
+                                    }>
+                                    <label class="sr-only" for=select_id.clone()>"Person"</label>
+                                    <select id=select_id class="text-xs rounded-lg px-2 py-1 bg-stone-100 \
+                                                 dark:bg-stone-800 text-stone-800 dark:text-stone-200"
+                                        data-testid="event-person-choice"
+                                        on:change=move |ev| {
+                                            if let Ok(id) = event_target_value(&ev).parse::<uuid::Uuid>() {
+                                                name(PersonId(id));
+                                            }
+                                        }>
+                                        <option value="">"Choose a person\u{2026}"</option>
+                                        {open.into_iter().map(|(id, name)| view! {
+                                            <option value=id.to_string()>{name}</option>
+                                        }).collect_view()}
+                                    </select>
+                                    <IconButton icon="close" label="Close"
+                                        on_click=Callback::new(move |()| choosing.set(false)) />
+                                </span>
+                            }.into_any()
+                        }
+                    }
+                }
             })}
         </div>
     }

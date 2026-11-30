@@ -249,6 +249,7 @@ mod tests {
                 },
                 node_title: None,
                 may_edit: false,
+                people: Vec::new(),
             },
         }
     }
