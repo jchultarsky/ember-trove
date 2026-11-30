@@ -111,7 +111,7 @@ test('a long node title gets the width of the phone', async ({ page, request }) 
 
 test('the calendar header keeps its subtitle on one line', async ({ page }) => {
   await page.goto('/tasks/calendar');
-  const subtitle = page.getByText('Tasks by due date');
+  const subtitle = page.getByText('Events, tasks due and birthdays');
   await expect(subtitle).toBeVisible();
   // One line of text-xs is about 16px; it wrapped to four beside the
   // month navigation.

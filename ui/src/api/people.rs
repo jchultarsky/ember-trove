@@ -13,6 +13,15 @@ use gloo_net::http::Request;
 use super::{api_url, delete_empty, get_json, parse_json, post_json, put_json, send_authed};
 use crate::error::UiError;
 
+/// The caller's own people whose birthday falls between two days, both
+/// included (S11b). Days only: nothing typed is in the address.
+pub async fn fetch_birthdays(
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Result<Vec<common::birthday::BirthdayOn>, UiError> {
+    get_json(&format!("/people/birthdays?from={from}&to={to}")).await
+}
+
 /// The caller's people; `q` filters on name, company, email and phone.
 pub async fn fetch_people(q: Option<&str>) -> Result<Vec<Person>, UiError> {
     match q.map(str::trim).filter(|q| !q.is_empty()) {

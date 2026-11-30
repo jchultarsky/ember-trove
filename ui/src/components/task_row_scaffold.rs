@@ -294,6 +294,33 @@ pub fn PriorityPicker(
     }
 }
 
+/// What the Calendar's day composer makes (S11b, #383): a task, an event
+/// or a capture, over `common::calendar::Compose::ALL`. Neutral: none of
+/// the three is urgent.
+#[component]
+pub fn ComposeKindPicker(
+    /// The choice's wire string (`Compose::as_str`).
+    value: RwSignal<String>,
+) -> impl IntoView {
+    let segments = common::calendar::Compose::ALL
+        .iter()
+        .map(|c| Segment {
+            value: c.as_str(),
+            label: c.label(),
+            tint: ("#78716c", "rgba(120,113,108,0.18)"),
+        })
+        .collect::<Vec<_>>();
+    view! {
+        <SegmentedRadio
+            label="What to add"
+            testid="compose-kind"
+            segments=segments
+            value=value
+            fallback=0
+        />
+    }
+}
+
 /// Text colour and selected tint per state. Cool or neutral, never warm:
 /// warm colour means urgency here, and none of these states is urgent.
 fn state_tint(s: &TaskStatus) -> (&'static str, &'static str) {

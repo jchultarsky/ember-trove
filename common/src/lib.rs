@@ -37,6 +37,7 @@ pub mod backup;
 pub mod birthday;
 pub mod blockers;
 pub mod brief;
+pub mod calendar;
 pub mod capture;
 pub mod cascade;
 pub mod company;
