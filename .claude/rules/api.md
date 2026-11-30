@@ -643,6 +643,90 @@ cargo check && cargo clippy -- -D warnings
 - An older image does not start on a database that has 061
   (`VersionMissing`), as for every migration.
 
+## Events (S11a, #379; ONTOLOGY §10, §11)
+
+- An event is a row of `events` (migration 062): a title, `on_day`
+  (DATE), `at_time` (TIME, optional), an open `label`, optional text,
+  and at most one node. The rules are `common::event`; the SQL is
+  `repo/event.rs`; the routes are `routes/events.rs`.
+- **SECURITY: two rules of sight on one table, by `node_id`** (owner
+  decision, 2026-11-30).
+  - **On a node** the event follows the node: read by whoever can view
+    it, written by its editors (the task rule; an admin as for a task).
+    `owner_id` is who made it and grants nothing there: an author whose
+    share ended can't read their own event.
+  - **On no node** it is its `owner_id`'s alone. `claims.sub` is
+    compared; **no admin bypass**.
+  - To anyone else an event is the same 404 as a missing id, on every
+    route (`reach` in the routes; the body is compared in
+    `a_private_event_reads_as_missing_…`).
+- **`EventRepo::get` applies no rights.** A route calls `reach` and
+  nothing else to fetch one. A new route that takes an event's id goes
+  through `reach`.
+- **The move rule is `common::event::move_needs`.** An editor of a
+  shared node must not keep one of its events after the share ends
+  (the lesson of the 2026-11-10 audit and #351 for tasks). So beyond
+  edit rights on both nodes:
+  - to a node of **another account**: only the owner of the node it
+    leaves (`nodes.owner_id`, or an admin: `require_resource_owner`);
+  - **off its node** (it becomes private to its author): only when the
+    caller is that author **and** the node is theirs (`may_detach`). No
+    admin bypass: nobody makes an event private to someone else.
+  - A private event is put on a node by its author, who edits the node.
+  Anything new that changes an event's node calls the same rule.
+- **A write carries what its rights check saw** (`Seen`: the node the
+  event was on, and its owner for one on no node). The `UPDATE` and the
+  `DELETE` match it (`still_as_seen`), so an event moved between the
+  check and the write is not written: 412 for a save, 404 for a delete.
+  `a_save_lands_only_on_the_event_as_it_was_read_and_checked` holds it.
+- **`PUT` replaces the whole event**, its node included, and requires
+  `expected_updated_at`, compared exactly.
+- Order of a write's checks: the fields (`normalize`, from the request
+  alone); the event and the caller's rights on it; the destination
+  (`destination`: editor first, then "a Project or an Area", 422); the
+  move rule; the repo. A node that stays where it is is not asked its
+  kind again (the tasks' exemption).
+- **"A Project or an Area" is the API's rule** (`kind_holds_events`),
+  not the database's: a node's kind can change.
+- **The day and the time are as written.** A DATE and a TIME, no time
+  zone. Never make a timestamp of them in SQL, and never decide
+  "occurred" on the server: it is `common::event::occurred(on_day,
+  today)` with the **reader's** today, in the page.
+- **The lists.** `GET /events?from=&to=` is a person's calendar: their
+  private events and those on nodes they own or were given
+  (`owned_or_granted`, no admin branch: an admin's calendar is not
+  everyone's). `GET /nodes/{id}/events` is after `require_viewer`.
+  Both answer `EventList { events, more }`, cut at `LIST_LIMIT` and
+  saying so; a node's list keeps the newest days. A day is not typed
+  text, so the window is in the query string.
+- `may_edit` on a `ListedEvent` is the write rule read for the reader
+  (`editable_by`, or the admin's `edits_all`), never on `Event`.
+- **Lock order for an update: the node, then the event**
+  (`FOR KEY SHARE` on the destination first). The account purge takes
+  its nodes and then its events; left to the foreign key, a move would
+  hold the event and wait for the node.
+- **Purge**: an event on someone else's node passes to that node's
+  owner, as a task does; the rest (on no node, on their own nodes) are
+  deleted and counted (`PurgeCounts.events`).
+- **Backup format 19**: `events: Option<Vec<Event>>`, read by
+  `repo::event::list_all_on` in the snapshot. `Some` replaces them all;
+  `None` (before 19) puts the **live** ones back, read before the nodes
+  are deleted (the Focus rule). Either way only what
+  `event::restorable` lets through: on a restored node or on none, each
+  id once, within the stored limits. `restore_events` deletes them all
+  first: one on no node hangs on nothing.
+- The node deletion preview counts a node's events as a loss.
+- `POST /captures/{id}/convert` has an `event` destination: the fields
+  go through `normalize` (in `checked`) and the node through
+  `routes::events::destination`, then `insert_event` in the capture's
+  transaction.
+- Nothing about an event goes to the activity log, a webhook, search
+  or the export. Occurred events reach History in the page, as a read
+  of their own (PR 2).
+- Not built: people on an event (PR 3: a second table, read for its
+  owner only, and the merge tool), a calendar view (S11b), milestones
+  (S12). Recurrence is not planned (§11).
+
 ## Captures (#234)
 
 - A capture is unclassified Inbox input (`captures`, migration 043). Notes

@@ -179,17 +179,27 @@ pub fn ConvertCaptureDialog(
             match crate::api::convert_capture(capture_id, &req).await {
                 Ok(made) => {
                     let (message, path) = match made {
-                        Converted::Node { id } => (format!("Made a new {made_in}"), id),
+                        Converted::Node { id } => {
+                            (format!("Made a new {made_in}"), format!("/nodes/{id}"))
+                        }
                         Converted::Note { node_id, .. } => (
                             format!("Added a note to \u{201c}{made_in}\u{201d}"),
-                            node_id,
+                            format!("/nodes/{node_id}"),
                         ),
                         Converted::Task { node_id, .. } => (
                             format!("Added a task to \u{201c}{made_in}\u{201d}"),
-                            node_id,
+                            format!("/nodes/{node_id}"),
+                        ),
+                        // An event on a node opens there; one on no node
+                        // is on the Events page.
+                        Converted::Event { node_id, .. } => (
+                            "Made an event".to_string(),
+                            node_id.map_or_else(
+                                || "/events".to_string(),
+                                |node| format!("/nodes/{node}"),
+                            ),
                         ),
                     };
-                    let path = format!("/nodes/{path}");
                     if let Some(ts) = toast_state {
                         ts.push_with_action(
                             ToastLevel::Success,

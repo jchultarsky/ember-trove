@@ -78,6 +78,12 @@ pub struct PurgeCounts {
     /// Their companies (S10a). Absent from an answer made before them.
     #[serde(default)]
     pub companies: u64,
+    /// Their events that are deleted (S11a): those on no node and those
+    /// on their own nodes. One on someone else's node passes to that
+    /// node's owner and is not counted. Absent from an answer made
+    /// before events.
+    #[serde(default)]
+    pub events: u64,
     /// Files attached to their nodes.
     pub files: u64,
     /// Tags, templates, saved searches, favorites, webhooks, editor

@@ -74,6 +74,8 @@ pub enum Destination {
         node_id: NodeId,
         req: CreateTaskRequest,
     },
+    /// An event, already normalized; the route has checked its node.
+    Event(common::event::EventInput),
 }
 
 /// The destination as inserted, for the route's follow-up (activity,
@@ -87,6 +89,7 @@ pub enum Made {
         project: NodeId,
         task: Task,
     },
+    Event(common::event::Event),
 }
 
 pub struct PgCaptureRepo {
@@ -291,6 +294,9 @@ impl CaptureRepo for PgCaptureRepo {
                 project: node_id,
                 task: super::task::insert_task(&mut *tx, node_id, owner, &req).await?,
             },
+            Destination::Event(input) => {
+                Made::Event(super::event::insert_event(&mut tx, owner, &input).await?)
+            }
         };
         tx.commit().await.map_err(db("convert capture"))?;
         Ok(made)

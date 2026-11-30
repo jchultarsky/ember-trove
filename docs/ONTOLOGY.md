@@ -853,6 +853,15 @@ doing lives in Tasks and Projects). An Event is not completable.
 - **Events are Trove-local, native entities — deliberately minimal:** a
   title, a date/time, an open type label, optional free text, and an
   optional attachment to a context (a Project, an Area, a Person).
+  - The context is **at most one Project or Area**, and beside it any
+    number of the owner's People.
+  - The date is **a calendar day and an optional time of day, as
+    written**: no time zone, no end and no duration.
+  - **An Event has occurred when its day has passed**, by its reader's
+    own calendar. Nothing is stored for it; one that did not happen is
+    edited or deleted.
+  - **Who sees it** is §14: on a Project or an Area it follows that
+    node; on none it is its owner's alone.
 - **Event types are open labels**, not a fixed enum — *appointment*,
   *birthday*, *milestone*, and whatever practice adds.
 - **No scheduling logistics.** No invites, attendees, rooms, reminders, or
@@ -930,6 +939,15 @@ model's semantics never widen what anyone can see or change.
   owner of the Project it is on.** Edit rights on both Projects move it
   between Projects of one account, and no further: otherwise someone a
   Project is shared with could take its Tasks with them.
+- **An Event follows its node, and one on no node is its owner's alone.**
+  On a Project or an Area an Event is seen by whoever can view that node
+  and changed by its editors, whoever made it. On no node it is seen
+  only by the account that made it: never shared, and the admin role
+  does not reach it. As for a Task, an Event leaves for a node of
+  another account only by the hand of the owner of the node it is on;
+  and it comes off its node, to be private again, only by the hand of
+  its author on a node of their own. The People named on an Event are
+  shown to their owner alone.
 - **Edges need rights on both ends.** Creating an edge requires edit rights
   on the source and at least view rights on the target. `contains` requires
   edit rights on **both** ends, because it claims the child's one home
@@ -1101,5 +1119,6 @@ model's semantics never widen what anyone can see or change.
 | 2026-11-18 | **What a collision offers** (§7.1, S8b). A new Person who collides: one button adds what was typed to the Person who has the address, for review in that Person's editor; nothing is saved until Save. On a node: one button puts that Person on the node with the Role and Note typed; the other details typed are not added to them, and the notice says so. Editing a saved Person and adding another saved Person's address: opening them is all that is offered, and merging two saved People is the merge tool's (S8c) | Owner, in the developer session (planning S8b, #357) |
 | 2026-11-29 | **People linked to Companies** (§8.1; S10b). Decided by the owner: account numbers are a slice of their own; a Person may be linked to several Companies, with a title on each link; the link replaces the text line (linking from a line clears it and moves the position onto the link); deleting a Company puts its name back as text on the People linked to it who have no line. Decided by the builder, for the owner to overrule: a line that names another company than the one linked stays on the Person; at most 20 Companies a Person; "the same line" is white space and ASCII case only, compared in the app and never in SQL; removing a single link puts nothing back; a merge that fills the kept Person's blank line from the other's does so even when the kept Person is linked to a Company of that name (it then shows as a suggestion); a restore of an archive from before links keeps the live ones whose two ends are both there afterwards. Backup format 17. |
 | 2026-11-29 | **Company account numbers** (§8.1, §14; S10c). Decided by the owner: the data key is a key of its own in the installation's environment, not the session key and not a cloud key service; a backup holds the encrypted value, so a restore brings numbers back only where the same key is set; only account numbers are encrypted, and §14 now says so (key links and contact details stay as they are); an installation with no data key has the feature off and stores nothing unencrypted. Decided by the builder, for the owner to overrule: at most 20 account numbers a Company, a label of 100 characters and a number of 200; a number is one line of any text, not digits only; a number is answered only by its own request, never in a list; each stored value is bound to its account, Company and row, and carries the fingerprint of its key, so one stored under another key is shown as unreadable and kept, not dropped; a label can be changed and a row removed without the key; no version check on an edit (one owner, last write wins); rotating the key is not built (the fingerprint is there for it). Backup format 18. |
+| 2026-11-30 | **Events** (§11; S11a). Decided by the owner: an Event on a Project or an Area follows that node (its viewers see it, its editors change it) and one on no node is its owner's alone, with no admin access; an Event is about at most one Project or Area, plus any number of the owner's People, who are shown only to the owner; its date is a calendar day and an optional time of day as written, with no time zone, end or duration; it has occurred when its day has passed, with no state kept. Decided by the developer: only the owner of the node an Event is on moves it to a node of another account, and only its author on their own node takes it off its node; a title is at most 200 characters, a label 50, the text 10,000; an Event on someone else's node passes to that node's owner when its author's account is deleted, as a Task does; Events send no webhook and are not in search or the export | Owner and developer, S11a planning (#379) |
 | 2026-11-18 | How S8b is built. In the browser, as an ordinary edit of the existing Person: no new route, and the database's rule still decides on Save. The merge is made when their editor opens, against the Person as just read (or an unsaved edit of them the device had kept, which the review then says), never at the click. A typed name, company or position that differs is said and not used. Over a limit the entry is added and the save is refused in words until something is removed. A phone is the same number by its digits; notes are compared by whole lines and theirs stay to the letter; an address that belongs to a third Person is left out and said. Nothing is carried over that the device cannot keep, so backing out always has the typed input to go back to. **For S8c:** a Person save should carry the version it was based on, as a node save does | Developer, building S8b; in the plan the owner approved |
 | 2026-11-16 | An Area is never a `derived_from` origin (§6.5): new such links are refused, and Data health lists the old ones. Their fixes: the Area becomes the node's home where the kinds allow and it has none; a Reference, never contained, is linked as a source of the Area (the link converted and turned round); otherwise the link is removed. "Active", in the delete and archive warning of §6.3, means not archived and not a complete or cancelled Project. The delete warning is a count of links from such nodes that the reader can see, apart from what the delete destroys. A node's links are shown in named groups, and a remove control only where the remove would pass | Developer, building S7a (#342); in the plan the owner approved |

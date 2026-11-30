@@ -12,6 +12,7 @@ pub mod company_link;
 pub mod data_health;
 pub mod edge;
 pub mod editor_pref;
+pub mod event;
 pub mod favorite;
 pub mod graph;
 pub mod mention;

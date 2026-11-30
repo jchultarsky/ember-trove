@@ -77,6 +77,7 @@ pub fn router() -> Router<AppState> {
         .route("/{id}/invite", post(invite))
         .route("/{id}/export", get(export_node))
         .route("/{id}/activity", get(list_activity))
+        .route("/{id}/events", get(crate::routes::events::list_for_node))
         .route("/{id}/versions", get(list_versions))
         .route("/{id}/versions/{version_id}/restore", post(restore_version))
         .route("/{id}/duplicate", post(duplicate_node))

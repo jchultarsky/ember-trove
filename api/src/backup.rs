@@ -400,6 +400,8 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
     // Their account numbers (S10c): the ciphertext as stored. The backup
     // never has the data key and never opens one.
     let company_accounts = repo::company_account::list_all_on(&mut *conn).await?;
+    // Events (S11a), on nodes and on none, in the nodes' own snapshot.
+    let events = repo::event::list_all_on(&mut *conn).await?;
     // Activity (#208): the History record (ONTOLOGY §10).
     let activity = repo::activity::list_all_on(&mut *conn).await?;
     // Format 5 (#281): what a restore onto an empty database used to lose.
@@ -437,6 +439,7 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
         companies: Some(companies),
         person_companies: Some(person_companies),
         company_accounts: Some(company_accounts),
+        events: Some(events),
     })
 }
 
@@ -847,6 +850,14 @@ pub(crate) async fn restore_into(
     let accounts: Cow<'_, [common::company_account::AccountRecord]> = match &data.company_accounts {
         Some(list) => Cow::Borrowed(list),
         None => Cow::Owned(repo::company_account::list_all_on(&mut *conn).await?),
+    };
+
+    // Events (S11a): one on a node goes with the node, below. An archive
+    // that carries events replaces them; an older one never held any, so
+    // the live ones are read here and put back where they still fit.
+    let events: Cow<'_, [common::event::Event]> = match &data.events {
+        Some(list) => Cow::Borrowed(list),
+        None => Cow::Owned(repo::event::list_all_on(&mut *conn).await?),
     };
 
     // Delete all nodes (CASCADE removes edges, notes, tasks, attachments, permissions).
@@ -1442,6 +1453,7 @@ pub(crate) async fn restore_into(
         .map_err(|e| ApiError::Internal(format!("insert focus failed: {e}")))?;
     }
 
+    restore_events(&mut *conn, &events, &restored_nodes).await?;
     restore_companies(&mut *conn, data).await?;
     restore_company_links(&mut *conn, &links).await?;
     restore_company_accounts(&mut *conn, &accounts, data.company_accounts.is_some()).await?;
@@ -1542,6 +1554,31 @@ async fn restore_company_links(
 /// edit: bytes sealed for another row or account are refused by the key
 /// when they are opened, and a record on another account's company is
 /// left out here and refused by migration 061's foreign key besides.
+/// Replace every event with `events` (S11a): the archive's, or the live
+/// ones read before the nodes went, when the archive is from before
+/// events. The nodes' cascade has taken those on nodes; this takes the
+/// rest, which hang on nothing, and puts back what
+/// `common::event::restorable` lets through.
+async fn restore_events(
+    conn: &mut sqlx::PgConnection,
+    events: &[common::event::Event],
+    restored_nodes: &HashSet<Uuid>,
+) -> Result<(), ApiError> {
+    sqlx::query("DELETE FROM events")
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| ApiError::Internal(format!("delete events failed: {e}")))?;
+    let nodes: HashSet<common::id::NodeId> = restored_nodes
+        .iter()
+        .map(|id| common::id::NodeId(*id))
+        .collect();
+    for event in common::event::restorable(events, &nodes) {
+        // The repo's error names the statement, never the row.
+        repo::event::insert_restored_on(&mut *conn, &event).await?;
+    }
+    Ok(())
+}
+
 async fn restore_company_accounts(
     conn: &mut sqlx::PgConnection,
     accounts: &[common::company_account::AccountRecord],
