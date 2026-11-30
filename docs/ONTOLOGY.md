@@ -598,6 +598,32 @@ Deliberately parallel to Person, and deliberately *not* a CRM record:
   start/end dates carried on the relationship, not the company.
 - **People are links, never a field.** Person records link to the Company;
   the Company shows its People as the reverse view.
+  - A Person is linked to any number of their owner's Companies, and
+    each link carries the **title** they have there. The position is
+    the link's, not the Person's: someone at two companies has two.
+  - **The link replaces the free-text line.** The company line typed on
+    a Person stays only as the unlinked form. A link to the Company the
+    line names takes the line off and moves the position onto the link;
+    a line that names something else stays as it is.
+  - **Lines are suggestions, never Companies.** The owner is shown each
+    line their People carry, who carries it, and which of their
+    Companies has that name; one act links everyone on a line to a
+    Company, an existing one or a new one named as the line. Nothing is
+    made from a line without that act: not by a migration, a restore or
+    a save.
+  - **The same line** is the same text with the white space around it
+    off, runs of white space as one, and ASCII letters without case.
+    A line names a Company by its name, its legal name or an alternate
+    name. Nothing cleverer: a near miss is the owner's to match.
+  - **Deleting a Company** takes its links, and gives its name back as
+    the company line of each linked Person who has none (with their
+    title as the position, where they have none). Removing one link
+    puts nothing back.
+  - **Merging two People** (§7.1) moves the other's links to the one
+    kept; where both are linked to one Company the kept link stands, a
+    blank title is filled, and a title that differs is said.
+  - A link's two ends are one account's. It is never shown to an
+    account a Project is shared with (§14).
 - **Parent / sub-company** is a Company→Company link (corporate structure —
   distinct from Area nesting, which is attention scope, not an org chart).
 - **Personal operations:** a labeled **key-links** list (payroll portal,
@@ -1063,5 +1089,6 @@ model's semantics never widen what anyone can see or change.
 | 2026-11-19 | How S8c is built. One transaction, owner only with no admin bypass; the plan carries a token and the merge is refused (412) if anything it was made from changed. `person_aliases` (migration 058) holds the old ID; a later merge re-points it, so there is never a chain. A read names a Person only under the IDs the text in front of the reader holds, and tells only the owner what the Person's ID is now. A Person's save carries the version it was made from; one with no version is refused over a Person someone was merged into. **Decided by the builder, and agreed by the owner on 2026-11-20:** no undo (a backup from before has both); a third Person's address is left out and said, not a refusal; a sharee can infer that two records were merged, because an old mention takes the kept Person's name; a merge from the notice over an edit does not save what else was typed there. Backup format 15. |
 | 2026-11-28 | **Companies, first slice** (§8; S10a). Decided by the owner: the slice carries the core record (names, website, industry, description, contact lists, time zone, key links, the Markdown body), and the relationship-to-me labels, a parent company and a logo come later; a backup holds a Company in full, key links included; the domain warning is keyed on the website's host only, never on an email address; nothing is suggested from the company line typed on People until Person↔Company links exist. Decided by the builder, for the owner to overrule: a restore of an archive from before Companies leaves the live ones alone; a Company's email addresses are not under the People identity rule; a save must carry the version it was made from; the text takes no wiki links or mentions; a new Company is refused once an account holds 2,000. Backup format 16. |
 | 2026-11-18 | **What a collision offers** (§7.1, S8b). A new Person who collides: one button adds what was typed to the Person who has the address, for review in that Person's editor; nothing is saved until Save. On a node: one button puts that Person on the node with the Role and Note typed; the other details typed are not added to them, and the notice says so. Editing a saved Person and adding another saved Person's address: opening them is all that is offered, and merging two saved People is the merge tool's (S8c) | Owner, in the developer session (planning S8b, #357) |
+| 2026-11-29 | **People linked to Companies** (§8.1; S10b). Decided by the owner: account numbers are a slice of their own; a Person may be linked to several Companies, with a title on each link; the link replaces the text line (linking from a line clears it and moves the position onto the link); deleting a Company puts its name back as text on the People linked to it who have no line. Decided by the builder, for the owner to overrule: a line that names another company than the one linked stays on the Person; at most 20 Companies a Person; "the same line" is white space and ASCII case only, compared in the app and never in SQL; removing a single link puts nothing back; a merge that fills the kept Person's blank line from the other's does so even when the kept Person is linked to a Company of that name (it then shows as a suggestion); a restore of an archive from before links keeps the live ones whose two ends are both there afterwards. Backup format 17. |
 | 2026-11-18 | How S8b is built. In the browser, as an ordinary edit of the existing Person: no new route, and the database's rule still decides on Save. The merge is made when their editor opens, against the Person as just read (or an unsaved edit of them the device had kept, which the review then says), never at the click. A typed name, company or position that differs is said and not used. Over a limit the entry is added and the save is refused in words until something is removed. A phone is the same number by its digits; notes are compared by whole lines and theirs stay to the letter; an address that belongs to a third Person is left out and said. Nothing is carried over that the device cannot keep, so backing out always has the typed input to go back to. **For S8c:** a Person save should carry the version it was based on, as a node save does | Developer, building S8b; in the plan the owner approved |
 | 2026-11-16 | An Area is never a `derived_from` origin (§6.5): new such links are refused, and Data health lists the old ones. Their fixes: the Area becomes the node's home where the kinds allow and it has none; a Reference, never contained, is linked as a source of the Area (the link converted and turned round); otherwise the link is removed. "Active", in the delete and archive warning of §6.3, means not archived and not a complete or cancelled Project. The delete warning is a count of links from such nodes that the reader can see, apart from what the delete destroys. A node's links are shown in named groups, and a remove control only where the remove would pass | Developer, building S7a (#342); in the plan the owner approved |

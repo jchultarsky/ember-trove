@@ -120,7 +120,14 @@ pub struct EntityCounts {
 /// would restore it without them and say nothing, so the number moves.
 /// Archives of 3 to 15 still restore: none holds a company, and the
 /// live ones are then left as they are ([`BackupData::companies`]).
-pub const SCHEMA_VERSION: u32 = 16;
+/// 17 (S10b, #373): the archive carries the links between people and
+/// companies (`person_companies`). An older release would restore the
+/// people and the companies without them and say nothing, and a person
+/// whose company line became a link would come back with neither, so
+/// the number moves. Archives of 3 to 16 still restore: none holds a
+/// link, and the live ones are kept where both their ends are still
+/// there afterwards ([`BackupData::person_companies`]).
+pub const SCHEMA_VERSION: u32 = 17;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -566,6 +573,18 @@ pub struct BackupData {
     /// needs the care it already needs for people.
     #[serde(default)]
     pub companies: Option<Vec<crate::company::Company>>,
+    // ── Format 17: people's links to companies (S10b, #373) ───────────────
+    /// Every link between a person and a company, all owners. A link
+    /// hangs on a person, and every restore replaces the people, so the
+    /// cascade empties the live links whatever the archive holds. `Some`
+    /// replaces them with the archive's. `None` (an archive from before
+    /// format 17) never held any: the live ones are read before the
+    /// people are deleted and put back where the person and the company
+    /// are both there after the restore (the rule Focus follows).
+    /// Either way only what `company_link::restorable` lets through
+    /// comes back: both ends of one account.
+    #[serde(default)]
+    pub person_companies: Option<Vec<crate::company_link::LinkRecord>>,
 }
 
 impl BackupData {
@@ -884,7 +903,7 @@ mod tests {
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 16);
+        assert_eq!(SCHEMA_VERSION, 17);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )

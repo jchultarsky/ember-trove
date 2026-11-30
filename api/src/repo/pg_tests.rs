@@ -5617,6 +5617,10 @@ async fn seed_two_accounts(pool: &PgPool) -> (uuid::Uuid, uuid::Uuid, uuid::Uuid
         format!("INSERT INTO captures (owner_id, body) VALUES ('{a}', 'a'), ('{b}', 'b')"),
         format!("INSERT INTO people (owner_id, display_name) VALUES ('{a}', 'pa'), ('{b}', 'pb')"),
         format!("INSERT INTO companies (owner_id, name) VALUES ('{a}', 'ca'), ('{b}', 'cb')"),
+        // S10b: each account's person linked to its company.
+        "INSERT INTO person_companies (person_id, company_id, owner_id)
+            SELECT p.id, c.id, p.owner_id FROM people p JOIN companies c ON c.owner_id = p.owner_id"
+            .to_string(),
         // Mentions (S9): each account's person on the shared node of each,
         // and in each note its author's person.
         format!("INSERT INTO node_mentions (node_id, person_id)
@@ -5768,8 +5772,9 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
         ("SELECT count(*) FROM captures", 1),
         ("SELECT count(*) FROM people", 1),
         ("SELECT count(*) FROM companies", 1),
-        ("SELECT count(*) FROM node_mentions", 1), // B's person on B's node
-        ("SELECT count(*) FROM note_mentions", 1), // in B's note on B's node
+        ("SELECT count(*) FROM person_companies", 1), // B's own link
+        ("SELECT count(*) FROM node_mentions", 1),    // B's person on B's node
+        ("SELECT count(*) FROM note_mentions", 1),    // in B's note on B's node
         ("SELECT count(*) FROM tags", 1),
         ("SELECT count(*) FROM node_templates", 1),
         ("SELECT count(*) FROM search_presets", 1),
@@ -19377,5 +19382,959 @@ mod company_tests {
             .await,
             0
         );
+    }
+}
+
+// ── People's links to companies (S10b, #373; ONTOLOGY §8.1) ──────────────────
+
+mod company_link_tests {
+    use super::*;
+    use crate::repo::company::{CompanyRepo, PgCompanyRepo};
+    use crate::repo::company_link::{CompanyLinkRepo, NOBODY_HAS_THE_LINE, PgCompanyLinkRepo};
+    use crate::repo::person::{PersonRepo, PgPersonRepo};
+    use common::backup::BackupData;
+    use common::company::{Company, CompanyInput};
+    use common::company_link::{LinkRecord, MAX_LINKS_PER_PERSON, TOO_MANY_LINKS};
+    use common::id::{CompanyId, PersonId};
+    use common::person::{Person, PersonInput};
+    use uuid::Uuid;
+
+    struct Repos {
+        people: PgPersonRepo,
+        companies: PgCompanyRepo,
+        links: PgCompanyLinkRepo,
+    }
+
+    fn repos(pool: &PgPool) -> Repos {
+        Repos {
+            people: PgPersonRepo::new(pool.clone()),
+            companies: PgCompanyRepo::new(pool.clone()),
+            links: PgCompanyLinkRepo::new(pool.clone()),
+        }
+    }
+
+    impl Repos {
+        #[allow(clippy::expect_used)]
+        async fn person(
+            &self,
+            owner: &str,
+            name: &str,
+            line: Option<&str>,
+            position: Option<&str>,
+        ) -> Person {
+            self.people
+                .create(
+                    owner,
+                    &PersonInput {
+                        display_name: name.into(),
+                        company: line.map(str::to_string),
+                        position: position.map(str::to_string),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect("person")
+        }
+
+        #[allow(clippy::expect_used)]
+        async fn company(&self, owner: &str, name: &str) -> Company {
+            self.companies
+                .create(
+                    owner,
+                    &CompanyInput {
+                        name: name.into(),
+                        ..CompanyInput::default()
+                    },
+                )
+                .await
+                .expect("company")
+        }
+
+        /// A person's line and position as stored now.
+        #[allow(clippy::expect_used)]
+        async fn card(&self, owner: &str, id: PersonId) -> (Option<String>, Option<String>) {
+            let p = self.people.get(owner, id).await.expect("person");
+            (p.company, p.position)
+        }
+
+        /// A person's links as (company name, title).
+        #[allow(clippy::expect_used)]
+        async fn of(&self, owner: &str, id: PersonId) -> Vec<(String, Option<String>)> {
+            self.links
+                .for_person(owner, id)
+                .await
+                .expect("links")
+                .into_iter()
+                .map(|l| (l.company.name, l.title))
+                .collect()
+        }
+    }
+
+    fn some(s: &str) -> Option<String> {
+        Some(s.to_string())
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn count(pool: &PgPool, sql: &str) -> i64 {
+        sqlx::query_scalar(sql)
+            .fetch_one(pool)
+            .await
+            .expect("count")
+    }
+
+    /// The words of a NotFound; anything else is told apart by them.
+    fn not_found(e: &EmberTroveError) -> String {
+        assert!(
+            matches!(e, EmberTroveError::NotFound(_)),
+            "not a NotFound: {e:?}"
+        );
+        match e {
+            EmberTroveError::NotFound(m) => m.clone(),
+            other => format!("not a NotFound: {other:?}"),
+        }
+    }
+
+    /// A link is one per pair, read from either end, and both ends are
+    /// the caller's own: another account's person or company answers in
+    /// the words a missing one does, and nothing is written for it.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_link_is_one_per_pair_and_both_ends_are_the_callers_own(pool: PgPool) {
+        let r = repos(&pool);
+        let ada = r.person("alice", "Ada", None, None).await;
+        let acme = r.company("alice", "Acme").await;
+        let bobs_person = r.person("bob", "Bea", None, None).await;
+        let bobs_company = r.company("bob", "Bobco").await;
+
+        let links = r
+            .links
+            .put("alice", ada.id, acme.id, Some("CTO"))
+            .await
+            .expect("link");
+        assert_eq!(links.len(), 1);
+        // Again: the same link, with the title as now given.
+        r.links
+            .put("alice", ada.id, acme.id, Some("Advisor"))
+            .await
+            .expect("retitle");
+        assert_eq!(
+            r.of("alice", ada.id).await,
+            [("Acme".to_string(), some("Advisor"))]
+        );
+        r.links
+            .put("alice", ada.id, acme.id, None)
+            .await
+            .expect("clear the title");
+        assert_eq!(r.of("alice", ada.id).await, [("Acme".to_string(), None)]);
+
+        // The reverse view, and the whole list.
+        let there = r.links.for_company("alice", acme.id).await.expect("people");
+        assert_eq!(there.len(), 1);
+        assert_eq!(there[0].person.display_name, "Ada");
+        assert_eq!(r.links.all("alice").await.expect("all").len(), 1);
+        // SECURITY: read for one account. Bob sees nothing of it, by the
+        // company's id or in his own list.
+        assert!(
+            r.links
+                .for_company("bob", acme.id)
+                .await
+                .expect("read")
+                .is_empty()
+        );
+        assert!(r.links.all("bob").await.expect("all").is_empty());
+
+        // SECURITY: a foreign end reads exactly like a missing one.
+        let missing_person = PersonId(Uuid::new_v4());
+        let missing_company = CompanyId(Uuid::new_v4());
+        let said = |e: Result<_, EmberTroveError>| not_found(&e.expect_err("refused"));
+        assert_eq!(
+            said(
+                r.links
+                    .put("alice", bobs_person.id, acme.id, None)
+                    .await
+                    .map(|_| ())
+            ),
+            said(
+                r.links
+                    .put("alice", missing_person, acme.id, None)
+                    .await
+                    .map(|_| ())
+            ),
+        );
+        assert_eq!(
+            said(
+                r.links
+                    .put("alice", ada.id, bobs_company.id, None)
+                    .await
+                    .map(|_| ())
+            ),
+            said(
+                r.links
+                    .put("alice", ada.id, missing_company, None)
+                    .await
+                    .map(|_| ())
+            ),
+        );
+        assert_eq!(
+            said(
+                r.links
+                    .for_person("alice", bobs_person.id)
+                    .await
+                    .map(|_| ())
+            ),
+            said(
+                r.links
+                    .for_person("alice", missing_person)
+                    .await
+                    .map(|_| ())
+            ),
+        );
+        assert_eq!(
+            said(
+                r.links
+                    .remove("alice", bobs_person.id, bobs_company.id)
+                    .await
+            ),
+            said(r.links.remove("alice", ada.id, missing_company).await),
+        );
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM person_companies").await,
+            1
+        );
+
+        // The database refuses a link across accounts whoever writes it.
+        for owner in ["alice", "bob"] {
+            let crossed = sqlx::query(
+                "INSERT INTO person_companies (person_id, company_id, owner_id) VALUES ($1, $2, $3)",
+            )
+            .bind(ada.id.0)
+            .bind(bobs_company.id.0)
+            .bind(owner)
+            .execute(&pool)
+            .await;
+            assert!(crossed.is_err(), "a link across accounts, as {owner}");
+        }
+
+        // Removing it writes nothing on the person; a second time there
+        // is nothing to remove.
+        let before = r.people.get("alice", ada.id).await.expect("ada");
+        r.links
+            .remove("alice", ada.id, acme.id)
+            .await
+            .expect("remove");
+        assert_eq!(r.people.get("alice", ada.id).await.expect("ada"), before);
+        assert!(r.links.remove("alice", ada.id, acme.id).await.is_err());
+        // Deleting a person takes their links with them.
+        r.links
+            .put("alice", ada.id, acme.id, None)
+            .await
+            .expect("again");
+        r.people.delete("alice", ada.id).await.expect("delete");
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM person_companies").await,
+            0
+        );
+    }
+
+    /// Owner decision (2026-11-29): the link replaces the text line. A
+    /// link to the company the person's own line names takes the line
+    /// off and the position onto the link; a line that names something
+    /// else stays.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_link_takes_the_line_that_names_its_company_and_no_other(pool: PgPool) {
+        let r = repos(&pool);
+        let mut acme_input = CompanyInput {
+            name: "Acme".into(),
+            legal_name: Some("Acme Corporation".into()),
+            alternate_names: vec!["ACME Co".into()],
+            ..CompanyInput::default()
+        };
+        acme_input.website = None;
+        let acme = r
+            .companies
+            .create("alice", &acme_input)
+            .await
+            .expect("acme");
+
+        // The line names it (another case, extra space): line and
+        // position go, and the position is the link's title.
+        let ada = r.person("alice", "Ada", Some("ACME"), Some("CTO")).await;
+        r.links
+            .put("alice", ada.id, acme.id, None)
+            .await
+            .expect("link");
+        assert_eq!(r.card("alice", ada.id).await, (None, None));
+        assert_eq!(
+            r.of("alice", ada.id).await,
+            [("Acme".to_string(), some("CTO"))]
+        );
+
+        // By an alternate name, with a title given: the title stands and
+        // the position is not kept beside a line that is gone.
+        let bea = r
+            .person("alice", "Bea", Some("acme  co"), Some("Engineer"))
+            .await;
+        r.links
+            .put("alice", bea.id, acme.id, Some("Staff Engineer"))
+            .await
+            .expect("link");
+        assert_eq!(r.card("alice", bea.id).await, (None, None));
+        assert_eq!(
+            r.of("alice", bea.id).await,
+            [("Acme".to_string(), some("Staff Engineer"))]
+        );
+
+        // A line that names something else is not this link's to take.
+        let cy = r
+            .person("alice", "Cy", Some("Initech"), Some("Analyst"))
+            .await;
+        r.links
+            .put("alice", cy.id, acme.id, None)
+            .await
+            .expect("link");
+        assert_eq!(
+            r.card("alice", cy.id).await,
+            (some("Initech"), some("Analyst"))
+        );
+        assert_eq!(r.of("alice", cy.id).await, [("Acme".to_string(), None)]);
+
+        // No line at all: the position stays the person's.
+        let di = r.person("alice", "Di", None, Some("Freelance")).await;
+        r.links
+            .put("alice", di.id, acme.id, None)
+            .await
+            .expect("link");
+        assert_eq!(r.card("alice", di.id).await, (None, some("Freelance")));
+    }
+
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_person_is_linked_to_at_most_so_many_companies(pool: PgPool) {
+        let r = repos(&pool);
+        let ada = r.person("alice", "Ada", None, None).await;
+        let mut first = None;
+        for n in 0..MAX_LINKS_PER_PERSON {
+            let c = r.company("alice", &format!("Company {n}")).await;
+            r.links
+                .put("alice", ada.id, c.id, None)
+                .await
+                .expect("link");
+            first.get_or_insert(c.id);
+        }
+        let one_more = r.company("alice", "One more").await;
+        match r.links.put("alice", ada.id, one_more.id, None).await {
+            Err(EmberTroveError::Validation(m)) => assert_eq!(m, TOO_MANY_LINKS),
+            other => panic!("the limit: {other:?}"),
+        }
+        // A link they have can still be retitled at the limit.
+        r.links
+            .put("alice", ada.id, first.expect("one"), Some("Chair"))
+            .await
+            .expect("retitle at the limit");
+    }
+
+    /// Suggestions are a read of the caller's own lines. Nothing is made.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn suggestions_are_the_callers_own_lines_and_make_nothing(pool: PgPool) {
+        let r = repos(&pool);
+        r.person("alice", "Ada", Some("Analytical Engines"), None)
+            .await;
+        r.person("alice", "Abe", Some("analytical  engines"), None)
+            .await;
+        r.person("alice", "Cy", Some("Initech"), None).await;
+        r.person("alice", "No line", None, None).await;
+        r.person("bob", "Bea", Some("Bobs Secret Employer"), None)
+            .await;
+        let initech = r.company("alice", "INITECH").await;
+        r.company("bob", "Initech").await;
+
+        let got = r.links.suggestions("alice").await.expect("suggestions");
+        assert_eq!(
+            got.iter()
+                .map(|s| (s.line.as_str(), s.people.len()))
+                .collect::<Vec<_>>(),
+            [("Analytical Engines", 2), ("Initech", 1)]
+        );
+        // The match is the caller's own company, never another account's.
+        assert_eq!(
+            got[1].matches.iter().map(|m| m.id).collect::<Vec<_>>(),
+            [initech.id]
+        );
+        assert!(got[0].matches.is_empty());
+        assert!(
+            !format!("{got:?}").contains("Secret"),
+            "another account's line is in the answer"
+        );
+        assert_eq!(count(&pool, "SELECT count(*) FROM companies").await, 2);
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM person_companies").await,
+            0
+        );
+        // A person who is linked and has no line is no suggestion.
+        assert_eq!(r.links.suggestions("bob").await.expect("bob").len(), 1);
+    }
+
+    /// One click on a suggestion: everyone who carries the line is
+    /// linked to the company, the line is taken off them, and their
+    /// position goes onto the link. Only the caller's own people.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn linking_a_line_links_everyone_on_it_and_takes_the_line_off(pool: PgPool) {
+        let r = repos(&pool);
+        let ada = r
+            .person("alice", "Ada", Some("Analytical Engines"), Some("Founder"))
+            .await;
+        let abe = r
+            .person("alice", "Abe", Some("analytical  ENGINES"), None)
+            .await;
+        let cy = r
+            .person("alice", "Cy", Some("Initech"), Some("Analyst"))
+            .await;
+        let bea = r
+            .person("bob", "Bea", Some("Analytical Engines"), Some("Spy"))
+            .await;
+
+        // A new company, named as the request spells the line.
+        let done = r
+            .links
+            .link_line("alice", "Analytical Engines", None)
+            .await
+            .expect("link the line");
+        assert_eq!(done.linked, 2);
+        assert_eq!(done.company.name, "Analytical Engines");
+        assert_eq!(r.card("alice", ada.id).await, (None, None));
+        assert_eq!(r.card("alice", abe.id).await, (None, None));
+        assert_eq!(
+            r.of("alice", ada.id).await,
+            [("Analytical Engines".to_string(), some("Founder"))]
+        );
+        assert_eq!(
+            r.of("alice", abe.id).await,
+            [("Analytical Engines".to_string(), None)]
+        );
+        // Another line of hers, and another account's person on the same
+        // line: untouched.
+        assert_eq!(
+            r.card("alice", cy.id).await,
+            (some("Initech"), some("Analyst"))
+        );
+        assert_eq!(
+            r.card("bob", bea.id).await,
+            (some("Analytical Engines"), some("Spy"))
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT count(*) FROM companies WHERE owner_id = 'bob'"
+            )
+            .await,
+            0
+        );
+
+        // Nobody carries it now: refused, and no empty company is made.
+        match r.links.link_line("alice", "Analytical Engines", None).await {
+            Err(EmberTroveError::Validation(m)) => assert_eq!(m, NOBODY_HAS_THE_LINE),
+            other => panic!("nobody has the line: {other:?}"),
+        }
+        assert_eq!(count(&pool, "SELECT count(*) FROM companies").await, 1);
+
+        // To an existing company of another name (the owner's choice).
+        let initech = r.company("alice", "Initech Holdings").await;
+        let done = r
+            .links
+            .link_line("alice", "initech", Some(initech.id))
+            .await
+            .expect("to an existing company");
+        assert_eq!((done.linked, done.company.id), (1, initech.id));
+        assert_eq!(
+            r.of("alice", cy.id).await,
+            [("Initech Holdings".to_string(), some("Analyst"))]
+        );
+
+        // SECURITY: another account's company is a missing one, and the
+        // people on the line stay as they are.
+        let dee = r.person("alice", "Dee", Some("Globex"), None).await;
+        let bobs = r.company("bob", "Globex").await;
+        let foreign = r.links.link_line("alice", "Globex", Some(bobs.id)).await;
+        let missing = r
+            .links
+            .link_line("alice", "Globex", Some(CompanyId(Uuid::new_v4())))
+            .await;
+        assert_eq!(
+            not_found(&foreign.expect_err("refused")),
+            not_found(&missing.expect_err("refused"))
+        );
+        assert_eq!(r.card("alice", dee.id).await, (some("Globex"), None));
+        assert!(
+            r.links
+                .for_company("bob", bobs.id)
+                .await
+                .expect("read")
+                .is_empty()
+        );
+    }
+
+    /// A person on the line who already has the link keeps its title;
+    /// one at the limit is left as they are, line and all.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn linking_a_line_keeps_a_title_already_there_and_skips_who_is_full(pool: PgPool) {
+        let r = repos(&pool);
+        let acme = r.company("alice", "Acme").await;
+        let ada = r
+            .person("alice", "Ada", Some("Other"), Some("Typed later"))
+            .await;
+        r.links
+            .put("alice", ada.id, acme.id, Some("Chosen"))
+            .await
+            .expect("link");
+        // Her line is changed to name the company she is linked to.
+        sqlx::query("UPDATE people SET company = 'Acme' WHERE id = $1")
+            .bind(ada.id.0)
+            .execute(&pool)
+            .await
+            .expect("line");
+        let full = r.person("alice", "Full", Some("Acme"), None).await;
+        for n in 0..MAX_LINKS_PER_PERSON {
+            let c = r.company("alice", &format!("Filler {n}")).await;
+            r.links
+                .put("alice", full.id, c.id, None)
+                .await
+                .expect("fill");
+        }
+
+        let done = r
+            .links
+            .link_line("alice", "Acme", Some(acme.id))
+            .await
+            .expect("link the line");
+        assert_eq!(done.linked, 1, "only the one with room");
+        assert_eq!(r.card("alice", ada.id).await, (None, None));
+        assert!(
+            r.of("alice", ada.id)
+                .await
+                .contains(&("Acme".to_string(), some("Chosen")))
+        );
+        assert_eq!(r.card("alice", full.id).await.0, some("Acme"));
+        assert_eq!(r.of("alice", full.id).await.len(), MAX_LINKS_PER_PERSON);
+    }
+
+    /// Owner decision (2026-11-29): deleting a company puts its name
+    /// back as text on the people linked to it who have no line, with
+    /// their title there as the position where they have none.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn deleting_a_company_gives_its_name_back_to_its_people(pool: PgPool) {
+        let r = repos(&pool);
+        let acme = r.company("alice", "Acme").await;
+        let other = r.company("alice", "Other").await;
+        let ada = r.person("alice", "Ada", None, None).await;
+        let abe = r
+            .person("alice", "Abe", Some("Initech"), Some("Analyst"))
+            .await;
+        let cy = r.person("alice", "Cy", None, Some("Freelance")).await;
+        let di = r.person("alice", "Di", None, None).await;
+        r.links
+            .put("alice", ada.id, acme.id, Some("CTO"))
+            .await
+            .expect("ada");
+        r.links
+            .put("alice", abe.id, acme.id, Some("Advisor"))
+            .await
+            .expect("abe");
+        r.links
+            .put("alice", cy.id, acme.id, Some("Contractor"))
+            .await
+            .expect("cy");
+        r.links
+            .put("alice", di.id, other.id, None)
+            .await
+            .expect("di");
+        // Another account's company and person of the same names.
+        let bobs = r.company("bob", "Acme").await;
+        let bea = r.person("bob", "Bea", None, None).await;
+        r.links
+            .put("bob", bea.id, bobs.id, Some("CEO"))
+            .await
+            .expect("bea");
+
+        // SECURITY: someone else can't delete it, and nothing is written.
+        assert!(r.companies.delete("bob", acme.id).await.is_err());
+        assert_eq!(r.card("alice", ada.id).await, (None, None));
+
+        r.companies.delete("alice", acme.id).await.expect("delete");
+
+        // The name and the title, where the person had neither.
+        assert_eq!(r.card("alice", ada.id).await, (some("Acme"), some("CTO")));
+        // A line of their own is kept, and so is their position.
+        assert_eq!(
+            r.card("alice", abe.id).await,
+            (some("Initech"), some("Analyst"))
+        );
+        // The name; their own position stands.
+        assert_eq!(
+            r.card("alice", cy.id).await,
+            (some("Acme"), some("Freelance"))
+        );
+        // Someone linked elsewhere, and another account: untouched.
+        assert_eq!(r.card("alice", di.id).await, (None, None));
+        assert_eq!(r.card("bob", bea.id).await, (None, None));
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM person_companies").await,
+            2,
+            "its links went with it and no other"
+        );
+        assert!(r.companies.delete("alice", acme.id).await.is_err(), "gone");
+    }
+
+    /// A link being made to a company that is being deleted waits for
+    /// the delete and then finds no company: no person loses a line to a
+    /// link that the cascade takes at once.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_link_to_a_company_being_deleted_finds_none(pool: PgPool) {
+        let r = repos(&pool);
+        let acme = r.company("alice", "Acme").await;
+        let ada = r.person("alice", "Ada", Some("Acme"), Some("CTO")).await;
+
+        // A delete under way: the company's row is held.
+        let mut deleting = pool.begin().await.expect("begin");
+        sqlx::query("SELECT 1 FROM companies WHERE id = $1 FOR UPDATE")
+            .bind(acme.id.0)
+            .execute(&mut *deleting)
+            .await
+            .expect("hold");
+        let links = PgCompanyLinkRepo::new(pool.clone());
+        let (person, company) = (ada.id, acme.id);
+        let linking =
+            tokio::spawn(
+                async move { links.put("alice", person, company, None).await.map(|_| ()) },
+            );
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            !linking.is_finished(),
+            "the link did not wait for the delete"
+        );
+        sqlx::query("DELETE FROM companies WHERE id = $1")
+            .bind(acme.id.0)
+            .execute(&mut *deleting)
+            .await
+            .expect("delete");
+        deleting.commit().await.expect("commit");
+
+        let refused = linking.await.expect("join");
+        assert!(
+            matches!(refused, Err(EmberTroveError::NotFound(_))),
+            "{refused:?}"
+        );
+        assert_eq!(r.card("alice", ada.id).await, (some("Acme"), some("CTO")));
+    }
+
+    /// A list of people finds a person by the name of a company they are
+    /// linked to, as it finds them by the line.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn the_people_list_finds_a_person_by_a_linked_companys_name(pool: PgPool) {
+        let r = repos(&pool);
+        let acme = r.company("alice", "Analytical Engines").await;
+        let ada = r.person("alice", "Ada", None, None).await;
+        r.person("alice", "Abe", None, None).await;
+        r.links
+            .put("alice", ada.id, acme.id, None)
+            .await
+            .expect("link");
+        // Bob's person of a company of that name is not Alice's to find.
+        let bobs = r.company("bob", "Analytical Engines").await;
+        let bea = r.person("bob", "Bea", None, None).await;
+        r.links
+            .put("bob", bea.id, bobs.id, None)
+            .await
+            .expect("link");
+
+        let found = r
+            .people
+            .list("alice", Some("analytical"), 50)
+            .await
+            .expect("list");
+        assert_eq!(found.iter().map(|p| p.id).collect::<Vec<_>>(), [ada.id]);
+    }
+
+    /// The merge tool (S8c): the other's links move to the kept person;
+    /// where both are linked to one company the kept link stands and a
+    /// blank title is filled. A link made since the plan was shown makes
+    /// it another plan.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_merge_moves_and_joins_company_links(pool: PgPool) {
+        let r = repos(&pool);
+        let (a, b, c) = (
+            r.company("alice", "A").await,
+            r.company("alice", "B").await,
+            r.company("alice", "C").await,
+        );
+        let kept = r.person("alice", "Ada", None, None).await;
+        let gone = r.person("alice", "Ada B.", None, None).await;
+        r.links
+            .put("alice", kept.id, a.id, Some("CTO"))
+            .await
+            .expect("link");
+        r.links
+            .put("alice", kept.id, b.id, None)
+            .await
+            .expect("link");
+        r.links
+            .put("alice", gone.id, a.id, Some("Chief Tech"))
+            .await
+            .expect("link");
+        r.links
+            .put("alice", gone.id, b.id, Some("Founder"))
+            .await
+            .expect("link");
+
+        let stale = r
+            .people
+            .merge_plan("alice", kept.id, gone.id)
+            .await
+            .expect("plan");
+        // Since that plan: the other gains a link.
+        r.links
+            .put("alice", gone.id, c.id, Some("Board"))
+            .await
+            .expect("link");
+        match r
+            .people
+            .merge("alice", kept.id, gone.id, &stale.token)
+            .await
+        {
+            Err(EmberTroveError::PreconditionFailed(_)) => {}
+            other => panic!("a stale plan: {other:?}"),
+        }
+
+        let plan = r
+            .people
+            .merge_plan("alice", kept.id, gone.id)
+            .await
+            .expect("plan");
+        assert_eq!(plan.companies_moved, 1);
+        let joined = |name: &str| {
+            plan.companies_joined
+                .iter()
+                .find(|j| j.company_name == name)
+                .expect("joined")
+        };
+        assert_eq!(joined("A").title_not_kept.as_deref(), Some("Chief Tech"));
+        assert_eq!(joined("B").title.as_deref(), Some("Founder"));
+        assert!(plan.refusals.is_empty());
+        assert!(
+            common::person_merge::plan_lines(&plan)
+                .iter()
+                .any(|l| l.contains("1 company")),
+            "the plan says what moves"
+        );
+
+        r.people
+            .merge("alice", kept.id, gone.id, &plan.token)
+            .await
+            .expect("merge");
+        assert_eq!(
+            r.of("alice", kept.id).await,
+            [
+                ("A".to_string(), some("CTO")),
+                ("B".to_string(), some("Founder")),
+                ("C".to_string(), some("Board")),
+            ]
+        );
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM person_companies").await,
+            3
+        );
+    }
+
+    /// Together linked to more companies than one person can be: the
+    /// merge is refused in words, in the plan and on the write.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_merge_is_refused_when_together_they_have_too_many_links(pool: PgPool) {
+        let r = repos(&pool);
+        let kept = r.person("alice", "Ada", None, None).await;
+        let gone = r.person("alice", "Ada B.", None, None).await;
+        for n in 0..MAX_LINKS_PER_PERSON {
+            let c = r.company("alice", &format!("Company {n}")).await;
+            r.links
+                .put("alice", kept.id, c.id, None)
+                .await
+                .expect("link");
+        }
+        let extra = r.company("alice", "Extra").await;
+        r.links
+            .put("alice", gone.id, extra.id, None)
+            .await
+            .expect("link");
+
+        let plan = r
+            .people
+            .merge_plan("alice", kept.id, gone.id)
+            .await
+            .expect("plan");
+        assert_eq!(
+            plan.refusals,
+            [common::person_merge::MergeRefusal::TooManyCompanies]
+        );
+        match r.people.merge("alice", kept.id, gone.id, &plan.token).await {
+            Err(EmberTroveError::Validation(m)) => assert!(m.contains("companies"), "{m}"),
+            other => panic!("refused: {other:?}"),
+        }
+        assert_eq!(r.of("alice", gone.id).await.len(), 1, "nothing was written");
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn snapshot(pool: &PgPool) -> BackupData {
+        let mut tx = crate::backup::begin_snapshot(pool).await.expect("begin");
+        let data = crate::backup::read_snapshot(&mut tx).await.expect("read");
+        drop(tx);
+        // Through the file's own form, as a real restore reads it.
+        serde_json::from_str(&serde_json::to_string(&data).expect("write")).expect("read back")
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn restore(pool: &PgPool, data: &BackupData) {
+        let mut tx = pool.begin().await.expect("begin");
+        crate::backup::restore_into(&mut tx, data)
+            .await
+            .expect("restore");
+        tx.commit().await.expect("commit");
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn all_links(r: &Repos) -> Vec<(PersonId, CompanyId, Option<String>)> {
+        let mut links: Vec<_> = r
+            .links
+            .list_all()
+            .await
+            .expect("all")
+            .into_iter()
+            .map(|l| (l.person_id, l.company_id, l.title))
+            .collect();
+        links.sort();
+        links
+    }
+
+    /// Backup format 17: an archive carries every account's links, and a
+    /// restore puts back exactly those in place of the live ones.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn company_links_survive_a_backup_round_trip(pool: PgPool) {
+        let r = repos(&pool);
+        let ada = r.person("alice", "Ada", None, None).await;
+        let abe = r.person("alice", "Abe", None, None).await;
+        let acme = r.company("alice", "Acme").await;
+        let bea = r.person("bob", "Bea", None, None).await;
+        let bobco = r.company("bob", "Bobco").await;
+        r.links
+            .put("alice", ada.id, acme.id, Some("CTO"))
+            .await
+            .expect("link");
+        r.links
+            .put("bob", bea.id, bobco.id, None)
+            .await
+            .expect("link");
+        let want = all_links(&r).await;
+
+        let data = snapshot(&pool).await;
+        assert_eq!(
+            data.person_companies.as_ref().map(Vec::len),
+            Some(2),
+            "format 17 carries them"
+        );
+
+        // Since the backup: one removed, one retitled, one made.
+        r.links
+            .remove("bob", bea.id, bobco.id)
+            .await
+            .expect("remove");
+        r.links
+            .put("alice", ada.id, acme.id, Some("Later"))
+            .await
+            .expect("retitle");
+        r.links
+            .put("alice", abe.id, acme.id, None)
+            .await
+            .expect("later");
+
+        restore(&pool, &data).await;
+        assert_eq!(all_links(&r).await, want);
+    }
+
+    /// SECURITY: an archive is a file someone can edit. A link that ties
+    /// one account's person to another's company does not come back,
+    /// whichever account the link says it is of; nor one whose end the
+    /// archive does not hold. The restore itself goes through.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_restore_leaves_out_a_link_across_accounts(pool: PgPool) {
+        let r = repos(&pool);
+        let ada = r.person("alice", "Ada", None, None).await;
+        let acme = r.company("alice", "Acme").await;
+        let bobco = r.company("bob", "Bobco").await;
+        r.links
+            .put("alice", ada.id, acme.id, None)
+            .await
+            .expect("link");
+        let mut data = snapshot(&pool).await;
+        let honest = data.person_companies.clone().expect("links");
+        let forged = |company: CompanyId, owner: &str| LinkRecord {
+            company_id: company,
+            owner_id: owner.to_string(),
+            ..honest[0].clone()
+        };
+        data.person_companies = Some(vec![
+            forged(bobco.id, "alice"),
+            forged(bobco.id, "bob"),
+            forged(CompanyId(Uuid::new_v4()), "alice"),
+            honest[0].clone(),
+        ]);
+
+        restore(&pool, &data).await;
+        assert_eq!(all_links(&r).await, [(ada.id, acme.id, None)]);
+        assert!(
+            r.links
+                .for_company("bob", bobco.id)
+                .await
+                .expect("read")
+                .is_empty()
+        );
+    }
+
+    /// An archive from before format 17 never held a link. Its restore
+    /// replaces the people, which takes the live links with them: they
+    /// are put back where the person and the company are both there
+    /// afterwards, and nowhere else.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn an_older_archive_keeps_the_live_links_that_still_fit(pool: PgPool) {
+        let r = repos(&pool);
+        let ada = r.person("alice", "Ada", None, None).await;
+        let acme = r.company("alice", "Acme").await;
+
+        // Format 16: companies, and no links.
+        let mut older = snapshot(&pool).await;
+        older.person_companies = None;
+
+        // Since then: Ada is linked, and so is someone made later.
+        let later = r.person("alice", "Later", None, None).await;
+        r.links
+            .put("alice", ada.id, acme.id, Some("CTO"))
+            .await
+            .expect("link");
+        r.links
+            .put("alice", later.id, acme.id, None)
+            .await
+            .expect("link");
+
+        restore(&pool, &older).await;
+        // Ada is in the archive, so her link stays; the other person is
+        // not, and neither is their link.
+        assert_eq!(all_links(&r).await, [(ada.id, acme.id, some("CTO"))]);
+
+        // From before companies too (format 15): the live companies stay,
+        // and so do the links of people the archive brings back.
+        let mut oldest = older.clone();
+        oldest.companies = None;
+        restore(&pool, &oldest).await;
+        assert_eq!(all_links(&r).await, [(ada.id, acme.id, some("CTO"))]);
+
+        // An archive that says "no links" empties them.
+        let mut none = older;
+        none.person_companies = Some(Vec::new());
+        restore(&pool, &none).await;
+        assert!(all_links(&r).await.is_empty());
     }
 }

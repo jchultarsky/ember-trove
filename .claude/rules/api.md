@@ -433,10 +433,10 @@ cargo check && cargo clippy -- -D warnings
 
 - A company is a registry entity like a person: `companies` (migration
   059), `common::company`, `repo/company.rs`, `routes/companies.rs`.
-  This is the core record (owner decision, 2026-11-28). Links to people,
-  relationship labels, a parent company, a logo and account numbers are
-  later slices. **`people.company` is still a free-text line**: nothing
-  here reads or rewrites it (S10b decides what it becomes).
+  This is the core record (owner decision, 2026-11-28). Relationship
+  labels, a parent company, a logo and account numbers are later
+  slices. Links to people, and what the free-text `people.company` line
+  became, are S10b: "People linked to Companies" below.
 - **SECURITY: owner only, no admin bypass** (§14). `CompanyRepo` takes
   the owner as `&str`, never an `Option`; every statement of the trait
   but `list_all` has `owner_id = $n`; the routes pass `&claims.sub`,
@@ -503,6 +503,81 @@ cargo check && cargo clippy -- -D warnings
   leaves the live ones alone, `Some` replaces them
   (`backup::restore_companies`). Anything later that hangs on a company
   (a link to a person) must decide what `None` means for it.
+
+## People linked to Companies (S10b, #373; ONTOLOGY §8.1)
+
+- A link is a row of `person_companies(person_id, company_id, owner_id,
+  title, created_at)` (migration 060), one per pair. The rules are
+  `common::company_link`; the SQL is `repo/company_link.rs`.
+- **SECURITY: both ends are the caller's own, no admin bypass.**
+  `CompanyLinkRepo` takes the owner as `&str` and every statement binds
+  it; the routes pass `&claims.sub`. A foreign person or company is the
+  same 404, in the same words, as a missing one, and the message names
+  no id. **The database enforces "one account"**: each foreign key
+  names its row by `(id, owner_id)`, so no writer (a route, a restore,
+  a backfill) can tie one account's person to another's company. Don't
+  replace them with single-column keys.
+- **A link never rides on `Person`, a membership or a mention.** `Person`
+  is what a membership carries to a sharee after redaction; links have
+  their own answers (`/people/{id}/companies`, `/people/company-links`,
+  `ViewedCompany.people`).
+- **The link replaces the line** (owner decision, 2026-11-29):
+  `replaces_line` says whether a link stands for the person's own
+  company line (the line names that company by `names_company`). Then
+  `put` clears `people.company` and `people.position`, and the position
+  becomes the title unless one was given. A line that names something
+  else stays. `PUT` replaces the title (absent or blank clears it).
+- **Nothing in SQL compares lines.** `name_key` (white space, ASCII
+  case) is the only reader of "the same line"; the repo reads the
+  account's lines and decides in Rust, under the row locks. Don't add a
+  `lower(btrim(company))` to a query or a key column: the Rust and SQL
+  notions of white space differ.
+- **No company is ever made from a line without its owner's request.**
+  `suggestions` is a read (one `REPEATABLE READ` snapshot for its two
+  reads). `link_line` is the one write: it refuses when nobody carries
+  the line (422), and only then creates a company, so a stale click
+  leaves no empty company. A person at `MAX_LINKS_PER_PERSON` is
+  skipped and keeps the line; one who has the link keeps its title.
+- **No typed text in a query string**: the line travels in the POST's
+  body, and a refusal names a field and a limit, never the line or a
+  title.
+- **Lock order** for `put`, `link_line` and the company delete:
+  1. `begin_write`: `lock_timeout`, then the account's purge key and the
+     restore key, both **shared** (a purge deletes people before
+     companies, a restore replaces people first and companies last: the
+     other way round);
+  2. the company's row (`hold_company`, `FOR KEY SHARE`; the delete
+     takes `FOR UPDATE`);
+  3. `lock_people_table`, then the people rows in id order;
+  4. the link rows.
+  A lock not had in time is 409 "try again" (`write_failed`). The merge
+  holds its people and then their link rows, never a company's row.
+  `a_link_to_a_company_being_deleted_finds_none` fails without the hold
+  in step 2 (checked 2026-11-29).
+- **`CompanyRepo::delete` writes people**: each linked person with no
+  line gets the company's name, and their title as the position where
+  they have none; then the company goes and the cascade takes the
+  links. It follows the people write order (rows first, in id order,
+  under READ COMMITTED). `remove` (one link) writes no person.
+- **The merge** (`repo/person_merge.rs`): links are read and held after
+  the memberships; `merge_links` decides; the token holds
+  `links_fingerprint`; a shared company keeps the kept link (a blank
+  title filled); the rest move by `UPDATE … SET person_id`. Over the
+  limit together is `MergeRefusal::TooManyCompanies`. The kept person's
+  blank line is still filled from the other's, even when it names a
+  company the kept person is linked to: it then shows as a suggestion.
+- **Backup format 17**: `person_companies: Option<Vec<LinkRecord>>`,
+  read by `repo::company_link::list_all_on` in the snapshot. Every
+  restore deletes the people, and the cascade empties the links. `Some`
+  replaces them; `None` (before 17) puts the **live** ones back, read
+  before the people are deleted (the Focus rule). Either way only what
+  `company_link::restorable` lets through, against the people and
+  companies **as the database holds them after the restore**: both ends
+  there, both of the link's own account, a pair once.
+- **Purge**: the links go with the account's people (cascade); the
+  sweep test covers `person_companies.owner_id`.
+- Nothing about a link goes to History, a webhook, the activity log,
+  search or the export.
 
 ## Captures (#234)
 

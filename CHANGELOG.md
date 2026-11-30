@@ -6,6 +6,58 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.36.0] - 2026-11-29
+
+### Added
+- **People are linked to Companies** (S10b, #373; ONTOLOGY §8.1).
+  - A person's page has a **Companies** section: link them to one of
+    your companies with their title there, change the title, remove the
+    link. A company's page has a **People** section. The People list
+    shows where each person is.
+  - **Companies** shows **From your People**: the company names you
+    typed on people, each with who carries it. One press links everyone
+    on a line to your company of that name, or makes the company and
+    links them.
+  - Deleting a company says how many people are linked to it, and that
+    they keep its name as text.
+  - A person is linked to any number of your companies, each link with
+    the title they have there. `GET /people/{id}/companies`,
+    `PUT` and `DELETE /people/{id}/companies/{company_id}`,
+    `GET /people/company-links`. A company answers its people
+    (`GET /companies/{id}` → `people`).
+  - **The link replaces the text line.** A link to the company a
+    person's own company line names takes the line off, and their
+    position goes onto the link. A line that names something else stays.
+  - **Suggestions from the lines you typed**: `GET
+    /companies/suggestions` lists each company line your people carry,
+    who carries it, and which of your companies has that name.
+    `POST /companies/link-line` links everyone on a line to one company,
+    an existing one or a new one named as the line. Nothing is ever made
+    from a line without that request.
+  - **Deleting a company gives its name back**: each person linked to it
+    who has no company line gets the company's name as one, and their
+    title there as the position when they have none.
+  - The merge tool moves the other person's links to the one kept, and
+    says so in the plan. Together linked to more than 20 companies, the
+    merge is refused.
+  - The people search finds a person by the name of a company they are
+    linked to.
+  - Backup **format 17** carries the links. A restore of an older
+    archive keeps the live links whose person and company are both
+    there afterwards. Releases before this one refuse a format-17
+    archive.
+  - Account numbers (the other half of the planned slice) are split into
+    a slice of their own.
+
+### Security
+- A link's two ends belong to one account, and the database refuses any
+  other (migration 060: both foreign keys name the row by id and
+  owner), for every writer, a restore included. Both ends are owner
+  only with no admin bypass: another account's person or company
+  answers like a missing one. A link never rides on a membership, so an
+  account a Project is shared with still sees a member's name and role
+  only.
+
 ## [3.35.0] - 2026-11-28
 
 ### Added

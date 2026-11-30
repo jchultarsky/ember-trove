@@ -13,7 +13,9 @@
 //! account's purge key and the restore key. Then both `people` rows, in
 //! id order (`.claude/rules/api.md`: rows first, then the email rule's
 //! advisory lock, which the trigger takes when the kept person is
-//! written); their `node_people` rows; and their `node_mentions` rows.
+//! written); their `node_people` rows; their links to companies
+//! (`person_companies`, S10b: never a company's row); and their
+//! `node_mentions` rows.
 //! Nothing here locks a node: the rows that hang on nodes are moved by
 //! changing `person_id` alone.
 //!
@@ -45,9 +47,10 @@
 use chrono::{DateTime, Utc};
 use common::{
     EmberTroveError,
-    id::{MembershipId, NodeId, PersonId},
+    company_link::{LinkIn, MergedLinks, links_fingerprint, merge_links},
+    id::{CompanyId, MembershipId, NodeId, PersonId},
     person::{ContactPoint, Person},
-    person_merge::{MembershipIn, MergePlan, Planned, fingerprint, plan},
+    person_merge::{MembershipIn, MergePlan, MergeRefusal, Planned, fingerprint, plan},
 };
 use sqlx::{PgConnection, PgPool, types::Json};
 use uuid::Uuid;
@@ -191,17 +194,27 @@ struct Read {
     third_party: Vec<String>,
     kept_on: Vec<MembershipIn>,
     gone_on: Vec<MembershipIn>,
+    /// Each one's links to companies (S10b).
+    kept_links: Vec<LinkIn>,
+    gone_links: Vec<LinkIn>,
 }
 
 impl Read {
-    fn planned(&self) -> Planned {
-        plan(
+    /// The plan, with the refusal for too many company links in it: one
+    /// list, so the preview and the write refuse for the same reasons.
+    fn planned(&self) -> (Planned, MergedLinks) {
+        let mut planned = plan(
             &self.kept,
             &self.gone,
             &self.third_party,
             &self.kept_on,
             &self.gone_on,
-        )
+        );
+        let links = merge_links(&self.kept_links, &self.gone_links);
+        if links.too_many {
+            planned.refusals.push(MergeRefusal::TooManyCompanies);
+        }
+        (planned, links)
     }
 
     /// The token that stands for this plan: a hash of what it was made
@@ -209,16 +222,17 @@ impl Read {
     /// locks, never from the token.
     fn token(&self) -> String {
         use sha2::{Digest, Sha256};
-        hex::encode(Sha256::digest(
-            fingerprint(
-                &self.kept,
-                &self.gone,
-                &self.third_party,
-                &self.kept_on,
-                &self.gone_on,
-            )
-            .as_bytes(),
-        ))
+        let people = fingerprint(
+            &self.kept,
+            &self.gone,
+            &self.third_party,
+            &self.kept_on,
+            &self.gone_on,
+        );
+        // A link added, removed or retitled since the plan was shown
+        // makes it another plan.
+        let links = links_fingerprint(&self.kept_links, &self.gone_links);
+        hex::encode(Sha256::digest(format!("{people}\n{links}").as_bytes()))
     }
 }
 
@@ -287,6 +301,40 @@ async fn read(
         }
     }
 
+    // Their links to companies, after the memberships (module doc). The
+    // company's name is read for the plan; its row is not locked.
+    #[derive(sqlx::FromRow)]
+    struct LinkRow {
+        person_id: Uuid,
+        company_id: Uuid,
+        name: String,
+        title: Option<String>,
+    }
+    let for_update = if lock { " FOR UPDATE OF l" } else { "" };
+    let rows = sqlx::query_as::<_, LinkRow>(&format!(
+        "SELECT l.person_id, l.company_id, c.name, l.title \
+         FROM person_companies l JOIN companies c ON c.id = l.company_id \
+         WHERE l.person_id = ANY($1) AND l.owner_id = $2 \
+         ORDER BY l.person_id, l.company_id{for_update}"
+    ))
+    .bind([kept.0, gone.0])
+    .bind(owner)
+    .fetch_all(&mut *conn)
+    .await?;
+    let (mut kept_links, mut gone_links) = (Vec::new(), Vec::new());
+    for r in rows {
+        let link = LinkIn {
+            company_id: CompanyId(r.company_id),
+            company_name: r.name,
+            title: r.title,
+        };
+        if r.person_id == kept.0 {
+            kept_links.push(link);
+        } else {
+            gone_links.push(link);
+        }
+    }
+
     // The database's own function, the one its rule decides with: the
     // addresses the kept person would gain that someone else lists. The
     // one who goes is not "someone else": they are about to be gone.
@@ -309,6 +357,8 @@ async fn read(
         third_party,
         kept_on,
         gone_on,
+        kept_links,
+        gone_links,
     })
 }
 
@@ -328,7 +378,7 @@ pub(crate) async fn merge_plan(
     let read = read(&mut conn, owner, kept, gone, false)
         .await
         .map_err(MergeError::into_public)?;
-    let planned = read.planned();
+    let (planned, links) = read.planned();
     Ok(MergePlan {
         kept,
         gone,
@@ -341,6 +391,8 @@ pub(crate) async fn merge_plan(
         notes_line: planned.notes_line,
         joined: planned.joined,
         mentioned_in: 0,
+        companies_moved: u32::try_from(links.moved.len()).unwrap_or(u32::MAX),
+        companies_joined: links.joined,
         refusals: planned.refusals,
     })
 }
@@ -397,7 +449,7 @@ async fn merge_once(
     .bind([kept.0, gone.0])
     .execute(&mut *tx)
     .await?;
-    let planned = read.planned();
+    let (planned, links) = read.planned();
     // What was confirmed must be what is true now, under the locks.
     if read.token() != confirm {
         return Err(EmberTroveError::PreconditionFailed(PLAN_CHANGED.to_string()).into());
@@ -427,6 +479,30 @@ async fn merge_once(
         .bind(gone.0)
         .execute(&mut *tx)
         .await?;
+    // Links to companies (S10b). Where both are linked to one company,
+    // the kept person's link takes the title that stands and the other's
+    // goes with them, by the cascade. The rest move: only `person_id`
+    // changes, so no company's row is read or locked.
+    for join in &links.joined {
+        sqlx::query(
+            "UPDATE person_companies SET title = $3 WHERE person_id = $1 AND company_id = $2",
+        )
+        .bind(kept.0)
+        .bind(join.company_id.0)
+        .bind(&join.title)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let moved: Vec<Uuid> = links.moved.iter().map(|c| c.0).collect();
+    sqlx::query(
+        "UPDATE person_companies SET person_id = $1 \
+         WHERE person_id = $2 AND company_id = ANY($3)",
+    )
+    .bind(kept.0)
+    .bind(gone.0)
+    .bind(&moved)
+    .execute(&mut *tx)
+    .await?;
     // Mention rows the same way. Where the kept person is mentioned in
     // the same text already, the other's row is left for the cascade.
     // A body's rows first (they are held already), then a note's.

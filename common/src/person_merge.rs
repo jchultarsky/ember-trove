@@ -74,6 +74,9 @@ pub enum MergeRefusal {
     /// The result is not a person the registry accepts, for the reason
     /// given (the registry's own words).
     Invalid { reason: String },
+    /// Together they are linked to more companies than one person can be
+    /// (S10b).
+    TooManyCompanies,
 }
 
 impl MergeRefusal {
@@ -93,6 +96,10 @@ impl MergeRefusal {
                 "Both have a note on \u{201c}{node_title}\u{201d}, and together they are longer than {MAX_MEMBERSHIP_NOTE} characters. Shorten one first."
             ),
             Self::Invalid { reason } => format!("The merged person can't be saved: {reason}."),
+            Self::TooManyCompanies => format!(
+                "Together they are linked to more than {} companies. Take some off one of them first.",
+                crate::company_link::MAX_LINKS_PER_PERSON
+            ),
         }
     }
 }
@@ -136,6 +143,13 @@ pub struct MergePlan {
     /// How many nodes the reader can open mention the one who goes. Their
     /// mentions become mentions of the kept person; no text is changed.
     pub mentioned_in: u32,
+    /// How many of the other's company links move to the kept person as
+    /// they are (S10b).
+    #[serde(default)]
+    pub companies_moved: u32,
+    /// Companies both are linked to: one link is kept.
+    #[serde(default)]
+    pub companies_joined: Vec<crate::company_link::JoinedLink>,
     #[serde(default)]
     pub refusals: Vec<MergeRefusal>,
     /// To send back with the merge: it says "this is the plan I was
@@ -210,6 +224,23 @@ pub fn plan_lines(plan: &MergePlan) -> Vec<String> {
         if let Some(role) = &join.role_not_kept {
             line.push_str(&format!(
                 " The other\u{2019}s role there, \u{201c}{role}\u{201d}, is not kept."
+            ));
+        }
+        lines.push(line);
+    }
+    if let Some(companies) = counted(plan.companies_moved as usize, "company", "companies") {
+        lines.push(format!(
+            "The other\u{2019}s link to {companies} moves to the kept person."
+        ));
+    }
+    for join in &plan.companies_joined {
+        let mut line = format!(
+            "Both are linked to \u{201c}{}\u{201d}: one link is kept.",
+            join.company_name
+        );
+        if let Some(title) = &join.title_not_kept {
+            line.push_str(&format!(
+                " The other\u{2019}s title there, \u{201c}{title}\u{201d}, is not kept."
             ));
         }
         lines.push(line);
@@ -723,6 +754,8 @@ mod tests {
             moved: planned.moved.len() as u32,
             joined: planned.joined,
             mentioned_in,
+            companies_moved: 0,
+            companies_joined: Vec::new(),
             refusals: planned.refusals,
             token: String::new(),
         }

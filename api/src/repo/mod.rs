@@ -7,6 +7,7 @@ pub mod backup;
 pub mod brief;
 pub mod capture;
 pub mod company;
+pub mod company_link;
 pub mod data_health;
 pub mod edge;
 pub mod editor_pref;
