@@ -264,6 +264,17 @@ pub fn unreadable_here(records: &[AccountRecord], fingerprint: Option<i32>) -> u
         .count()
 }
 
+/// What deleting a company that holds `n` account numbers takes with
+/// it, for the confirmation. `None` when it holds none.
+#[must_use]
+pub fn delete_loss(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some("its account number".to_string()),
+        n => Some(format!("its {n} account numbers")),
+    }
+}
+
 /// "1 account number" / "3 account numbers".
 #[must_use]
 pub fn how_many(n: usize) -> String {
@@ -443,6 +454,9 @@ mod tests {
         assert_eq!(unreadable_here(&records, None), 2);
         assert_eq!(how_many(1), "1 account number");
         assert_eq!(how_many(2), "2 account numbers");
+        assert_eq!(delete_loss(0), None);
+        assert_eq!(delete_loss(1).as_deref(), Some("its account number"));
+        assert_eq!(delete_loss(3).as_deref(), Some("its 3 account numbers"));
     }
 
     #[test]

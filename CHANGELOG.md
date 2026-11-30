@@ -9,8 +9,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ### Added
 - **Account numbers on a Company** (S10c, #376; ONTOLOGY §8.1): a label
   and a number ("Customer no.", "my employee id"), up to 20 a company.
-  This release is the data and the API
-  (`/api/companies/{id}/accounts`); the page follows.
+  A company's page has an **Account numbers** section: add one, show
+  it, copy it, change its label or its number, remove it. A number is
+  hidden until you press Show, and hidden again when you leave. The
+  delete confirmation of a company says how many go with it.
 
 ### Security
 - **Account numbers are encrypted at rest** (ONTOLOGY §14), with a data
