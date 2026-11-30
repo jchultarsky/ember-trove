@@ -45,6 +45,12 @@ pub struct AppState {
     /// Links between People and Companies (S10b, #373). Owner-scoped, no
     /// admin bypass.
     pub company_links: Arc<dyn crate::repo::company_link::CompanyLinkRepo>,
+    /// A company's account numbers (S10c, #376), as ciphertext.
+    /// Owner-scoped, no admin bypass.
+    pub company_accounts: Arc<dyn crate::repo::company_account::CompanyAccountRepo>,
+    /// The key that encrypts fields at rest (S10c). `None` when
+    /// `DATA_KEY` is not set: account numbers are then switched off.
+    pub data_key: Option<Arc<crate::data_key::DataKey>>,
     /// Mentions of people in text (S9). Reads only: the rows are written
     /// by the statements that write the text. Each read is for a reader
     /// in person.

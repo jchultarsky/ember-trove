@@ -152,12 +152,48 @@ fn company_links_warning(data: &BackupData) -> Option<String> {
     })
 }
 
-fn warnings_about(data: &BackupData) -> Vec<String> {
+/// The restore preview's line for an archive that holds companies and no
+/// account numbers (formats 16 and 17): the ones stored since are kept
+/// where their company is still there.
+fn company_accounts_warning(data: &BackupData) -> Option<String> {
+    (data.companies.is_some() && data.company_accounts.is_none()).then(|| {
+        "This backup was made before Companies had account numbers. Account numbers that \
+         are here now stay where their company is in the backup."
+            .to_string()
+    })
+}
+
+/// The restore preview's line about account numbers this installation
+/// can't read (S10c): stored under another data key, or there is no key
+/// here. They are restored all the same, as ciphertext. A count only.
+fn unreadable_accounts_warning(data: &BackupData, key_fingerprint: Option<i32>) -> Option<String> {
+    let n = common::company_account::unreadable_here(
+        data.company_accounts.as_deref().unwrap_or_default(),
+        key_fingerprint,
+    );
+    (n > 0).then(|| {
+        let why = if key_fingerprint.is_some() {
+            "were stored under another data key than this installation's"
+        } else {
+            "are encrypted, and this installation has no data key"
+        };
+        format!(
+            "{} in this backup {why}. They are restored as they are and can't be shown \
+             until the key they were stored under is set here.",
+            common::company_account::how_many(n)
+        )
+    })
+}
+
+/// `key_fingerprint` is this installation's data key's, if it has one.
+fn warnings_about(data: &BackupData, key_fingerprint: Option<i32>) -> Vec<String> {
     let mut warnings = Vec::new();
     warnings.extend(loose_tasks_warning(&data.tasks));
     warnings.extend(shared_emails_warning(&data.people));
     warnings.extend(companies_warning(data));
     warnings.extend(company_links_warning(data));
+    warnings.extend(company_accounts_warning(data));
+    warnings.extend(unreadable_accounts_warning(data, key_fingerprint));
     warnings.extend(restorable_dependencies(data).warning());
     warnings.extend(edge_rules_warning(data));
     warnings.extend(folded_links_warnings(data));
@@ -361,6 +397,9 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
     let companies = repo::company::list_all_on(&mut *conn).await?;
     // Their links to people (S10b).
     let person_companies = repo::company_link::list_all_on(&mut *conn).await?;
+    // Their account numbers (S10c): the ciphertext as stored. The backup
+    // never has the data key and never opens one.
+    let company_accounts = repo::company_account::list_all_on(&mut *conn).await?;
     // Activity (#208): the History record (ONTOLOGY §10).
     let activity = repo::activity::list_all_on(&mut *conn).await?;
     // Format 5 (#281): what a restore onto an empty database used to lose.
@@ -397,6 +436,7 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
         person_aliases,
         companies: Some(companies),
         person_companies: Some(person_companies),
+        company_accounts: Some(company_accounts),
     })
 }
 
@@ -603,7 +643,10 @@ pub async fn preview_restore(
     match extract_data(&archive_bytes) {
         Ok(data) => {
             entity_counts = counts_as_restored(entity_counts, &data.notes, &data.tasks);
-            warnings.extend(warnings_about(&data));
+            warnings.extend(warnings_about(
+                &data,
+                state.data_key.as_deref().map(|k| k.fingerprint()),
+            ));
         }
         Err(e) => {
             tracing::warn!("restore preview couldn't read data.json: {e:?}");
@@ -795,6 +838,15 @@ pub(crate) async fn restore_into(
     let links: Cow<'_, [common::company_link::LinkRecord]> = match &data.person_companies {
         Some(list) => Cow::Borrowed(list),
         None => Cow::Owned(repo::company_link::list_all_on(&mut *conn).await?),
+    };
+
+    // Account numbers (S10c) hang on the companies, and replacing the
+    // companies cascades the live ones away. An archive that carries
+    // them replaces them; an older one never held any, so the live ones
+    // are read here and put back below where their company still is.
+    let accounts: Cow<'_, [common::company_account::AccountRecord]> = match &data.company_accounts {
+        Some(list) => Cow::Borrowed(list),
+        None => Cow::Owned(repo::company_account::list_all_on(&mut *conn).await?),
     };
 
     // Delete all nodes (CASCADE removes edges, notes, tasks, attachments, permissions).
@@ -1392,6 +1444,7 @@ pub(crate) async fn restore_into(
 
     restore_companies(&mut *conn, data).await?;
     restore_company_links(&mut *conn, &links).await?;
+    restore_company_accounts(&mut *conn, &accounts, data.company_accounts.is_some()).await?;
 
     // The archive's files are back under their old keys: keep them out of
     // the deletion queue (the drain also skips any key a row names).
@@ -1470,6 +1523,50 @@ async fn restore_company_links(
             .collect();
     for link in common::company_link::restorable(links, &people, &companies) {
         repo::company_link::insert_restored_on(&mut *conn, &link).await?;
+    }
+    Ok(())
+}
+
+/// Puts the account numbers back (S10c), after the companies. `replace`
+/// is whether the archive carries them: then the live ones go first.
+/// Otherwise the list is the live ones as they were before the restore,
+/// and those whose company was not replaced are still there (the insert
+/// leaves them alone).
+///
+/// Only a number on a company that is there now, of the record's own
+/// account, comes back (`common::company_account::restorable`): the
+/// companies are read from the database as the restore has left it.
+///
+/// SECURITY: the bytes are ciphertext and are stored as they are; nothing
+/// here has or needs the data key. An archive is a file someone can
+/// edit: bytes sealed for another row or account are refused by the key
+/// when they are opened, and a record on another account's company is
+/// left out here and refused by migration 061's foreign key besides.
+async fn restore_company_accounts(
+    conn: &mut sqlx::PgConnection,
+    accounts: &[common::company_account::AccountRecord],
+    replace: bool,
+) -> Result<(), ApiError> {
+    use common::id::CompanyId;
+    if replace {
+        sqlx::query("DELETE FROM company_accounts")
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| ApiError::Internal(format!("delete account numbers failed: {e}")))?;
+    }
+    if accounts.is_empty() {
+        return Ok(());
+    }
+    let companies: std::collections::HashMap<CompanyId, String> =
+        sqlx::query_as::<_, (Uuid, String)>("SELECT id, owner_id FROM companies")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|e| ApiError::Internal(format!("read restored companies failed: {e}")))?
+            .into_iter()
+            .map(|(id, owner)| (CompanyId(id), owner))
+            .collect();
+    for record in common::company_account::restorable(accounts, &companies) {
+        repo::company_account::insert_restored_on(&mut *conn, &record).await?;
     }
     Ok(())
 }
@@ -2030,18 +2127,26 @@ mod tests {
             }
             serde_json::from_value(json).expect("backup data")
         };
-        let said = warnings_about(&data(serde_json::Value::Null));
+        let said = warnings_about(&data(serde_json::Value::Null), None);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].contains("stay as they are"), "{said:?}");
         // S10b: companies and no links is format 16. The links made since
         // are kept where they fit, and the preview says that instead.
-        let said = warnings_about(&data(serde_json::json!([])));
-        assert_eq!(said.len(), 1, "{said:?}");
+        let said = warnings_about(&data(serde_json::json!([])), None);
+        assert_eq!(said.len(), 2, "{said:?}");
         assert!(said[0].contains("linked to Companies"), "{said:?}");
+        assert!(said[1].contains("account numbers"), "{said:?}");
         // Format 17 carries both lists, even empty: nothing is said.
         let mut current = data(serde_json::json!([]));
         current.person_companies = Some(Vec::new());
-        assert!(warnings_about(&current).is_empty());
+        // Formats 16 and 17 hold no account numbers: the preview says the
+        // ones here now are kept.
+        let said = warnings_about(&current, None);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("account numbers"), "{said:?}");
+        // Format 18 carries all three lists, even empty: nothing is said.
+        current.company_accounts = Some(Vec::new());
+        assert!(warnings_about(&current, None).is_empty());
     }
 
     /// S8a (§7.1): an archive may hold people who share an address, from
@@ -2062,6 +2167,7 @@ mod tests {
                 "nodes": [], "edges": [], "tags": [], "notes": [],
                 "tasks": [], "attachments": [], "people": people,
                 "companies": [], "person_companies": [],
+                "company_accounts": [],
             }))
             .expect("backup data")
         };
@@ -2071,9 +2177,9 @@ mod tests {
             person(2, "b", "Bea", &["ada@example.com"]),
         ]);
         assert!(
-            warnings_about(&apart).is_empty(),
+            warnings_about(&apart, None).is_empty(),
             "{:?}",
-            warnings_about(&apart)
+            warnings_about(&apart, None)
         );
         // Two of one account do: the preview, as a whole, says so.
         let pair = data(vec![
@@ -2081,7 +2187,7 @@ mod tests {
             person(2, "a", "A. L.", &[" ADA@example.com"]),
             person(3, "a", "Charles", &["cb@example.com"]),
         ]);
-        let said = warnings_about(&pair);
+        let said = warnings_about(&pair, None);
         assert_eq!(
             said,
             vec![
@@ -2343,5 +2449,53 @@ mod tests {
                 && two.contains("they are off until their owner"),
             "{two}"
         );
+    }
+
+    /// S10c: the preview says how many of an archive's account numbers
+    /// this installation can't read, and why. SECURITY: a count only: no
+    /// label, no bytes, no company.
+    #[test]
+    fn the_preview_counts_account_numbers_another_key_holds() {
+        let account = |n: u128, fingerprint: i32| {
+            serde_json::json!({
+                "id": Uuid::from_u128(n), "company_id": Uuid::from_u128(1),
+                "owner_id": "ann", "label": "Customer no. SECRET-LABEL",
+                "number": "ab".repeat(40), "key_fingerprint": fingerprint,
+                "created_at": "2026-11-29T00:00:00Z", "updated_at": "2026-11-29T00:00:00Z",
+            })
+        };
+        let data: BackupData = serde_json::from_value(serde_json::json!({
+            "nodes": [], "edges": [], "tags": [], "notes": [], "tasks": [],
+            "attachments": [], "companies": [], "person_companies": [],
+            "company_accounts": [account(1, 7), account(2, 7), account(3, 8)],
+        }))
+        .expect("backup data");
+        // This installation's key made two of the three.
+        let said = warnings_about(&data, Some(7));
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with("1 account number in this backup"),
+            "{said:?}"
+        );
+        assert!(said[0].contains("another data key"), "{said:?}");
+        // No key here: none can be read.
+        let said = warnings_about(&data, None);
+        assert!(
+            said[0].starts_with("3 account numbers in this backup"),
+            "{said:?}"
+        );
+        assert!(said[0].contains("no data key"), "{said:?}");
+        for line in &said {
+            assert!(
+                !line.contains("SECRET-LABEL") && !line.contains("abab"),
+                "{line}"
+            );
+        }
+        // The key that made them all: nothing to say.
+        let mut same = data;
+        for a in same.company_accounts.iter_mut().flatten() {
+            a.key_fingerprint = 7;
+        }
+        assert!(warnings_about(&same, Some(7)).is_empty());
     }
 }

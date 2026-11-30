@@ -333,6 +333,10 @@ AWS_SECRET_ACCESS_KEY=<iam-secret-access-key>
 
 # Cookie encryption — generate with: openssl rand -hex 64
 COOKIE_KEY=<128-hex-chars>
+
+# Data key (account numbers, encrypted at rest) — openssl rand -hex 32
+# Optional; keep a copy off the server.
+DATA_KEY=<64-hex-chars>
 ```
 
 ---
@@ -599,6 +603,7 @@ All API configuration is set via environment variables in `deploy/.env.prod` and
 | `DATABASE_URL` | Always | PostgreSQL connection string (set in compose, not env file) |
 | `POSTGRES_PASSWORD` | Always | PostgreSQL password |
 | `COOKIE_KEY` | Always | 128 hex chars (64 bytes) for cookie encryption |
+| `DATA_KEY` | No | 64 hex chars (32 bytes) that encrypt account numbers at rest. Unset: the feature is off. Keep a copy off the server |
 | `COOKIE_SECURE` | No | Cookies are `Secure` by default; leave it unset in production. `false` is for local HTTP development only |
 | `FRONTEND_URL` | Always | Browser-facing URL of the UI |
 | `API_EXTERNAL_URL` | Always | Browser-facing URL of the API |

@@ -256,6 +256,7 @@ All API configuration is provided via environment variables.
 |----------|----------|-------------|
 | `DATABASE_URL` | Always | PostgreSQL connection string |
 | `COOKIE_KEY` | Always | 128 hex chars (64 bytes) for cookie encryption; must be a real random key (rejected if weak/all-identical) — `openssl rand -hex 64` |
+| `DATA_KEY` | No | 64 hex chars (32 bytes) that encrypt companies' account numbers at rest — `openssl rand -hex 32`. Unset: account numbers are switched off (nothing is stored unencrypted instead). A value that is set and malformed stops startup. **Keep a copy elsewhere**: backups hold the numbers encrypted and restore them only where the same key is set. Never reuse `COOKIE_KEY` |
 | `COOKIE_SECURE` | No | Cookies are `Secure` (HTTPS only) by default. Set `false` only for local HTTP development; the dev `docker-compose.yml` does |
 | `FRONTEND_URL` | Always | Browser-facing URL of the UI |
 | `API_EXTERNAL_URL` | Always | Browser-facing URL of the API |

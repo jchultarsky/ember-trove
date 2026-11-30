@@ -29,6 +29,10 @@ PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v1.57.0-noble"
 # never issues cookies; config just validates the key's shape.
 export COOKIE_KEY="${COOKIE_KEY:-$(python3 -c "print(('e2e0'*16)+('0123456789abcdef'*4))")}"
 
+# The data key (account numbers). Throwaway, deterministic, NOT a secret:
+# the suite needs the feature on.
+export DATA_KEY="${DATA_KEY:-$(python3 -c "print('0123456789abcdef'*4)")}"
+
 E2E_PROJECT="${E2E_PROJECT:-ember-e2e}"
 E2E_PORT="${E2E_PORT:-8003}"
 # Both go into a compose file and a URL: take nothing but a plain name and a

@@ -66,6 +66,9 @@ hmac         = "0.13"
 rand         = "0.9"
 sha2         = "0.11"
 base64       = { version = "0.23", features = ["alloc"] }
+# Field encryption at rest (api/src/data_key.rs). Already in the tree as
+# the TLS and JWT provider: a direct dependency, not a new one.
+aws-lc-rs    = "1"
 
 # Common domain types
 uuid   = { version = "1", features = ["v4", "serde"] }
