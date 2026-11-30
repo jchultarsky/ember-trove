@@ -46,6 +46,7 @@ pub mod data_health;
 pub mod edge;
 pub mod editor_pref;
 pub mod error;
+pub mod event;
 pub mod favorite;
 pub mod form_draft;
 pub mod graph;

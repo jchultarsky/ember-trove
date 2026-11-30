@@ -1105,6 +1105,15 @@ impl crate::repo::capture::CaptureRepo for StubCaptureRepo {
                     },
                 }
             }
+            Destination::Event(input) => {
+                assert!(
+                    input
+                        .node_id
+                        .is_none_or(|n| matches!(n.0.as_u128(), AZ_MY_PROJECT | AZ_MY_AREA)),
+                    "an event's node was not checked"
+                );
+                Made::Event(stored_event(Uuid::new_v4(), owner, &input))
+            }
         })
     }
 }
@@ -2445,6 +2454,7 @@ fn test_state() -> AppState {
         company_links: Arc::new(StubCompanyLinkRepo),
         company_accounts: Arc::new(StubCompanyAccountRepo::default()),
         data_key: Some(Arc::new(account_key(ACCOUNT_KEY_A))),
+        events: Arc::new(StubEventRepo::default()),
         mentions: Arc::new(StubMentionRepo),
         briefs: Arc::new(StubBriefRepo),
         focus: Arc::new(StubFocusRepo),
@@ -10328,4 +10338,908 @@ async fn an_account_numbers_fields_are_checked_before_anything_is_looked_up() {
         assert!(!mine.2.to_string().contains("999"), "{}", mine.2);
     }
     assert!(app.repo.rows.lock().unwrap().is_empty());
+}
+
+// ── Events (S11a, #379) ───────────────────────────────────────────────────────
+
+fn stored_event(id: Uuid, owner: &str, input: &common::event::EventInput) -> common::event::Event {
+    let now = chrono::Utc::now();
+    common::event::Event {
+        id: common::id::EventId(id),
+        owner_id: owner.to_string(),
+        node_id: input.node_id,
+        title: input.title.clone(),
+        on_day: input.on_day,
+        at_time: input.at_time,
+        label: input.label.clone(),
+        body: input.body.clone(),
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// Events in memory, with the Postgres repo's own rules: a write lands
+/// only on a row that is as the route's check saw it. It records whom
+/// each list was asked for.
+#[derive(Default)]
+struct StubEventRepo {
+    rows: std::sync::Mutex<Vec<common::event::Event>>,
+    asked_for: std::sync::Mutex<Vec<String>>,
+    /// (event, person, the account whose person it is).
+    named: std::sync::Mutex<Vec<(common::id::EventId, common::id::PersonId, String)>>,
+}
+
+impl StubEventRepo {
+    /// `owner`'s own people on `event`, as the Postgres repo answers
+    /// them: nobody else's rows.
+    fn people(&self, event: common::id::EventId, owner: &str) -> Vec<common::event::EventPerson> {
+        self.named
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(e, _, o)| *e == event && o == owner)
+            .map(|(_, p, _)| common::event::EventPerson {
+                person_id: *p,
+                display_name: format!("person {}", p.0.as_u128()),
+            })
+            .collect()
+    }
+
+    fn as_seen(e: &common::event::Event, seen: crate::repo::event::Seen<'_>) -> bool {
+        e.node_id == seen.node
+            && seen
+                .private_to
+                .is_none_or(|owner| e.node_id.is_none() && e.owner_id == owner)
+    }
+}
+
+#[async_trait]
+impl crate::repo::event::EventRepo for StubEventRepo {
+    async fn get(
+        &self,
+        id: common::id::EventId,
+    ) -> Result<crate::repo::event::StoredEvent, EmberTroveError> {
+        let event = self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e.id == id)
+            .cloned()
+            .ok_or_else(|| EmberTroveError::NotFound("event not found".to_string()))?;
+        let node = match event.node_id {
+            Some(n) => Some(StubNodeRepo.get(n).await?),
+            None => None,
+        };
+        Ok(crate::repo::event::StoredEvent {
+            event,
+            node_owner: node.as_ref().map(|n| n.owner_id.clone()),
+            node_title: node.map(|n| n.title),
+        })
+    }
+    async fn node_facts(
+        &self,
+        node: NodeId,
+    ) -> Result<crate::repo::event::NodeFacts, EmberTroveError> {
+        let node = StubNodeRepo.get(node).await?;
+        Ok(crate::repo::event::NodeFacts {
+            owner: node.owner_id,
+            kind: node.node_type,
+            title: node.title,
+        })
+    }
+    async fn list(
+        &self,
+        subject: &str,
+        from: chrono::NaiveDate,
+        to: chrono::NaiveDate,
+    ) -> Result<common::event::EventList, EmberTroveError> {
+        self.asked_for.lock().unwrap().push(subject.to_string());
+        let grants = authz_permissions();
+        let events = self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| (from..=to).contains(&e.on_day))
+            .filter(|e| match e.node_id {
+                None => e.owner_id == subject,
+                Some(n) => grants
+                    .iter()
+                    .any(|p| p.node_id == n && p.subject_id == subject),
+            })
+            .map(|e| common::event::ListedEvent {
+                event: e.clone(),
+                node_title: None,
+                may_edit: true,
+                people: self.people(e.id, subject),
+            })
+            .collect();
+        Ok(common::event::EventList {
+            events,
+            more: false,
+            may_add: true,
+        })
+    }
+    async fn list_for_node(
+        &self,
+        node: NodeId,
+        subject: &str,
+        edits_all: bool,
+    ) -> Result<common::event::EventList, EmberTroveError> {
+        self.asked_for.lock().unwrap().push(subject.to_string());
+        let edits = edits_all
+            || authz_permissions().iter().any(|p| {
+                p.node_id == node && p.subject_id == subject && p.role != PermissionRole::Viewer
+            });
+        let events = self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.node_id == Some(node))
+            .map(|e| common::event::ListedEvent {
+                event: e.clone(),
+                node_title: None,
+                may_edit: edits,
+                people: self.people(e.id, subject),
+            })
+            .collect();
+        let kind = StubNodeRepo.get(node).await?.node_type;
+        Ok(common::event::EventList {
+            events,
+            more: false,
+            may_add: edits && common::event::kind_holds_events(&kind),
+        })
+    }
+    async fn create(
+        &self,
+        owner: &str,
+        input: &common::event::EventInput,
+    ) -> Result<common::event::Event, EmberTroveError> {
+        let event = stored_event(Uuid::new_v4(), owner, input);
+        self.rows.lock().unwrap().push(event.clone());
+        Ok(event)
+    }
+    async fn update(
+        &self,
+        id: common::id::EventId,
+        seen: crate::repo::event::Seen<'_>,
+        input: &common::event::EventInput,
+        expected: chrono::DateTime<chrono::Utc>,
+    ) -> Result<common::event::Event, EmberTroveError> {
+        let mut rows = self.rows.lock().unwrap();
+        let Some(row) = rows.iter_mut().find(|e| e.id == id) else {
+            return Err(EmberTroveError::NotFound("event not found".to_string()));
+        };
+        if row.updated_at != expected || !Self::as_seen(row, seen) {
+            return Err(EmberTroveError::PreconditionFailed("changed".to_string()));
+        }
+        *row = common::event::Event {
+            created_at: row.created_at,
+            updated_at: row.updated_at + chrono::Duration::microseconds(1),
+            ..stored_event(id.0, &row.owner_id, input)
+        };
+        Ok(row.clone())
+    }
+    async fn delete(
+        &self,
+        id: common::id::EventId,
+        seen: crate::repo::event::Seen<'_>,
+    ) -> Result<(), EmberTroveError> {
+        let mut rows = self.rows.lock().unwrap();
+        let before = rows.len();
+        rows.retain(|e| !(e.id == id && Self::as_seen(e, seen)));
+        if rows.len() == before {
+            return Err(EmberTroveError::NotFound("event not found".to_string()));
+        }
+        Ok(())
+    }
+    /// The backup's read. No route may reach it.
+    async fn list_all(&self) -> Result<Vec<common::event::Event>, EmberTroveError> {
+        unimplemented!("a route asked for every account's events")
+    }
+    async fn people_of(
+        &self,
+        event: common::id::EventId,
+        owner: &str,
+    ) -> Result<Vec<common::event::EventPerson>, EmberTroveError> {
+        Ok(self.people(event, owner))
+    }
+    /// In this world a person's id says whose it is: `EV_MY_PERSON` and
+    /// `EV_MY_OTHER_PERSON` are test-sub's, `EV_THEIR_PERSON` someone
+    /// else's. Any other id is nobody's.
+    async fn add_person(
+        &self,
+        event: common::id::EventId,
+        person: common::id::PersonId,
+        owner: &str,
+    ) -> Result<Vec<common::event::EventPerson>, EmberTroveError> {
+        assert!(
+            self.rows.lock().unwrap().iter().any(|e| e.id == event),
+            "a person was named on an event the route never reached"
+        );
+        let theirs = match person.0.as_u128() {
+            EV_MY_PERSON | EV_MY_OTHER_PERSON => "test-sub",
+            EV_THEIR_PERSON => "someone-else",
+            _ => "",
+        };
+        if theirs != owner {
+            return Err(EmberTroveError::NotFound("person not found".to_string()));
+        }
+        let mut named = self.named.lock().unwrap();
+        if !named.iter().any(|(e, p, _)| *e == event && *p == person) {
+            named.push((event, person, owner.to_string()));
+        }
+        drop(named);
+        Ok(self.people(event, owner))
+    }
+    async fn remove_person(
+        &self,
+        event: common::id::EventId,
+        person: common::id::PersonId,
+        owner: &str,
+    ) -> Result<Vec<common::event::EventPerson>, EmberTroveError> {
+        let mut named = self.named.lock().unwrap();
+        let before = named.len();
+        named.retain(|(e, p, o)| !(*e == event && *p == person && o == owner));
+        if named.len() == before {
+            return Err(EmberTroveError::NotFound("person not found".to_string()));
+        }
+        drop(named);
+        Ok(self.people(event, owner))
+    }
+}
+
+const EV_MY_PERSON: u128 = 0xe7_0a01;
+const EV_MY_OTHER_PERSON: u128 = 0xe7_0a02;
+const EV_THEIR_PERSON: u128 = 0xe7_0b01;
+
+fn event_person_path(event: u128, person: u128) -> String {
+    format!(
+        "/events/{}/people/{}",
+        Uuid::from_u128(event),
+        Uuid::from_u128(person)
+    )
+}
+
+fn name_person(event: u128, person: u128) -> Request<Body> {
+    Request::put(event_person_path(event, person))
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn unname_person(event: u128, person: u128) -> Request<Body> {
+    Request::delete(event_person_path(event, person))
+        .body(Body::empty())
+        .unwrap()
+}
+
+/// SECURITY (owner decision, 2026-11-30): the People an event names are
+/// shown only to the account whose people they are. Two readers of one
+/// shared event each name their own and are answered their own, on
+/// every route that answers an event; and nobody names a person who is
+/// not theirs, or on an event they can't see.
+#[tokio::test]
+async fn an_events_people_are_each_readers_own_and_shown_to_nobody_else() {
+    let app = EventsApp::new();
+    // Someone else's event on a Project the caller edits.
+    app.seed(EV, "someone-else", Some(AZ_SHARED_PROJECT));
+    // The node's owner. This world's grants hold no row for them, so
+    // they come as an admin: the rights are not what is under test, and
+    // their people are still only their own.
+    let other = common::auth::AuthClaims {
+        sub: "someone-else".to_string(),
+        ..admin_claims()
+    };
+
+    // Each names their own person on it.
+    let (status, body) = app.call(fake_claims(), name_person(EV, EV_MY_PERSON)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    let (status, _) = app
+        .call(other.clone(), name_person(EV, EV_THEIR_PERSON))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    // Named twice: once.
+    let (_, body) = app.call(fake_claims(), name_person(EV, EV_MY_PERSON)).await;
+    assert_eq!(body.as_array().unwrap().len(), 1);
+
+    let mine = Uuid::from_u128(EV_MY_PERSON).to_string();
+    let theirs = Uuid::from_u128(EV_THEIR_PERSON).to_string();
+    let ids = |listed: &serde_json::Value| -> Vec<String> {
+        listed["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["person_id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let node_list = |who: common::auth::AuthClaims| {
+        let app = &app;
+        async move {
+            let req = Request::get(format!("/nodes/{}/events", az_node(AZ_SHARED_PROJECT).0))
+                .body(Body::empty())
+                .unwrap();
+            app.call(who, req).await.1["events"][0].clone()
+        }
+    };
+    let window = || {
+        Request::get("/events?from=2026-12-01&to=2026-12-31")
+            .body(Body::empty())
+            .unwrap()
+    };
+    // The caller: their own, on the event, its node's list and their calendar.
+    assert_eq!(
+        ids(&app.call(fake_claims(), event_get(EV)).await.1),
+        [mine.as_str()]
+    );
+    assert_eq!(ids(&node_list(fake_claims()).await), [mine.as_str()]);
+    assert_eq!(
+        ids(&app.call(fake_claims(), window()).await.1["events"][0]),
+        [mine.as_str()]
+    );
+    // The other reader: theirs, and never the caller's.
+    assert_eq!(
+        ids(&app.call(other.clone(), event_get(EV)).await.1),
+        [theirs.as_str()]
+    );
+    // An admin reads the node and its events, and nobody's people.
+    assert!(ids(&app.call(another_admin(), event_get(EV)).await.1).is_empty());
+    assert!(ids(&node_list(another_admin()).await).is_empty());
+    // A save answers the saver's own people too.
+    let stored = app.stored(EV).unwrap();
+    let (status, body) = app
+        .put(fake_claims(), &stored, Some(AZ_SHARED_PROJECT))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(ids(&body), [mine.as_str()]);
+
+    // Someone else's person, and one that doesn't exist: one answer.
+    let foreign = app
+        .call(fake_claims(), name_person(EV, EV_THEIR_PERSON))
+        .await;
+    let missing = app.call(fake_claims(), name_person(EV, EV_MISSING)).await;
+    assert_eq!(foreign.0, StatusCode::NOT_FOUND);
+    assert_eq!(foreign, missing);
+    // Nor can the caller take the other reader's person off: to them
+    // there is no such person there.
+    let taken = app
+        .call(fake_claims(), unname_person(EV, EV_THEIR_PERSON))
+        .await;
+    assert_eq!(taken, missing);
+    assert_eq!(
+        ids(&app.call(other, event_get(EV)).await.1),
+        [theirs.as_str()]
+    );
+
+    // The caller's own comes off.
+    let (status, body) = app
+        .call(fake_claims(), unname_person(EV, EV_MY_PERSON))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!([]));
+    let again = app
+        .call(fake_claims(), unname_person(EV, EV_MY_PERSON))
+        .await;
+    assert_eq!(again.0, StatusCode::NOT_FOUND);
+}
+
+/// Naming a person needs only sight of the event (a viewer names their
+/// own people, for themself), and an event the caller can't see is a
+/// missing event before any person is looked at.
+#[tokio::test]
+async fn a_person_is_named_only_on_an_event_the_caller_can_see() {
+    let app = EventsApp::new();
+    app.seed(1, "someone-else", Some(AZ_VIEW_PROJECT));
+    app.seed(2, "someone-else", Some(AZ_FOREIGN_NODE));
+    app.seed(3, "someone-else", None);
+
+    // A viewer of its node.
+    let (status, body) = app.call(fake_claims(), name_person(1, EV_MY_PERSON)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Hidden, private to someone else, missing: the event's own 404,
+    // whoever the person is. The stub panics if the repo is reached.
+    let gone = app.call(fake_claims(), event_get(EV_MISSING)).await;
+    for event in [2, 3, EV_MISSING] {
+        for person in [EV_MY_PERSON, EV_THEIR_PERSON] {
+            assert_eq!(
+                app.call(fake_claims(), name_person(event, person)).await,
+                gone
+            );
+            assert_eq!(
+                app.call(fake_claims(), unname_person(event, person)).await,
+                gone
+            );
+        }
+        // An admin too, on someone's private event.
+        if event == 3 {
+            assert_eq!(
+                app.call(another_admin(), name_person(3, EV_MY_PERSON))
+                    .await,
+                gone
+            );
+        }
+    }
+    assert_eq!(app.repo.named.lock().unwrap().len(), 1);
+}
+
+/// One installation across several requests: the events stay.
+struct EventsApp {
+    state: AppState,
+    repo: Arc<StubEventRepo>,
+}
+
+impl EventsApp {
+    fn new() -> Self {
+        let repo = Arc::new(StubEventRepo::default());
+        let state = AppState {
+            events: repo.clone(),
+            ..test_state()
+        };
+        Self { state, repo }
+    }
+
+    async fn call(
+        &self,
+        claims: common::auth::AuthClaims,
+        req: Request<Body>,
+    ) -> (StatusCode, serde_json::Value) {
+        let resp = Router::new()
+            .nest("/events", crate::routes::events::router())
+            .nest("/nodes", crate::routes::nodes::router())
+            .layer(axum::Extension(claims))
+            .with_state(self.state.clone())
+            .oneshot(req)
+            .await
+            .unwrap();
+        let status = resp.status();
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&body).unwrap_or_default())
+    }
+
+    /// An event put straight into the store: `owner` made it, on `node`.
+    fn seed(&self, id: u128, owner: &str, node: Option<u128>) -> common::event::Event {
+        let event = stored_event(
+            Uuid::from_u128(id),
+            owner,
+            &common::event::EventInput {
+                node_id: node.map(az_node),
+                ..event_input("Seeded")
+            },
+        );
+        self.repo.rows.lock().unwrap().push(event.clone());
+        event
+    }
+
+    fn stored(&self, id: u128) -> Option<common::event::Event> {
+        self.repo
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e.id.0 == Uuid::from_u128(id))
+            .cloned()
+    }
+
+    /// `PUT` of `event` with its title changed and its node set to `node`.
+    async fn put(
+        &self,
+        claims: common::auth::AuthClaims,
+        event: &common::event::Event,
+        node: Option<u128>,
+    ) -> (StatusCode, serde_json::Value) {
+        self.call(
+            claims,
+            json_req(
+                "PUT",
+                &event_path(event.id.0.as_u128()),
+                serde_json::json!({
+                    "title": "Changed",
+                    "on_day": "2026-12-24",
+                    "node_id": node.map(Uuid::from_u128),
+                    "expected_updated_at": event.updated_at,
+                }),
+            ),
+        )
+        .await
+    }
+}
+
+fn event_input(title: &str) -> common::event::EventInput {
+    common::event::EventInput {
+        title: title.to_string(),
+        on_day: chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+        at_time: None,
+        label: None,
+        body: None,
+        node_id: None,
+    }
+}
+
+fn event_path(id: u128) -> String {
+    format!("/events/{}", Uuid::from_u128(id))
+}
+
+fn event_get(id: u128) -> Request<Body> {
+    Request::get(event_path(id)).body(Body::empty()).unwrap()
+}
+
+fn event_delete(id: u128) -> Request<Body> {
+    Request::delete(event_path(id)).body(Body::empty()).unwrap()
+}
+
+const EV: u128 = 0xe7_0001;
+const EV_MISSING: u128 = 0xe7_dead;
+
+#[tokio::test]
+async fn the_event_routes_are_registered() {
+    let id = Uuid::from_u128(EV);
+    assert_route_registered("GET", "/events?from=2026-12-01&to=2026-12-31").await;
+    assert_route_registered("POST", "/events").await;
+    for method in ["GET", "PUT", "DELETE"] {
+        assert_route_registered(method, &format!("/events/{id}")).await;
+    }
+    for method in ["PUT", "DELETE"] {
+        assert_route_registered(method, &format!("/events/{id}/people/{id}")).await;
+    }
+    assert_route_registered(
+        "GET",
+        &format!("/nodes/{}/events", az_node(AZ_MY_PROJECT).0),
+    )
+    .await;
+}
+
+/// SECURITY: an event on no node is its author's alone. To anyone else,
+/// an admin included, every route answers exactly as for an id that
+/// doesn't exist, and nothing is written.
+#[tokio::test]
+async fn a_private_event_reads_as_missing_to_everyone_but_its_author_an_admin_too() {
+    let app = EventsApp::new();
+    let mine = app.seed(EV, "test-sub", None);
+
+    let (status, body) = app.call(fake_claims(), event_get(EV)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["may_edit"], true);
+    assert_eq!(body["title"], "Seeded");
+
+    for other in [a_stranger(), another_admin()] {
+        let gone = app.call(other.clone(), event_get(EV_MISSING)).await;
+        assert_eq!(gone.0, StatusCode::NOT_FOUND);
+        assert_eq!(app.call(other.clone(), event_get(EV)).await, gone);
+        assert_eq!(app.put(other.clone(), &mine, None).await, gone);
+        assert_eq!(app.call(other.clone(), event_delete(EV)).await, gone);
+        // Nor by putting it on a node of theirs.
+        assert_eq!(app.put(other, &mine, Some(AZ_MY_PROJECT)).await, gone);
+    }
+    assert_eq!(app.stored(EV), Some(mine.clone()), "nothing was written");
+
+    // Its author changes and deletes it.
+    let (status, body) = app.put(fake_claims(), &mine, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["title"], "Changed");
+    let (status, _) = app.call(fake_claims(), event_delete(EV)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(app.stored(EV), None);
+}
+
+/// An event on a node follows the node, whoever made it: a viewer reads
+/// it, an editor changes it, an admin too, and to someone with no grant
+/// it is a missing id.
+#[tokio::test]
+async fn an_event_on_a_node_follows_the_nodes_rights_not_its_authors() {
+    let app = EventsApp::new();
+    let on_shared = app.seed(1, "someone-else", Some(AZ_SHARED_PROJECT));
+    let on_viewed = app.seed(2, "someone-else", Some(AZ_VIEW_PROJECT));
+    let on_foreign = app.seed(3, "someone-else", Some(AZ_FOREIGN_NODE));
+    // The caller made this one, on a node they no longer hold a grant on.
+    let my_old = app.seed(4, "test-sub", Some(AZ_FOREIGN_NODE));
+
+    // An editor of its node: reads and changes someone else's event.
+    let (status, body) = app.call(fake_claims(), event_get(1)).await;
+    assert_eq!((status, &body["may_edit"]), (StatusCode::OK, &true.into()));
+    let (status, body) = app
+        .put(fake_claims(), &on_shared, Some(AZ_SHARED_PROJECT))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A viewer: reads, and is told plainly they may not write.
+    let (status, body) = app.call(fake_claims(), event_get(2)).await;
+    assert_eq!((status, &body["may_edit"]), (StatusCode::OK, &false.into()));
+    let refused = app
+        .put(fake_claims(), &on_viewed, Some(AZ_VIEW_PROJECT))
+        .await;
+    assert_eq!(refused.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.call(fake_claims(), event_delete(2)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(app.stored(2), Some(on_viewed));
+
+    // No grant: a missing id, on every route. Being its author is no way in.
+    let gone = app.call(fake_claims(), event_get(EV_MISSING)).await;
+    for (id, event) in [(3, &on_foreign), (4, &my_old)] {
+        assert_eq!(app.call(fake_claims(), event_get(id)).await, gone);
+        assert_eq!(
+            app.put(fake_claims(), event, Some(AZ_MY_PROJECT)).await,
+            gone
+        );
+        assert_eq!(app.put(fake_claims(), event, None).await, gone);
+        assert_eq!(app.call(fake_claims(), event_delete(id)).await, gone);
+        assert_eq!(app.stored(id).as_ref(), Some(event));
+    }
+
+    // An admin reads every node, and so its events.
+    let (status, body) = app.call(another_admin(), event_get(3)).await;
+    assert_eq!((status, &body["may_edit"]), (StatusCode::OK, &true.into()));
+}
+
+/// A new event goes on a Project or an Area the caller edits, or on no
+/// node. Rights come before the kind, and a bad field before both.
+#[tokio::test]
+async fn an_event_is_made_only_where_the_caller_edits_and_only_on_a_project_or_area() {
+    let app = EventsApp::new();
+    let post = |node: Option<u128>, title: &str| {
+        json_req(
+            "POST",
+            "/events",
+            serde_json::json!({
+                "title": title, "on_day": "2026-12-01", "at_time": "14:30:59",
+                "label": " milestone ", "node_id": node.map(Uuid::from_u128),
+            }),
+        )
+    };
+
+    for node in [None, Some(AZ_MY_PROJECT), Some(AZ_MY_AREA)] {
+        let (status, body) = app.call(fake_claims(), post(node, " Launch ")).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["title"], "Launch");
+        assert_eq!(body["at_time"], "14:30:00");
+        assert_eq!(body["label"], "milestone");
+        assert_eq!(body["owner_id"], "test-sub");
+        assert_eq!(body["may_edit"], true);
+    }
+    let made = app.repo.rows.lock().unwrap().len();
+
+    // The wrong kind, on a node the caller owns.
+    let (status, body) = app
+        .call(fake_claims(), post(Some(AZ_MY_ARTICLE), "x"))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"], common::event::WRONG_KIND);
+
+    // A node they only view, one they hold nothing on, and none at all:
+    // one answer, and not the kind's.
+    let viewed = app
+        .call(fake_claims(), post(Some(AZ_VIEW_PROJECT), "x"))
+        .await;
+    assert_eq!(viewed.0, StatusCode::FORBIDDEN);
+    let foreign = app
+        .call(fake_claims(), post(Some(AZ_FOREIGN_NODE), "x"))
+        .await;
+    let missing = app.call(fake_claims(), post(Some(AZ_MISSING), "x")).await;
+    assert_eq!(foreign.0, StatusCode::FORBIDDEN);
+    assert_eq!(foreign, missing);
+
+    // A field is refused before any node is looked at, in the same words.
+    let own = app
+        .call(fake_claims(), post(Some(AZ_MY_PROJECT), " "))
+        .await;
+    let theirs = app
+        .call(fake_claims(), post(Some(AZ_FOREIGN_NODE), " "))
+        .await;
+    assert_eq!(own.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(own, theirs);
+
+    assert_eq!(app.repo.rows.lock().unwrap().len(), made);
+}
+
+/// SECURITY: an editor of a shared node must not keep one of its events
+/// after the share ends. The two ways out (onto a node of another
+/// account, and off the node) are the owner's; a move inside the
+/// owner's account is any editor's.
+#[tokio::test]
+async fn no_move_takes_an_event_out_of_a_shared_node_but_its_owners() {
+    let app = EventsApp::new();
+    // The caller's own event, on someone else's Project they edit.
+    let shared = app.seed(EV, "test-sub", Some(AZ_SHARED_PROJECT));
+
+    for (to, why) in [
+        (Some(AZ_MY_PROJECT), common::event::NOT_YOURS_TO_MOVE),
+        (
+            Some(AZ_THIRD_PARTY_PROJECT),
+            common::event::NOT_YOURS_TO_MOVE,
+        ),
+        (None, common::event::NOT_YOURS_TO_DETACH),
+    ] {
+        let (status, body) = app.put(fake_claims(), &shared, to).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{to:?}: {body}");
+        assert_eq!(body["error"], why);
+        assert_eq!(app.stored(EV), Some(shared.clone()), "{to:?}");
+    }
+    // A destination they can't edit is refused as any node write is,
+    // before the move rule says anything.
+    let (status, body) = app.put(fake_claims(), &shared, Some(AZ_VIEW_PROJECT)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_ne!(body["error"], common::event::NOT_YOURS_TO_MOVE);
+    // The wrong kind of destination, which they own.
+    let (status, _) = app.put(fake_claims(), &shared, Some(AZ_MY_ARTICLE)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(app.stored(EV), Some(shared.clone()));
+
+    // An admin stands in for the node's owner for a move, and for
+    // nobody as an event's author: taking it off its node is refused.
+    let (status, body) = app.put(admin_claims(), &shared, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"], common::event::NOT_YOURS_TO_DETACH);
+
+    // Inside the owner's account: any editor of both.
+    let (status, body) = app
+        .put(fake_claims(), &shared, Some(AZ_OTHER_SHARED_PROJECT))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        app.stored(EV).unwrap().node_id,
+        Some(az_node(AZ_OTHER_SHARED_PROJECT))
+    );
+
+    // The caller's own event on their own node comes off it, goes back
+    // on, and goes onto someone else's node: all theirs to do.
+    let own = app.seed(2, "test-sub", Some(AZ_MY_PROJECT));
+    let (status, body) = app.put(fake_claims(), &own, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let private = app.stored(2).unwrap();
+    assert_eq!(private.node_id, None);
+    let (status, body) = app
+        .put(fake_claims(), &private, Some(AZ_SHARED_PROJECT))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["node_title"].is_string());
+
+    // Someone else's event on the caller's own node: the caller owns
+    // the node and is not its author, so it does not become the
+    // author's private event by the caller's hand.
+    let theirs = app.seed(3, "someone-else", Some(AZ_MY_PROJECT));
+    let (status, body) = app.put(fake_claims(), &theirs, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(app.stored(3), Some(theirs));
+}
+
+/// A save is checked against the version it was read at, and a missing
+/// event is a 404.
+#[tokio::test]
+async fn an_event_saved_from_an_older_read_is_refused() {
+    let app = EventsApp::new();
+    let read = app.seed(EV, "test-sub", None);
+    let (status, _) = app.put(fake_claims(), &read, None).await;
+    assert_eq!(status, StatusCode::OK);
+    // The same read again: the event has moved on.
+    let (status, _) = app.put(fake_claims(), &read, None).await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+
+    let missing = common::event::Event {
+        id: common::id::EventId(Uuid::from_u128(EV_MISSING)),
+        ..read
+    };
+    let (status, _) = app.put(fake_claims(), &missing, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The calendar is asked for the caller in person, an admin too, and
+/// only for a window of days in order and of bounded width.
+#[tokio::test]
+async fn the_event_list_is_the_callers_own_within_a_bounded_window() {
+    let app = EventsApp::new();
+    app.seed(1, "test-sub", None);
+    app.seed(2, "someone-else", None);
+    app.seed(3, "someone-else", Some(AZ_SHARED_PROJECT));
+    app.seed(4, "someone-else", Some(AZ_FOREIGN_NODE));
+    let list = |from: &str, to: &str| {
+        Request::get(format!("/events?from={from}&to={to}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let (status, body) = app
+        .call(admin_claims(), list("2026-12-01", "2026-12-31"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ids: Vec<&str> = body["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            Uuid::from_u128(1).to_string(),
+            Uuid::from_u128(3).to_string()
+        ]
+    );
+    assert_eq!(
+        *app.repo.asked_for.lock().unwrap(),
+        ["test-sub"],
+        "an admin's calendar is their own"
+    );
+
+    for (from, to) in [("2026-12-02", "2026-12-01"), ("2020-01-01", "2026-12-01")] {
+        let (status, _) = app.call(fake_claims(), list(from, to)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{from}..{to}");
+    }
+    assert_eq!(app.repo.asked_for.lock().unwrap().len(), 1);
+}
+
+/// A node's events are read by whoever may view the node, and by nobody
+/// else; each is marked with whether this reader may change it.
+#[tokio::test]
+async fn a_nodes_events_are_read_by_its_viewers_only() {
+    let app = EventsApp::new();
+    app.seed(1, "someone-else", Some(AZ_VIEW_PROJECT));
+    app.seed(2, "someone-else", Some(AZ_SHARED_PROJECT));
+    let of = |node: u128| {
+        Request::get(format!("/nodes/{}/events", Uuid::from_u128(node)))
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let (status, body) = app.call(fake_claims(), of(AZ_VIEW_PROJECT)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["events"][0]["may_edit"], false);
+    assert_eq!(body["may_add"], false);
+    let (_, body) = app.call(fake_claims(), of(AZ_SHARED_PROJECT)).await;
+    assert_eq!(body["events"][0]["may_edit"], true);
+    assert_eq!(body["may_add"], true);
+    let (_, body) = app.call(another_admin(), of(AZ_VIEW_PROJECT)).await;
+    assert_eq!(body["events"][0]["may_edit"], true);
+    assert_eq!(body["may_add"], true);
+    // The caller's own Article: theirs to edit, and no place for events.
+    let (_, body) = app.call(fake_claims(), of(AZ_MY_ARTICLE)).await;
+    assert_eq!(body["may_add"], false);
+
+    let asked = app.repo.asked_for.lock().unwrap().len();
+    let foreign = app.call(a_stranger(), of(AZ_VIEW_PROJECT)).await;
+    let missing = app.call(a_stranger(), of(AZ_MISSING)).await;
+    assert_eq!(foreign.0, StatusCode::FORBIDDEN);
+    assert_eq!(foreign, missing);
+    assert_eq!(app.repo.asked_for.lock().unwrap().len(), asked);
+}
+
+/// A capture becomes an event (§9.1): on a node only where `POST
+/// /events` would allow it, and with an event's own field rules.
+#[tokio::test]
+async fn a_capture_becomes_an_event_under_the_event_routes_own_rules() {
+    let capture = Uuid::new_v4();
+    let convert = |node: Option<u128>, title: &str| {
+        convert_req(
+            capture,
+            serde_json::json!({
+                "into": "event", "title": title, "on_day": "2026-12-01",
+                "body": "  bring the forms  ",
+                "node_id": node.map(Uuid::from_u128),
+            }),
+        )
+    };
+    for node in [None, Some(AZ_MY_PROJECT), Some(AZ_MY_AREA)] {
+        let (status, body) = capture_call(fake_claims(), convert(node, " Dentist ")).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["into"], "event");
+        assert_eq!(
+            body["node_id"],
+            serde_json::json!(node.map(Uuid::from_u128))
+        );
+    }
+    // The stub panics if an unchecked node reaches the repo.
+    let (status, _) = capture_call(fake_claims(), convert(Some(AZ_VIEW_PROJECT), "x")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = capture_call(fake_claims(), convert(Some(AZ_FOREIGN_NODE), "x")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = capture_call(fake_claims(), convert(Some(AZ_MY_ARTICLE), "x")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"], common::event::WRONG_KIND);
+    let (status, _) = capture_call(fake_claims(), convert(None, "two\nlines")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }

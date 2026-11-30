@@ -1,0 +1,71 @@
+//! Events (S11a, #379): something that happens, on a Project or an Area
+//! or on no node.
+//!
+//! No call here puts typed text in a query string: a list is asked for by
+//! days, and everything a person wrote travels in a body.
+
+use chrono::{DateTime, NaiveDate, Utc};
+use common::{
+    event::{EventInput, EventList, EventUpdate, ListedEvent},
+    id::{EventId, NodeId},
+};
+
+use super::{delete_empty, get_json, post_json, put_json};
+use crate::error::UiError;
+
+/// The caller's calendar between two days, both included: their own
+/// events on no node and those on nodes they can see.
+pub async fn fetch_events(from: NaiveDate, to: NaiveDate) -> Result<EventList, UiError> {
+    get_json(&format!("/events?from={from}&to={to}")).await
+}
+
+/// A node's events, for whoever may view the node.
+pub async fn fetch_node_events(node: NodeId) -> Result<EventList, UiError> {
+    get_json(&format!("/nodes/{node}/events")).await
+}
+
+pub async fn create_event(input: &EventInput) -> Result<ListedEvent, UiError> {
+    post_json("/events", input).await
+}
+
+/// Replace an event's fields, its node included. `based_on` is its
+/// `updated_at` as the page read it, sent back digit for digit: the API
+/// answers 412 when the event has been changed since, and writes nothing.
+pub async fn update_event(
+    id: EventId,
+    input: &EventInput,
+    based_on: DateTime<Utc>,
+) -> Result<ListedEvent, UiError> {
+    put_json(
+        &format!("/events/{id}"),
+        &EventUpdate {
+            event: input.clone(),
+            expected_updated_at: based_on,
+        },
+    )
+    .await
+}
+
+pub async fn delete_event(id: EventId) -> Result<(), UiError> {
+    delete_empty(&format!("/events/{id}")).await
+}
+
+// ── The People an event names (S11a) ────────────────────────────────────────
+//
+// Each account's own, shown to it alone. Both calls answer the caller's
+// people on the event afterwards.
+
+/// Name one of the caller's own People on an event they can see.
+pub async fn name_person_on_event(
+    event: EventId,
+    person: common::id::PersonId,
+) -> Result<Vec<common::event::EventPerson>, UiError> {
+    put_json(&format!("/events/{event}/people/{person}"), &()).await
+}
+
+pub async fn take_person_off_event(
+    event: EventId,
+    person: common::id::PersonId,
+) -> Result<Vec<common::event::EventPerson>, UiError> {
+    super::delete_json(&format!("/events/{event}/people/{person}")).await
+}

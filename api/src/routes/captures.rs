@@ -100,7 +100,7 @@ async fn restore_capture(
 }
 
 /// POST /captures/{id}/convert — process a capture into exactly one thing
-/// (§9.1): a node, a note on a node, or a Task in a Project.
+/// (§9.1): a node, a note on a node, a Task in a Project, or an Event.
 ///
 /// The caller's rights on the destination are checked first, as the
 /// matching create routes do, then the kinds. The repo then deletes the
@@ -176,6 +176,27 @@ async fn convert_capture(
                 },
             }
         }
+        ConvertCaptureRequest::Event {
+            title,
+            on_day,
+            at_time,
+            label,
+            body,
+            node_id,
+        } => {
+            // As `POST /events`: an editor of its node, then the kind.
+            if let Some(node) = node_id {
+                crate::routes::events::destination(&state, &claims, node).await?;
+            }
+            Destination::Event(common::event::EventInput {
+                title,
+                on_day,
+                at_time,
+                label,
+                body,
+                node_id,
+            })
+        }
     };
     let made = state
         .captures
@@ -208,6 +229,10 @@ async fn convert_capture(
                 node_id: project,
             }
         }
+        Made::Event(event) => Converted::Event {
+            id: event.id,
+            node_id: event.node_id,
+        },
     };
     Ok((StatusCode::CREATED, Json(converted)))
 }

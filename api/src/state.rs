@@ -51,6 +51,10 @@ pub struct AppState {
     /// The key that encrypts fields at rest (S10c). `None` when
     /// `DATA_KEY` is not set: account numbers are then switched off.
     pub data_key: Option<Arc<crate::data_key::DataKey>>,
+    /// Events (S11a, #379). On a node an event follows the node's
+    /// rights; on none it is its owner's alone, no admin bypass. The
+    /// routes decide which.
+    pub events: Arc<dyn crate::repo::event::EventRepo>,
     /// Mentions of people in text (S9). Reads only: the rows are written
     /// by the statements that write the text. Each read is for a reader
     /// in person.

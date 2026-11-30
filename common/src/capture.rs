@@ -148,6 +148,21 @@ pub enum ConvertCaptureRequest {
         #[serde(default)]
         priority: Option<TaskPriority>,
     },
+    /// An Event (S11a, §11): on a Project or an Area, or on no node.
+    /// The text beyond its title, if any, becomes the event's text.
+    Event {
+        title: String,
+        on_day: NaiveDate,
+        #[serde(default)]
+        #[schema(value_type = Option<String>)]
+        at_time: Option<chrono::NaiveTime>,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        body: Option<String>,
+        #[serde(default)]
+        node_id: Option<NodeId>,
+    },
 }
 
 impl ConvertCaptureRequest {
@@ -195,6 +210,34 @@ impl ConvertCaptureRequest {
                 due_date,
                 priority,
             },
+            // An event's own rules, so a converted one is exactly what a
+            // save would have stored.
+            Self::Event {
+                title,
+                on_day,
+                at_time,
+                label,
+                body,
+                node_id,
+            } => {
+                let clean = crate::event::normalize(crate::event::EventInput {
+                    title,
+                    on_day,
+                    at_time,
+                    label,
+                    body,
+                    node_id,
+                })
+                .map_err(|e| e.to_string())?;
+                Self::Event {
+                    title: clean.title,
+                    on_day: clean.on_day,
+                    at_time: clean.at_time,
+                    label: clean.label,
+                    body: clean.body,
+                    node_id: clean.node_id,
+                }
+            }
         })
     }
 }
@@ -204,9 +247,22 @@ impl ConvertCaptureRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "into", rename_all = "snake_case")]
 pub enum Converted {
-    Node { id: NodeId },
-    Note { id: NoteId, node_id: NodeId },
-    Task { id: TaskId, node_id: NodeId },
+    Node {
+        id: NodeId,
+    },
+    Note {
+        id: NoteId,
+        node_id: NodeId,
+    },
+    Task {
+        id: TaskId,
+        node_id: NodeId,
+    },
+    Event {
+        id: crate::id::EventId,
+        #[serde(default)]
+        node_id: Option<NodeId>,
+    },
 }
 
 /// How the convert dialog prefills a title and a body from a capture: its

@@ -509,6 +509,10 @@ pub struct NodeDeletionPreview {
     /// Absent in an answer from before Briefs.
     #[serde(default)]
     pub briefs: u64,
+    /// Events on them (S11a): an event goes with its node. Absent in an
+    /// answer from before events.
+    #[serde(default)]
+    pub events: u64,
     /// `references` links into these nodes from live nodes ([`is_live`])
     /// that stay and that the caller can see (S7a; ONTOLOGY §6.3, §14).
     /// Not something the delete destroys beyond the link itself: it is
@@ -549,6 +553,9 @@ impl NodeDeletionPreview {
         if self.briefs > 0 {
             out.push(count(self.briefs, "brief", "briefs"));
         }
+        if self.events > 0 {
+            out.push(count(self.events, "event", "events"));
+        }
         out
     }
 
@@ -584,6 +591,7 @@ impl NodeDeletionPreview {
             others_notes: self.others_notes + other.others_notes,
             files: self.files + other.files,
             briefs: self.briefs + other.briefs,
+            events: self.events + other.events,
             still_used_by: self.still_used_by + other.still_used_by,
         }
     }
@@ -734,6 +742,7 @@ mod deletion_preview_tests {
             others_notes: 1,
             files: 3,
             briefs: 1,
+            events: 2,
             // A link from a node that uses this one is not a loss of
             // content: it has its own line.
             still_used_by: 4,
@@ -744,7 +753,8 @@ mod deletion_preview_tests {
                 "5 tasks (2 from other people)",
                 "1 note (1 from other people)",
                 "3 files",
-                "1 brief"
+                "1 brief",
+                "2 events"
             ]
         );
     }
@@ -806,14 +816,21 @@ mod deletion_preview_tests {
             others_notes: 0,
             files: 1,
             briefs: 0,
+            events: 4,
             still_used_by: 2,
         };
         let sum = a.plus(a);
+        assert_eq!(sum.events, 8);
         assert_eq!(sum.nodes, 2);
         assert_eq!(sum.still_used_by, 4, "links add up across batches");
         assert_eq!(
             sum.losses(),
-            ["4 tasks (2 from other people)", "6 notes", "2 files"]
+            [
+                "4 tasks (2 from other people)",
+                "6 notes",
+                "2 files",
+                "8 events"
+            ]
         );
     }
 }

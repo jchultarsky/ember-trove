@@ -328,6 +328,26 @@ CI job is too slow a feedback loop for selector work.
   empty. `scripts/e2e.sh` sets a throwaway `DATA_KEY`, so the feature
   is on in the suite; "no key" and "another key" are covered by the
   route tests, not here (one stack, one key). Fixtures hold `e2e ac`.
+- **Events** (S11a, events.spec.ts): the page is `events-page`, with
+  `events-upcoming` and `events-earlier`; a node's section is
+  `node-events`. A row is `event-row` (`data-event-id`), holding
+  `event-when`, `event-title`, `event-label`, `event-text`,
+  `event-node`, `event-private`. The form is `event-form`; set its day
+  and time with `getByTestId('event-day').fill('YYYY-MM-DD')` and
+  `getByTestId('event-time').fill('HH:MM')`, never by typing. An
+  occurred event in History is `history-event` (an `event-row` inside).
+  Other ids: `no-events`, `no-upcoming-events`, `earlier-events-note`.
+  A row's buttons are named for it ("Edit <title>", "Delete <title>")
+  and are absent for a reader who may not change it: assert
+  `toHaveCount(0)`. Use `localISO(n)` for days, so "past" is the
+  browser's own. Every fixture's title holds `e2e ev`; `wipe` deletes
+  the spec's nodes first (their events go with them), then events, then
+  people, then captures, for both identities. People on a row:
+  `event-people`, `event-person` (a chip holding a `link`),
+  `event-people-private`; the chooser is
+  `getByTestId('event-person-choice')` with `selectOption({ label })`,
+  opened by "Add a person to <title>"; a chip's remove button is
+  "Take <name> off <title>".
 - **The person editor across a slow read or answer** (2026-11-28,
   person_editor.spec.ts): hold the page's re-read of a person with a
   `page.route` on the exact pathname `/api/people/{id}` (GET only,

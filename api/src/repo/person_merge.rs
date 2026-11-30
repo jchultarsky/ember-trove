@@ -14,7 +14,8 @@
 //! id order (`.claude/rules/api.md`: rows first, then the email rule's
 //! advisory lock, which the trigger takes when the kept person is
 //! written); their `node_people` rows; their links to companies
-//! (`person_companies`, S10b: never a company's row); and their
+//! (`person_companies`, S10b: never a company's row); the events they
+//! are named on (`event_people`, S11a: never an event's row); and their
 //! `node_mentions` rows.
 //! Nothing here locks a node: the rows that hang on nodes are moved by
 //! changing `person_id` alone.
@@ -449,6 +450,17 @@ async fn merge_once(
     .bind([kept.0, gone.0])
     .execute(&mut *tx)
     .await?;
+    // The events they are named on (S11a), held the same way. They are
+    // no part of the plan or its token: nothing about them is shown or
+    // chosen, they follow the person.
+    sqlx::query(
+        "SELECT 1 FROM event_people WHERE person_id = ANY($1) AND owner_id = $2 \
+         ORDER BY event_id, person_id FOR UPDATE",
+    )
+    .bind([kept.0, gone.0])
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
     let (planned, links) = read.planned();
     // What was confirmed must be what is true now, under the locks.
     if read.token() != confirm {
@@ -501,6 +513,21 @@ async fn merge_once(
     .bind(kept.0)
     .bind(gone.0)
     .bind(&moved)
+    .execute(&mut *tx)
+    .await?;
+    // The events the one who goes is named on name the kept person now
+    // (S11a). Where both are named on one event, the other's row is left
+    // for the cascade. Only `person_id` changes: no event's row is read
+    // or locked.
+    sqlx::query(
+        "UPDATE event_people m SET person_id = $1 \
+         WHERE m.person_id = $2 AND m.owner_id = $3 \
+         AND NOT EXISTS (SELECT 1 FROM event_people k \
+                         WHERE k.event_id = m.event_id AND k.person_id = $1)",
+    )
+    .bind(kept.0)
+    .bind(gone.0)
+    .bind(owner)
     .execute(&mut *tx)
     .await?;
     // Mention rows the same way. Where the kept person is mentioned in

@@ -15,6 +15,7 @@ pub mod dark_mode_toggle;
 pub mod data_health_view;
 pub mod due_date_field;
 pub mod empty_state;
+pub mod events;
 pub mod favorites_section;
 pub mod format_helpers;
 pub mod free_text_combo;

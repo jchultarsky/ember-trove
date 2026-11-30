@@ -1624,7 +1624,7 @@ impl NodeRepo for PgNodeRepo {
         // hidden node exists. A link from a node that is itself being
         // deleted here is not counted: it is not left behind.
         let ids: Vec<Uuid> = ids.iter().map(|id| id.0).collect();
-        let row: (i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(&format!(
+        let row: (i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(&format!(
             "SELECT
                (SELECT COUNT(*) FROM nodes WHERE id = ANY($1)),
                (SELECT COUNT(*) FROM node_tasks
@@ -1637,6 +1637,7 @@ impl NodeRepo for PgNodeRepo {
                  WHERE node_id = ANY($1) AND deleted_at IS NULL AND owner_id <> $2),
                (SELECT COUNT(*) FROM attachments WHERE node_id = ANY($1)),
                (SELECT COUNT(*) FROM project_briefs WHERE node_id = ANY($1)),
+               (SELECT COUNT(*) FROM events WHERE node_id = ANY($1)),
                (SELECT COUNT(*) FROM edges e JOIN nodes src ON src.id = e.source_id
                  WHERE e.edge_type = 'references' AND e.target_id = ANY($1)
                    AND NOT (e.source_id = ANY($1))
@@ -1659,7 +1660,8 @@ impl NodeRepo for PgNodeRepo {
             others_notes: n(row.4),
             files: n(row.5),
             briefs: n(row.6),
-            still_used_by: n(row.7),
+            events: n(row.7),
+            still_used_by: n(row.8),
         })
     }
 

@@ -97,6 +97,7 @@ pub fn Sidebar(
             <SidebarLink icon=NOTES_ICON       label="Notes"     on_click=nav!("/notes")     collapsed=collapsed />
             <SidebarLink icon=PEOPLE_ICON      label="People"    on_click=nav!("/people")    collapsed=collapsed />
             <SidebarLink icon=COMPANIES_ICON   label="Companies" on_click=nav!("/companies") collapsed=collapsed />
+            <SidebarLink icon=crate::components::events::EVENTS_ICON label="Events" on_click=nav!("/events") collapsed=collapsed />
             <SidebarLink icon="dashboard"      label="Dashboard" on_click=nav!("/dashboard") collapsed=collapsed />
             <SidebarLink icon="share"          label="Graph"     on_click=nav!("/graph")     collapsed=collapsed />
             <div class="border-t border-stone-200 dark:border-stone-700 my-3" />

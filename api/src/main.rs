@@ -211,6 +211,7 @@ async fn main() -> anyhow::Result<()> {
             pool.clone(),
         )),
         data_key,
+        events: Arc::new(repo::event::PgEventRepo::new(pool.clone())),
         mentions: Arc::new(repo::mention::PgMentionRepo::new(pool.clone())),
         briefs: Arc::new(repo::brief::PgBriefRepo::new(pool.clone())),
         focus: Arc::new(repo::project_focus::PgFocusRepo::new(pool.clone())),
