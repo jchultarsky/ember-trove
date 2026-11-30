@@ -56,6 +56,11 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       # Security
       COOKIE_KEY: ${COOKIE_KEY}
+      # The data key: 64 hex chars that encrypt account numbers at rest.
+      # Its own key, never COOKIE_KEY. Unset: account numbers are off.
+      # KEEP A COPY OFF THIS MACHINE: without it, stored numbers and the
+      # ones in backups can't be read again.
+      DATA_KEY: ${DATA_KEY:-}
       COOKIE_SECURE: "true"
       # URLs
       FRONTEND_URL: https://trove.chultarsky.me

@@ -425,6 +425,29 @@ mod tests {
         assert_eq!(all.matches("log_format").count(), 1, "no other format");
     }
 
+    /// S10c: the production API is handed `DATA_KEY` from the host's env
+    /// file. Without this line a key set there would never reach the API,
+    /// and account numbers would be off with nothing said. Optional
+    /// (`:-`): an installation without one still starts.
+    #[test]
+    fn the_production_api_is_handed_the_data_key() {
+        let compose = include_str!("../../../deploy/docker-compose.prod.yml");
+        assert!(
+            compose.contains("DATA_KEY: ${DATA_KEY:-}"),
+            "deploy/docker-compose.prod.yml must pass DATA_KEY to the api"
+        );
+        for file in [
+            compose,
+            include_str!("../../../deploy/docker-compose.yml"),
+            include_str!("../../../deploy/.env.prod.template"),
+        ] {
+            assert!(
+                !file.contains("DATA_KEY: ${COOKIE_KEY") && !file.contains("DATA_KEY=${COOKIE_KEY"),
+                "the data key is never the cookie key"
+            );
+        }
+    }
+
     /// SECURITY (2026-11-18): Postgres logs an error's message and never
     /// its DETAIL. A CHECK that refuses a row writes "Failing row contains
     /// (…)" there otherwise: a Person's contact details, on a restore of a

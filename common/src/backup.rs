@@ -127,7 +127,14 @@ pub struct EntityCounts {
 /// the number moves. Archives of 3 to 16 still restore: none holds a
 /// link, and the live ones are kept where both their ends are still
 /// there afterwards ([`BackupData::person_companies`]).
-pub const SCHEMA_VERSION: u32 = 17;
+/// 18 (S10c, #376): the archive carries companies' account numbers
+/// (`company_accounts`), **as ciphertext** (owner decision, 2026-11-29):
+/// they restore only where the data key they were stored under is set.
+/// An older release would restore the companies without them and say
+/// nothing, so the number moves. Archives of 3 to 17 still restore: none
+/// holds an account number, and the live ones are kept where their
+/// company is still there afterwards ([`BackupData::company_accounts`]).
+pub const SCHEMA_VERSION: u32 = 18;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -585,6 +592,21 @@ pub struct BackupData {
     /// comes back: both ends of one account.
     #[serde(default)]
     pub person_companies: Option<Vec<crate::company_link::LinkRecord>>,
+    // ── Format 18: companies' account numbers (S10c, #376) ────────────────
+    /// Every account number, all owners, **as the ciphertext the database
+    /// holds**: the backup has no data key and opens none. An account
+    /// number hangs on a company, so replacing the companies cascades
+    /// the live ones away. `Some` replaces them with the archive's.
+    /// `None` (an archive from before format 18) never held any: the
+    /// live ones are read before the companies are replaced and put back
+    /// where their company is there after the restore. Either way only
+    /// what `company_account::restorable` lets through comes back.
+    ///
+    /// SECURITY: never a number in the clear, in any format. An admin
+    /// who downloads an archive can't read one, and a restore onto an
+    /// installation with another key brings back rows it can't show.
+    #[serde(default)]
+    pub company_accounts: Option<Vec<crate::company_account::AccountRecord>>,
 }
 
 impl BackupData {
@@ -903,7 +925,7 @@ mod tests {
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 17);
+        assert_eq!(SCHEMA_VERSION, 18);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )

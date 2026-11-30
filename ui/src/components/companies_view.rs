@@ -21,6 +21,7 @@ use common::person::ContactPoint;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_params_map};
 
+use crate::components::company_accounts::CompanyAccountsSection;
 use crate::components::company_links::{CompanyPeople, LineSuggestions};
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::{IconButton, IconButtonVariant};
@@ -1017,6 +1018,9 @@ fn CompanyView(id: CompanyId) -> impl IntoView {
     });
     let editor_open = RwSignal::new(false);
     let confirm_delete = RwSignal::new(false);
+    // Whether there is a company of the caller's on the page. A memo: it
+    // changes only when the answer does, not on every read.
+    let present = Memo::new(move |_| viewed.get().is_some_and(|r| r.is_ok()));
     // What the last save here answered with. A resource keeps its old
     // value while it reads again, so until that read lands the page's
     // company is the one from before the save: a form opened then showed
@@ -1046,7 +1050,11 @@ fn CompanyView(id: CompanyId) -> impl IntoView {
         None => DeleteDetails::Counting,
         Some(Err(_)) => DeleteDetails::Failed,
         Some(Ok(v)) => DeleteDetails::Counted {
-            losses: common::company_link::delete_losses(v.people.len()),
+            losses: common::company_link::delete_losses(v.people.len())
+                .into_iter()
+                // S10c: its account numbers go with it, for good.
+                .chain(common::company_account::delete_loss(v.account_numbers))
+                .collect(),
             kept: 0,
             warning: common::company_link::delete_note(v.people.len()),
         },
@@ -1116,6 +1124,16 @@ fn CompanyView(id: CompanyId) -> impl IntoView {
                         }.into_any(),
                     })}
                 </Transition>
+                // S10c: outside the Transition, and shown by a memo: the
+                // page reading the company again must not rebuild it (a
+                // number that is shown, a form that is open). Applies at
+                // once, and is no part of the editor's draft.
+                <Show when=move || present.get()>
+                    <CompanyAccountsSection id=id
+                        on_changed=Callback::new(move |()| {
+                            version.try_update(|v| *v += 1);
+                        }) />
+                </Show>
             </div>
         </div>
     }
@@ -1147,6 +1165,8 @@ fn CompanyCard(
         company,
         same_domain,
         people,
+        // The page's delete confirmation counts them; the card doesn't.
+        account_numbers: _,
     } = viewed;
     let subtitle = [company.legal_name.clone(), company.industry.clone()]
         .into_iter()

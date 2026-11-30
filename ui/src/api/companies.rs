@@ -92,3 +92,51 @@ pub async fn link_company_line(
     )
     .await
 }
+
+// ── Account numbers (S10c, #376) ────────────────────────────────────────────
+//
+// A number travels in a request's or an answer's body only, never in a
+// URL, and is never written to this device's storage.
+
+/// A company's account numbers as a list shows them: labels, no numbers.
+pub async fn fetch_company_accounts(
+    company: CompanyId,
+) -> Result<common::company_account::CompanyAccounts, UiError> {
+    get_json(&format!("/companies/{company}/accounts")).await
+}
+
+pub async fn add_company_account(
+    company: CompanyId,
+    input: &common::company_account::AccountInput,
+) -> Result<common::company_account::CompanyAccount, UiError> {
+    post_json(&format!("/companies/{company}/accounts"), input).await
+}
+
+/// The label, and the number when `number` is given.
+pub async fn update_company_account(
+    company: CompanyId,
+    account: common::id::CompanyAccountId,
+    update: &common::company_account::AccountUpdate,
+) -> Result<common::company_account::CompanyAccount, UiError> {
+    put_json(&format!("/companies/{company}/accounts/{account}"), update).await
+}
+
+/// The number itself: a POST, so it is in no URL and no cached answer.
+pub async fn reveal_company_account(
+    company: CompanyId,
+    account: common::id::CompanyAccountId,
+) -> Result<String, UiError> {
+    let shown: common::company_account::RevealedNumber = post_json(
+        &format!("/companies/{company}/accounts/{account}/reveal"),
+        &(),
+    )
+    .await?;
+    Ok(shown.number)
+}
+
+pub async fn remove_company_account(
+    company: CompanyId,
+    account: common::id::CompanyAccountId,
+) -> Result<(), UiError> {
+    delete_empty(&format!("/companies/{company}/accounts/{account}")).await
+}

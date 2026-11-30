@@ -88,6 +88,9 @@ services:
       # weak/all-identical key at startup, so this MUST come from deploy/.env.local.
       # Generate one with: openssl rand -hex 64
       COOKIE_KEY: "${COOKIE_KEY:?set COOKIE_KEY in deploy/.env.local (openssl rand -hex 64)}"
+      # 64-char hex key (32 bytes) that encrypts account numbers at rest.
+      # Optional: blank switches account numbers off. `openssl rand -hex 32`
+      DATA_KEY: "${DATA_KEY:-}"
       FRONTEND_URL: "http://localhost:8003"
       API_EXTERNAL_URL: "http://localhost:8003"
       # Local dev is plain http — opt out of Secure cookies (prod defaults on).
