@@ -137,6 +137,10 @@ pub struct ViewedCompany {
     /// of a person's links. Also what a delete's confirmation counts.
     #[serde(default)]
     pub people: Vec<crate::company_link::CompanyPerson>,
+    /// How many account numbers it holds (S10c): a count for the delete's
+    /// confirmation, never a label or a number.
+    #[serde(default)]
+    pub account_numbers: usize,
 }
 
 /// Create a company, or the fields of a replace (PUT). Only the name is

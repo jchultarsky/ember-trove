@@ -533,6 +533,30 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     `DeleteConfirmModal` as `details`, from the page's own read of the
     company: Delete is off until that read is on screen.
   - A company's name and a title are text. Rows are `<a href>`.
+- **Account numbers** (S10c, #376; `company_accounts.rs`):
+  `CompanyAccountsSection` on a company's page.
+  - **SECURITY: a number is on the page only while it is shown.** The
+    list holds labels. Show asks the API for that one number
+    (`api::reveal_company_account`, a POST) and keeps it in the row's
+    own signal; Hide, an edit, a re-read of the list or leaving the
+    page drops it. Never put a number in a draft, localStorage, a URL,
+    a toast or a resource that outlives the row.
+  - That is why it is **not part of `CompanyEditor`**: that form is
+    kept as a draft on the device. The section applies at once (the
+    links' precedent).
+  - It sits **outside the page's `<Transition>`, inside a `<Show>` on
+    a memo** (`present`): the page reads the company again after each
+    add or remove (its delete confirmation counts them), and that read
+    must not rebuild the section.
+  - What is offered follows the API's answer: `available` (no data key:
+    a line says so, nothing can be added or shown, a label can still be
+    changed and a row removed) and a row's `readable` (another key's:
+    said, no Show). Nothing about keys is decided in the browser.
+  - Hidden is the same eight dots for every number: its length tells
+    nothing. A screen reader is told "Hidden".
+  - Remove asks first (`InlineConfirm`): a number can't be brought back.
+  - The fields are checked with `common::company_account`'s rules
+    before anything is sent, and are `autocomplete="off"`.
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.

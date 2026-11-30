@@ -121,10 +121,13 @@ async fn get_company(
     };
     // Its people, the caller's own (the repo binds the owner again).
     let people = state.company_links.for_company(&claims.sub, id).await?;
+    // How many account numbers it holds (S10c): the count only.
+    let account_numbers = state.company_accounts.list(&claims.sub, id).await?.len();
     Ok(Json(ViewedCompany {
         company,
         same_domain,
         people,
+        account_numbers,
     }))
 }
 

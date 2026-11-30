@@ -317,6 +317,17 @@ CI job is too slow a feedback loop for selector work.
   `wipe` deletes people, then companies, then people again. Other
   specs' people carry lines too: scope a suggestion with
   `filter({ hasText: stamp })`.
+- **Account numbers** (S10c, company_accounts.spec.ts): test ids
+  `company-accounts`, `company-account-row`, `account-label`,
+  `account-number`, `add-account-form`, `edit-account-form`,
+  `no-company-accounts`, `accounts-unavailable`, `account-unreadable`.
+  A row's buttons are named for its label ("Show Customer no.", "Hide
+  …", "Copy …", "Edit …", "Remove …"); the removal's confirmation is
+  `getByRole('group', { name: 'Confirm remove' })`. A hidden number is
+  dots: assert `body` does not contain the number, not that the cell is
+  empty. `scripts/e2e.sh` sets a throwaway `DATA_KEY`, so the feature
+  is on in the suite; "no key" and "another key" are covered by the
+  route tests, not here (one stack, one key). Fixtures hold `e2e ac`.
 - **The person editor across a slow read or answer** (2026-11-28,
   person_editor.spec.ts): hold the page's re-read of a person with a
   `page.route` on the exact pathname `/api/people/{id}` (GET only,
