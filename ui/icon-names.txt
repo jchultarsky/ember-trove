@@ -16,6 +16,7 @@ bolt
 bookmark_add
 bookmarks
 brief
+cake
 calendar_month
 call
 category

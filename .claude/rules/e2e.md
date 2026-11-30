@@ -293,6 +293,20 @@ CI job is too slow a feedback loop for selector work.
   Truncate first (`db_grain` in pg_tests), and take "the same instant"
   from one clock read, not two.
 
+- **The Calendar** (S11b, calendar.spec.ts): a day is
+  `[data-date="YYYY-MM-DD"]`; its chips are `calendar-birthday`,
+  `calendar-event` (links) and `calendar-task` (a button). A chip's
+  inner text starts with its icon's name ("cake", "event"): strip it,
+  or match unanchored. The composer is `calendar-composer`, **beside
+  the grid, not inside the cell**: its title is
+  `getByRole('textbox', { name: 'Title' })`, its choice
+  `getByRole('radio', { name: 'Task' | 'Event' | 'Capture' })`
+  (`compose-kind`), its time `composer-time`, its pickers the
+  comboboxes "Project…" and "A Project or an Area (optional)…". To
+  click a day and not a chip in it, click near its corner
+  (`{ position: { x: 4, y: 4 } }`). Everything the spec makes has
+  `e2e cal` in it, and `wipe` removes events, people, captures and
+  nodes by that mark.
 - **Birthdays** (S11b, birthdays.spec.ts): the editor's group is
   `birthday-field`, holding a `<select>`
   (`getByRole('combobox', { name: 'Birthday month' })`; its blank choice

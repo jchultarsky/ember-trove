@@ -22,8 +22,9 @@ Keep it current as part of each change (see `POLICY.md` §10).
   month and a day with the year when known; the day composer makes a
   task, an event or a capture; the Calendar stays a Tasks tab). First
   PR: the birthday on a Person (migration 064, `common::birthday`,
-  `GET /people/birthdays`, backup format 21, the editor's field). Then
-  the page. Rules: "Birthdays" in `.claude/rules/api.md`.
+  `GET /people/birthdays`, backup format 21, the editor's field).
+  Second PR: the page (`common::calendar`, three reads merged by day,
+  `DayComposer`). Rules: "Birthdays" in `.claude/rules/api.md`.
 - **v3.37.0 shipped: S10c, Company account numbers** (#376, PRs #377
   and #378; ONTOLOGY §8.1, §14; owner decisions of 2026-11-29: a data
   key of its own in the environment, backups hold the ciphertext,

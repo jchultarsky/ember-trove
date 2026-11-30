@@ -14,7 +14,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   words. A birthday is never stored as an event: the days it falls on
   are worked out from the person (`GET /api/people/birthdays`), the 29th
   of February on the 28th in a year without one, with the age when the
-  year is known. The calendar that shows them is the next change.
+  year is known.
+- **The Calendar shows events and birthdays beside the tasks due**
+  (S11b, #383; ONTOLOGY §11: the Calendar is a view over events and due
+  dates). On each day: birthdays, then events (those with no time
+  first, then by time), then tasks. Each kind has its own icon and says
+  what it is to a screen reader, so none is told by colour alone. An
+  event opens where it is changed (its Project or Area, or the Events
+  page); a birthday opens the person. Nothing is stored for the view.
+  - A read that fails says so for its own kind (tasks, events or
+    birthdays) and the other two stay on screen.
   - The carry-over and the merge of two people fill a missing birthday
     and a missing year; a birthday that differs is kept as a line in the
     kept person's notes.
@@ -22,6 +31,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
     birthday: it never saw one, so it sends none.
 
 ### Changed
+- **The Calendar's day composer makes a task, an event or a capture, by
+  an explicit choice** (owner decision, 2026-11-30). It was a task with
+  a Project and a capture without one. A task still needs its Project,
+  and the composer says so instead of making a capture; an event takes
+  an optional time and an optional Project or Area. The composer now
+  opens across the month's width, not inside the day's cell (a seventh
+  of a phone screen), and closing it puts the keyboard back on the day.
 - **Backups are format 21**: a person carries their birthday. A release
   before this one refuses such an archive. Archives of 3 to 20 still
   restore; their people have no birthday.

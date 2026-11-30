@@ -613,6 +613,30 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     first opens; a failed read says so and offers a retry), without
     those already named. A change applies at once; nothing about it is
     in the event form.
+- **The Calendar is a view over three reads** (S11b, #383;
+  `calendar_view.rs`): the caller's tasks due (`/calendar`, per month),
+  events (`/events?from=&to=`) and birthdays (`/people/birthdays`),
+  both over `common::calendar::two_months`. Each route holds its own
+  rule of sight; the page merges by day with `common::calendar::on_day`
+  (birthdays, events by time, tasks). Don't add a route that answers
+  the three at once, and don't order a day in the page.
+  - **Each read fails on its own**: a `LoadError` naming its kind, and
+    the other two stay on screen.
+  - A chip for a birthday or an event is an `<a href>` with text
+    children (a name and a title are typed text: never `inner_html`),
+    an icon of its kind and an `aria-label` that starts with the kind.
+    The day's own click stands down on a link or a button inside it
+    (`on_a_control`): never `stop_propagation` on a link, or the router
+    doesn't see the click and the page reloads.
+  - **The composer is `DayComposer`**, mounted above the month's grid,
+    one at a time. `common::calendar::Compose` is the choice and its
+    rule (`refusal`: a task needs a Project). An event is checked with
+    `common::event::normalize` before it is sent. A day clicked again
+    while its composer is open does nothing (`open_composer`): setting
+    the signal again would build a new composer and drop what was
+    typed. Closing by Escape or Cancel calls `focus_day`.
+  - A new kind of thing on the Calendar joins `DayItem` and `on_day`,
+    with its own read.
 - **A person's birthday in the editor is three boxes** (S11b, #383):
   `PersonDraft::birth_month` (the month's number, a `<select>`),
   `birth_day`, `birth_year`. `common::birthday::from_fields` is the one
