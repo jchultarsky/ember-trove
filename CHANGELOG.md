@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.39.0] - 2026-11-30
+
 ### Added
 - **A person's birthday** (S11b, #383; ONTOLOGY §11; owner decision of
   2026-11-30: a month and a day, with the year when it is known). The
