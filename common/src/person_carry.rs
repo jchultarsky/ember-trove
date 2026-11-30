@@ -22,6 +22,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::birthday::Birthday;
 use crate::id::PersonId;
 use crate::person::{
     ContactKind, ContactPoint, DuplicateMatch, MAX_CONTACT_POINTS, MAX_NOTES, PersonInput,
@@ -106,6 +107,8 @@ pub enum CarriedField {
     Phones,
     Addresses,
     Notes,
+    /// S11b. A report stored before it holds none.
+    Birthday,
 }
 
 impl CarriedField {
@@ -130,6 +133,7 @@ impl CarriedField {
             Self::Phones => "phones",
             Self::Addresses => "addresses",
             Self::Notes => "notes",
+            Self::Birthday => "birthday",
         }
     }
 }
@@ -303,6 +307,38 @@ fn carry_text(
     }
 }
 
+/// The birthday: theirs is kept; none is filled; a typed one that can't be
+/// the same day is reported. A typed year fills a year theirs lacks.
+fn carry_birthday(
+    theirs: &mut Option<Birthday>,
+    typed: Option<Birthday>,
+    report: &mut CarryReport,
+) {
+    let Some(typed) = typed else {
+        return;
+    };
+    let field = CarriedField::Birthday;
+    let fill = match *theirs {
+        None => Some(typed),
+        Some(have) if !have.agrees_with(typed) => {
+            report.not_used.push(NotUsed {
+                field,
+                typed: typed.words(),
+            });
+            None
+        }
+        // The same day: only a year they lack is new.
+        Some(have) => (have.year.is_none() && typed.year.is_some()).then_some(typed),
+    };
+    if let Some(now) = fill {
+        *theirs = Some(now);
+        report.filled.push(Filled {
+            field,
+            value: now.words(),
+        });
+    }
+}
+
 /// A contact list: theirs first and untouched, then the typed entries they
 /// don't have. Returns the values added.
 fn carry_list(
@@ -471,6 +507,7 @@ pub fn carry_into(
         &mut report,
     );
     carry_notes(&mut person.notes, typed.notes.as_deref(), &mut report);
+    carry_birthday(&mut person.birthday, typed.birthday, &mut report);
     CarryOver { person, report }
 }
 
@@ -495,6 +532,7 @@ pub fn review_lines(report: &CarryReport) -> Vec<String> {
         counted(report.phones.len(), "phone", "phones"),
         counted(report.addresses.len(), "address", "addresses"),
         filled(CarriedField::Notes).then(|| "notes".to_string()),
+        filled(CarriedField::Birthday).then(|| "birthday".to_string()),
     ]
     .into_iter()
     .flatten()
@@ -569,7 +607,81 @@ mod tests {
             phones: vec![cp("mobile", "+1 (555) 010-0000", true)],
             addresses: vec![cp("home", "1 Main St\nSpringfield", false)],
             notes: Some("Met at the fair.\nLikes tea.".into()),
+            birthday: None,
         }
+    }
+
+    fn born(month: u32, day: u32, year: Option<i32>) -> Option<Birthday> {
+        Some(Birthday { month, day, year })
+    }
+
+    /// `theirs` with one birthday, `typed` with another: what is kept and
+    /// what the report says.
+    fn carried_birthday(
+        have: Option<Birthday>,
+        typed_one: Option<Birthday>,
+    ) -> (Option<Birthday>, CarryReport) {
+        let mut have_them = ada();
+        have_them.birthday = have;
+        let mut new = PersonInput {
+            display_name: have_them.display_name.clone(),
+            ..PersonInput::default()
+        };
+        new.birthday = typed_one;
+        let over = carry_into(&have_them, &new, &[]);
+        (over.person.birthday, over.report)
+    }
+
+    #[test]
+    fn a_birthday_fills_a_blank_and_never_replaces_theirs() {
+        // None of theirs: the typed one is taken, and said.
+        let (now, report) = carried_birthday(None, born(3, 14, None));
+        assert_eq!(now, born(3, 14, None));
+        assert!(report.has_filled(CarriedField::Birthday));
+        assert!(review_lines(&report)[0].contains("birthday"));
+        // Another day: theirs is kept and the typed one is reported.
+        let (now, report) = carried_birthday(born(3, 14, Some(1980)), born(3, 15, None));
+        assert_eq!(now, born(3, 14, Some(1980)));
+        assert_eq!(
+            report.not_used,
+            vec![NotUsed {
+                field: CarriedField::Birthday,
+                typed: "15 March".into()
+            }]
+        );
+        // The same day in another year is another birthday.
+        let (now, report) = carried_birthday(born(3, 14, Some(1980)), born(3, 14, Some(1981)));
+        assert_eq!(now, born(3, 14, Some(1980)));
+        assert_eq!(report.not_used.len(), 1);
+    }
+
+    #[test]
+    fn a_typed_year_fills_a_year_theirs_lacks_and_nothing_else_changes() {
+        let (now, report) = carried_birthday(born(3, 14, None), born(3, 14, Some(1980)));
+        assert_eq!(now, born(3, 14, Some(1980)));
+        assert!(report.has_filled(CarriedField::Birthday));
+        // Theirs has the year and the typed one doesn't: nothing to add.
+        let (now, report) = carried_birthday(born(3, 14, Some(1980)), born(3, 14, None));
+        assert_eq!(now, born(3, 14, Some(1980)));
+        assert!(report.added_nothing() && report.not_used.is_empty());
+        // Nothing typed: nothing happens.
+        let (now, report) = carried_birthday(born(3, 14, None), None);
+        assert_eq!(now, born(3, 14, None));
+        assert!(report.added_nothing());
+    }
+
+    #[test]
+    fn carrying_a_birthday_again_adds_nothing() {
+        let mut have = ada();
+        let mut new = PersonInput {
+            display_name: have.display_name.clone(),
+            ..PersonInput::default()
+        };
+        new.birthday = born(2, 29, Some(1996));
+        have = carry_into(&have, &new, &[]).person;
+        let again = carry_into(&have, &new, &[]);
+        assert_eq!(again.person, have);
+        assert!(again.report.added_nothing());
     }
 
     fn fields(report: &CarryReport) -> Vec<CarriedField> {
@@ -594,6 +706,7 @@ mod tests {
                 cp("office", "2 High St", true),
             ],
             notes: Some("Likes tea.\nPrefers email.".into()),
+            birthday: None,
         }
     }
 
@@ -817,6 +930,7 @@ mod tests {
             // still an address: only emails are someone else's.
             addresses: vec![cp("", "Bea@Example.com", false)],
             notes: None,
+            birthday: None,
         };
         let CarryOver { person, report } = carry_into(&theirs, &typed, &["bea@example.com".into()]);
         assert_eq!(report.typed_name, "ada LOVELACE");

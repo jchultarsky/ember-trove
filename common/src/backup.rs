@@ -146,7 +146,12 @@ pub struct EntityCounts {
 /// restore: none holds one, and the live ones are kept where their
 /// event and their person are both there afterwards
 /// ([`BackupData::event_people`]).
-pub const SCHEMA_VERSION: u32 = 20;
+/// 21 (S11b, #383): a person carries a birthday. An older release would
+/// restore the people without it and say nothing, so the number moves.
+/// Archives of 3 to 20 still restore: their people have none, and come
+/// back with none, as every other field of a restored person is the
+/// archive's.
+pub const SCHEMA_VERSION: u32 = 21;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -956,7 +961,7 @@ mod tests {
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 20);
+        assert_eq!(SCHEMA_VERSION, 21);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )

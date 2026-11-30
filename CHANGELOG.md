@@ -6,6 +6,32 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **A person's birthday** (S11b, #383; ONTOLOGY §11; owner decision of
+  2026-11-30: a month and a day, with the year when it is known). The
+  person editor has a Birthday field and the card shows it. Half of one
+  (a day with no month) and a day its month doesn't have are refused in
+  words. A birthday is never stored as an event: the days it falls on
+  are worked out from the person (`GET /api/people/birthdays`), the 29th
+  of February on the 28th in a year without one, with the age when the
+  year is known. The calendar that shows them is the next change.
+  - The carry-over and the merge of two people fill a missing birthday
+    and a missing year; a birthday that differs is kept as a line in the
+    kept person's notes.
+  - A save from a tab opened before this release keeps the stored
+    birthday: it never saw one, so it sends none.
+
+### Changed
+- **Backups are format 21**: a person carries their birthday. A release
+  before this one refuses such an archive. Archives of 3 to 20 still
+  restore; their people have no birthday.
+
+### Security
+- A birthday is personal data about someone who is not a user. It is its
+  owner's alone, with no admin access: the birthdays read is bound to
+  the caller, and a sharee of a Project is still told a member's name
+  and role only. A refusal names the field, never the value.
+
 ## [3.38.0] - 2026-11-30
 
 ### Added

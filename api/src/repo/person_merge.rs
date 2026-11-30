@@ -162,6 +162,9 @@ struct PersonRow {
     phones: Json<Vec<ContactPoint>>,
     addresses: Json<Vec<ContactPoint>>,
     notes: Option<String>,
+    birth_month: Option<i16>,
+    birth_day: Option<i16>,
+    birth_year: Option<i16>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -178,14 +181,14 @@ impl From<PersonRow> for Person {
             phones: r.phones.0,
             addresses: r.addresses.0,
             notes: r.notes,
+            birthday: super::person::birthday_from(r.birth_month, r.birth_day, r.birth_year),
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
     }
 }
 
-const PERSON_COLS: &str = "id, owner_id, display_name, company, position, emails, phones, \
-     addresses, notes, created_at, updated_at";
+use super::person::PERSON_COLS;
 
 /// Everything the rule reads, as one transaction sees it.
 struct Read {
@@ -566,10 +569,12 @@ async fn merge_once(
         .execute(&mut *tx)
         .await?;
     let p = &planned.result;
+    let born = super::person::birthday_cols(p.birthday);
     let row = sqlx::query_as::<_, PersonRow>(&format!(
         "UPDATE people SET \
              display_name = $3, company = $4, position = $5, emails = $6, phones = $7, \
-             addresses = $8, notes = $9 \
+             addresses = $8, notes = $9, \
+             birth_month = $10, birth_day = $11, birth_year = $12 \
          WHERE id = $1 AND owner_id = $2 \
          RETURNING {PERSON_COLS}"
     ))
@@ -582,6 +587,9 @@ async fn merge_once(
     .bind(Json(&p.phones))
     .bind(Json(&p.addresses))
     .bind(&p.notes)
+    .bind(born.0)
+    .bind(born.1)
+    .bind(born.2)
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query("INSERT INTO person_aliases (old_id, person_id) VALUES ($1, $2)")

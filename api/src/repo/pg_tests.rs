@@ -21693,3 +21693,314 @@ mod event_tests {
         assert!(captures.list("alice").await.unwrap().is_empty());
     }
 }
+
+// ── Birthdays (S11b, #383) ───────────────────────────────────────────────────
+
+mod birthday_tests {
+    use super::*;
+    use crate::repo::person::{PersonRepo, PgPersonRepo};
+    use chrono::NaiveDate;
+    use common::birthday::Birthday;
+    use common::person::PersonInput;
+
+    fn born(month: u32, day: u32, year: Option<i32>) -> Option<Birthday> {
+        Some(Birthday { month, day, year })
+    }
+
+    // Fixture helper; see `create_node`.
+    #[allow(clippy::expect_used)]
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).expect("a day")
+    }
+
+    fn named(name: &str, birthday: Option<Birthday>) -> PersonInput {
+        PersonInput {
+            display_name: name.into(),
+            birthday,
+            ..PersonInput::default()
+        }
+    }
+
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_birthday_round_trips_with_and_without_its_year_and_is_cleared(pool: PgPool) {
+        let repo = PgPersonRepo::new(pool.clone());
+        let ada = repo
+            .create("a", &named("Ada", born(12, 10, Some(1815))))
+            .await
+            .expect("create");
+        assert_eq!(ada.birthday, born(12, 10, Some(1815)));
+        assert_eq!(
+            repo.get("a", ada.id).await.expect("get").birthday,
+            ada.birthday
+        );
+        // Without a year, and the 29th of February.
+        let ada = repo
+            .update("a", ada.id, &named("Ada", born(2, 29, None)), None)
+            .await
+            .expect("update");
+        assert_eq!(ada.birthday, born(2, 29, None));
+        // The list and a membership's person carry it too.
+        let listed = repo.list("a", None, 10).await.expect("list");
+        assert_eq!(listed[0].birthday, born(2, 29, None));
+        // Cleared.
+        let ada = repo
+            .update("a", ada.id, &named("Ada", None), None)
+            .await
+            .expect("clear");
+        assert_eq!(ada.birthday, None);
+        assert_eq!(
+            scalar(
+                &pool,
+                "SELECT count(*) FROM people WHERE birth_month IS NOT NULL"
+            )
+            .await,
+            0
+        );
+    }
+
+    /// SECURITY: the read is bound to its owner. Another account's people
+    /// are never in it, whoever asks.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn birthdays_are_read_for_their_owner_alone(pool: PgPool) {
+        let repo = PgPersonRepo::new(pool.clone());
+        for (owner, name, b) in [
+            ("alice", "Zed", born(12, 10, Some(1986))),
+            ("alice", "Ada", born(12, 10, None)),
+            ("alice", "No birthday", None),
+            ("alice", "In June", born(6, 1, None)),
+            ("bob", "Bob's own", born(12, 10, None)),
+        ] {
+            repo.create(owner, &named(name, b)).await.expect("a person");
+        }
+        let found = repo
+            .birthdays("alice", day(2026, 12, 1), day(2026, 12, 31))
+            .await
+            .expect("alice's");
+        let said: Vec<String> = found.iter().map(|b| b.words()).collect();
+        assert_eq!(said, ["Ada", "Zed turns 40"]);
+        assert!(found.iter().all(|b| b.on_day == day(2026, 12, 10)));
+        let bobs = repo
+            .birthdays("bob", day(2026, 12, 1), day(2026, 12, 31))
+            .await
+            .expect("bob's");
+        assert_eq!(bobs.len(), 1);
+        assert_eq!(bobs[0].display_name, "Bob's own");
+        // An account with no people, and an admin's subject, find nothing
+        // of anyone's.
+        for nobody in ["carol", "f1eb2590-0091-70e4-d9b3-24e4a23d24d1"] {
+            let none = repo
+                .birthdays(nobody, day(2026, 1, 1), day(2026, 12, 31))
+                .await
+                .expect("nobody's");
+            assert!(none.is_empty(), "{nobody}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_leaplings_birthday_is_found_on_the_28th_in_a_year_without_a_29th(pool: PgPool) {
+        let repo = PgPersonRepo::new(pool.clone());
+        repo.create("a", &named("Leap", born(2, 29, Some(1996))))
+            .await
+            .expect("create");
+        let in_2027 = repo
+            .birthdays("a", day(2027, 2, 1), day(2027, 3, 31))
+            .await
+            .expect("2027");
+        assert_eq!(in_2027.len(), 1);
+        assert_eq!(
+            (in_2027[0].on_day, in_2027[0].age),
+            (day(2027, 2, 28), Some(31))
+        );
+        let in_2028 = repo
+            .birthdays("a", day(2028, 2, 1), day(2028, 3, 31))
+            .await
+            .expect("2028");
+        assert_eq!(in_2028[0].on_day, day(2028, 2, 29));
+    }
+
+    /// Migration 064 on a database at 063: three empty columns, and no
+    /// person is otherwise touched. Then the checks, which say again what
+    /// `Birthday::checked` says.
+    #[sqlx::test(migrations = false)]
+    async fn migration_064_adds_the_birthday_and_touches_no_person(pool: PgPool) {
+        apply_migrations(&pool, |version| version < 64).await;
+        for q in [
+            "INSERT INTO people (owner_id, display_name, company) VALUES ('alice', 'Ada', 'Acme')",
+            "INSERT INTO people (owner_id, display_name, notes) VALUES ('bob', 'Bea', 'n')",
+        ] {
+            sqlx::query(q).execute(&pool).await.expect("a person");
+        }
+        let checksum = "SELECT coalesce(md5(string_agg(\
+             (to_jsonb(p) - 'birth_month' - 'birth_day' - 'birth_year')::text, '|' ORDER BY p.id)), '') \
+             FROM people p";
+        let before: String = sqlx::query_scalar(checksum)
+            .fetch_one(&pool)
+            .await
+            .expect("before");
+
+        apply_migrations(&pool, |version| version == 64).await;
+
+        let after: String = sqlx::query_scalar(checksum)
+            .fetch_one(&pool)
+            .await
+            .expect("after");
+        assert_eq!(after, before, "a person changed: 064 only adds columns");
+        assert_eq!(
+            scalar(
+                &pool,
+                "SELECT count(*) FROM people WHERE birth_month IS NOT NULL \
+                 OR birth_day IS NOT NULL OR birth_year IS NOT NULL"
+            )
+            .await,
+            0
+        );
+        // What the table takes, as (month, day, year).
+        let set = |m: Option<i16>, d: Option<i16>, y: Option<i16>| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "UPDATE people SET birth_month = $1, birth_day = $2, birth_year = $3 \
+                     WHERE display_name = 'Ada'",
+                )
+                .bind(m)
+                .bind(d)
+                .bind(y)
+                .execute(&pool)
+                .await
+                .is_ok()
+            }
+        };
+        for (m, d, y) in [
+            (Some(3), Some(14), None),
+            (Some(3), Some(14), Some(1980)),
+            (Some(2), Some(29), None),
+            (Some(2), Some(29), Some(1996)),
+            (Some(2), Some(29), Some(2000)),
+            (Some(12), Some(31), Some(1800)),
+            (Some(1), Some(1), Some(2200)),
+            (None, None, None),
+        ] {
+            assert!(set(m, d, y).await, "refused {m:?}-{d:?}-{y:?}");
+            // The rule and the table agree.
+            if let (Some(m), Some(d)) = (m, d) {
+                let b = Birthday {
+                    month: m as u32,
+                    day: d as u32,
+                    year: y.map(i32::from),
+                };
+                assert!(b.checked().is_ok(), "{b:?}");
+            }
+        }
+        for (m, d, y) in [
+            // Half a birthday, or a year alone.
+            (Some(3), None, None),
+            (None, Some(14), None),
+            (None, None, Some(1980)),
+            // No such day.
+            (Some(0), Some(1), None),
+            (Some(13), Some(1), None),
+            (Some(4), Some(31), None),
+            (Some(2), Some(30), None),
+            (Some(1), Some(0), None),
+            (Some(1), Some(32), None),
+            // A 29th of February in a year without one.
+            (Some(2), Some(29), Some(1997)),
+            (Some(2), Some(29), Some(1900)),
+            // A year out of range.
+            (Some(1), Some(1), Some(1799)),
+            (Some(1), Some(1), Some(2201)),
+        ] {
+            assert!(!set(m, d, y).await, "took {m:?}-{d:?}-{y:?}");
+            if let (Some(m), Some(d)) = (m, d) {
+                let b = Birthday {
+                    month: m as u32,
+                    day: d as u32,
+                    year: y.map(i32::from),
+                };
+                assert!(b.checked().is_err(), "{b:?}");
+            }
+        }
+    }
+
+    /// A merge fills the kept person's missing birthday from the one who
+    /// goes, and keeps a differing one as a line in the notes.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_merge_carries_the_birthday(pool: PgPool) {
+        let repo = PgPersonRepo::new(pool.clone());
+        let kept = repo.create("a", &named("Ada", None)).await.expect("kept");
+        let gone = repo
+            .create("a", &named("Ada B.", born(12, 10, Some(1815))))
+            .await
+            .expect("gone");
+        let plan = repo.merge_plan("a", kept.id, gone.id).await.expect("plan");
+        let merged = repo
+            .merge("a", kept.id, gone.id, &plan.token)
+            .await
+            .expect("merge");
+        assert_eq!(merged.birthday, born(12, 10, Some(1815)));
+        // Another day: the kept one stays, the other is kept in words.
+        let other = repo
+            .create("a", &named("Ada C.", born(1, 2, None)))
+            .await
+            .expect("other");
+        let plan = repo.merge_plan("a", kept.id, other.id).await.expect("plan");
+        let merged = repo
+            .merge("a", kept.id, other.id, &plan.token)
+            .await
+            .expect("merge");
+        assert_eq!(merged.birthday, born(12, 10, Some(1815)));
+        let notes = merged.notes.unwrap_or_default();
+        assert!(
+            notes.contains("birthday \u{201c}2 January\u{201d}"),
+            "{notes}"
+        );
+    }
+
+    /// Backup format 21: a birthday comes back from a restore, and one an
+    /// edited archive holds that is no day is left out, not a failed
+    /// restore.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_restore_brings_back_birthdays_and_leaves_out_one_that_is_no_day(pool: PgPool) {
+        let repo = PgPersonRepo::new(pool.clone());
+        let ada = repo
+            .create("a", &named("Ada", born(12, 10, Some(1815))))
+            .await
+            .expect("ada");
+        let bea = repo
+            .create("a", &named("Bea", born(3, 14, None)))
+            .await
+            .expect("bea");
+        let cy = repo.create("a", &named("Cy", None)).await.expect("cy");
+
+        let mut tx = crate::backup::begin_snapshot(&pool).await.expect("begin");
+        let mut data = crate::backup::read_snapshot(&mut tx).await.expect("read");
+        drop(tx);
+        // It survives the archive's JSON.
+        let json = serde_json::to_string(&data).expect("to json");
+        assert!(json.contains("\"birthday\":{\"month\":12,\"day\":10,\"year\":1815}"));
+        data = serde_json::from_str(&json).expect("from json");
+        // Someone edits the file.
+        for p in &mut data.people {
+            if p.id == bea.id {
+                p.birthday = born(2, 30, None);
+            }
+        }
+        // Changed since the backup: the archive's wins, as for any field.
+        repo.update("a", cy.id, &named("Cy", born(7, 7, None)), None)
+            .await
+            .expect("later");
+
+        let mut tx = pool.begin().await.expect("tx");
+        crate::backup::restore_into(&mut tx, &data)
+            .await
+            .expect("restore");
+        tx.commit().await.expect("commit");
+
+        assert_eq!(
+            repo.get("a", ada.id).await.expect("ada").birthday,
+            born(12, 10, Some(1815))
+        );
+        assert_eq!(repo.get("a", bea.id).await.expect("bea").birthday, None);
+        assert_eq!(repo.get("a", cy.id).await.expect("cy").birthday, None);
+    }
+}
