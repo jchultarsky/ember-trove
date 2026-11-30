@@ -23,13 +23,28 @@
 //!
 //! No lock order of its own: a write touches one row here and holds a
 //! key share on its node (the foreign key).
+//!
+//! **The People an event names** (`event_people`) are a third rule, and
+//! the tightest: a row belongs to the account whose person it is, and is
+//! only ever read or written for that account. Every statement on it
+//! binds `owner_id` to a person (`&str`, never an `Option`), so a reader
+//! of a shared event is answered their own people and nobody else's, an
+//! admin included. The names ride on the event's own answer
+//! ([`ListedEvent::people`]) for the caller, as mention names ride on a
+//! text's. Naming a person holds a key share on that person's row and
+//! then inserts: a merge of two people holds the people first and these
+//! rows after (`repo/person_merge.rs`), so the two never wait on each
+//! other in a ring.
 
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use common::{
     EmberTroveError,
-    event::{Event, EventInput, EventList, LIST_LIMIT, ListedEvent},
-    id::{EventId, NodeId},
+    event::{
+        Event, EventInput, EventList, EventPerson, EventPersonRecord, LIST_LIMIT, ListedEvent,
+        MAX_PEOPLE_PER_EVENT, TOO_MANY_PEOPLE,
+    },
+    id::{EventId, NodeId, PersonId},
     node::NodeType,
 };
 use sqlx::{PgConnection, PgPool};
@@ -115,6 +130,110 @@ pub trait EventRepo: Send + Sync {
     async fn delete(&self, id: EventId, seen: Seen<'_>) -> Result<(), EmberTroveError>;
     /// Everything, for a full (admin) backup.
     async fn list_all(&self) -> Result<Vec<Event>, EmberTroveError>;
+    /// `owner`'s own People on an event, by name. The route has let them
+    /// see the event. Never another account's.
+    async fn people_of(
+        &self,
+        event: EventId,
+        owner: &str,
+    ) -> Result<Vec<EventPerson>, EmberTroveError>;
+    /// Name one of `owner`'s People on an event; naming one twice
+    /// changes nothing. NotFound("person not found") unless the person
+    /// is `owner`'s, in the same words for a missing one;
+    /// NotFound(event) when the event went meanwhile; `Validation` when
+    /// the owner already names [`MAX_PEOPLE_PER_EVENT`] there. Answers
+    /// the owner's people on it afterwards.
+    async fn add_person(
+        &self,
+        event: EventId,
+        person: PersonId,
+        owner: &str,
+    ) -> Result<Vec<EventPerson>, EmberTroveError>;
+    /// Take one of `owner`'s People off an event. NotFound("person not
+    /// found") when `owner` names no such person there.
+    async fn remove_person(
+        &self,
+        event: EventId,
+        person: PersonId,
+        owner: &str,
+    ) -> Result<Vec<EventPerson>, EmberTroveError>;
+}
+
+pub(crate) const PERSON_NOT_FOUND: &str = "person not found";
+
+/// SQL: the bound person's own People on the event aliased `e`, as a
+/// JSON list of [`EventPerson`], by name. `$owner` is always a person.
+fn people_json(owner: u8) -> String {
+    format!(
+        "COALESCE((SELECT json_agg(json_build_object(              'person_id', p.id, 'display_name', p.display_name)              ORDER BY p.display_name, p.id)            FROM event_people ep JOIN people p ON p.id = ep.person_id            WHERE ep.event_id = e.id AND ep.owner_id = ${owner}::text), '[]'::json)"
+    )
+}
+
+/// `owner`'s People on one event, on the caller's connection.
+async fn people_on(
+    conn: &mut PgConnection,
+    event: EventId,
+    owner: &str,
+) -> Result<Vec<EventPerson>, EmberTroveError> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, p.display_name FROM event_people ep          JOIN people p ON p.id = ep.person_id          WHERE ep.event_id = $1 AND ep.owner_id = $2          ORDER BY p.display_name, p.id",
+    )
+    .bind(event.0)
+    .bind(owner)
+    .fetch_all(conn)
+    .await
+    .map_err(internal("read an event's people"))?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, display_name)| EventPerson {
+            person_id: PersonId(id),
+            display_name,
+        })
+        .collect())
+}
+
+/// Every row of `event_people`, all owners. A free function so the
+/// backup can run it on its one snapshot transaction.
+pub(crate) async fn list_all_people_on(
+    conn: &mut PgConnection,
+) -> Result<Vec<EventPersonRecord>, EmberTroveError> {
+    let rows: Vec<(Uuid, Uuid, String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT event_id, person_id, owner_id, created_at FROM event_people          ORDER BY created_at, event_id, person_id",
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(internal("list all events' people"))?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(event_id, person_id, owner_id, created_at)| EventPersonRecord {
+                event_id: EventId(event_id),
+                person_id: PersonId(person_id),
+                owner_id,
+                created_at,
+            },
+        )
+        .collect())
+}
+
+/// Put back a row of an archive. The restore has kept only what
+/// `common::event::restorable_people` lets through, and the foreign key
+/// refuses a person of another account besides.
+pub(crate) async fn insert_restored_person_on(
+    conn: &mut PgConnection,
+    row: &EventPersonRecord,
+) -> Result<(), EmberTroveError> {
+    sqlx::query(
+        "INSERT INTO event_people (event_id, person_id, owner_id, created_at)          VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+    )
+    .bind(row.event_id.0)
+    .bind(row.person_id.0)
+    .bind(&row.owner_id)
+    .bind(row.created_at)
+    .execute(conn)
+    .await
+    .map_err(internal("restore an event's person"))?;
+    Ok(())
 }
 
 pub struct PgEventRepo {
@@ -203,6 +322,7 @@ struct ListedRow {
     event: Row,
     node_title: Option<String>,
     may_edit: bool,
+    people: sqlx::types::Json<Vec<EventPerson>>,
 }
 
 impl From<ListedRow> for ListedEvent {
@@ -211,6 +331,7 @@ impl From<ListedRow> for ListedEvent {
             event: r.event.into(),
             node_title: r.node_title,
             may_edit: r.may_edit,
+            people: r.people.0,
         }
     }
 }
@@ -355,7 +476,8 @@ impl EventRepo for PgEventRepo {
         // no admin branch.
         let rows: Vec<ListedRow> = sqlx::query_as(&format!(
             "SELECT {cols}, n.title AS node_title, \
-                    (e.node_id IS NULL OR {edits}) AS may_edit \
+                    (e.node_id IS NULL OR {edits}) AS may_edit, \
+                    {people} AS people \
              FROM events e LEFT JOIN nodes n ON n.id = e.node_id \
              WHERE e.on_day BETWEEN $2 AND $3 \
                AND ((e.node_id IS NULL AND e.owner_id = $1::text) \
@@ -364,6 +486,7 @@ impl EventRepo for PgEventRepo {
              LIMIT {limit}",
             cols = cols("e"),
             edits = editable_by("e.node_id", 1),
+            people = people_json(1),
             sees = owned_or_granted("n", "$1::text"),
             limit = LIST_LIMIT + 1,
         ))
@@ -391,13 +514,15 @@ impl EventRepo for PgEventRepo {
         // Newest first for the cut, so a long History loses its oldest
         // days; then in calendar order, as every list is.
         let rows: Vec<ListedRow> = sqlx::query_as(&format!(
-            "SELECT {cols}, n.title AS node_title, ($3 OR {edits}) AS may_edit \
+            "SELECT {cols}, n.title AS node_title, ($3 OR {edits}) AS may_edit, \
+                    {people} AS people \
              FROM events e JOIN nodes n ON n.id = e.node_id \
              WHERE e.node_id = $2 \
              ORDER BY e.on_day DESC, e.at_time DESC NULLS LAST, e.id DESC \
              LIMIT {limit}",
             cols = cols("e"),
             edits = editable_by("e.node_id", 1),
+            people = people_json(1),
             limit = LIST_LIMIT + 1,
         ))
         .bind(subject)
@@ -533,5 +658,102 @@ impl EventRepo for PgEventRepo {
     async fn list_all(&self) -> Result<Vec<Event>, EmberTroveError> {
         let mut conn = self.pool.acquire().await.map_err(internal("list events"))?;
         list_all_on(&mut conn).await
+    }
+
+    async fn people_of(
+        &self,
+        event: EventId,
+        owner: &str,
+    ) -> Result<Vec<EventPerson>, EmberTroveError> {
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .map_err(internal("read an event's people"))?;
+        people_on(&mut conn, event, owner).await
+    }
+
+    async fn add_person(
+        &self,
+        event: EventId,
+        person: PersonId,
+        owner: &str,
+    ) -> Result<Vec<EventPerson>, EmberTroveError> {
+        let what = "name a person on an event";
+        let mut tx = self.pool.begin().await.map_err(internal(what))?;
+        // SECURITY: the person by id AND owner. Another account's is
+        // never read, locked or waited on: it is a missing person. The
+        // key share is what the insert's foreign key would take; taken
+        // here, a merge of this person ends first and the person is then
+        // gone or still theirs.
+        let theirs: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM people WHERE id = $1 AND owner_id = $2 FOR KEY SHARE",
+        )
+        .bind(person.0)
+        .bind(owner)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(internal(what))?;
+        if theirs.is_none() {
+            return Err(EmberTroveError::NotFound(PERSON_NOT_FOUND.to_string()));
+        }
+        // The owner's own rows on this event, and whether this one is
+        // among them: a repeat is not a refusal, even when full.
+        let (named, already): (i64, bool) = sqlx::query_as(
+            "SELECT count(*), COALESCE(bool_or(person_id = $3), false)              FROM event_people WHERE event_id = $1 AND owner_id = $2",
+        )
+        .bind(event.0)
+        .bind(owner)
+        .bind(person.0)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal(what))?;
+        if !already {
+            if usize::try_from(named).unwrap_or(usize::MAX) >= MAX_PEOPLE_PER_EVENT {
+                return Err(EmberTroveError::Validation(TOO_MANY_PEOPLE.to_string()));
+            }
+            sqlx::query(
+                "INSERT INTO event_people (event_id, person_id, owner_id)                  VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+            )
+            .bind(event.0)
+            .bind(person.0)
+            .bind(owner)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| {
+                // The event went between the route's check and now.
+                if sqlstate(&e) == Some(FOREIGN_KEY_VIOLATION) {
+                    missing()
+                } else {
+                    internal(what)(e)
+                }
+            })?;
+        }
+        let people = people_on(&mut tx, event, owner).await?;
+        tx.commit().await.map_err(internal(what))?;
+        Ok(people)
+    }
+
+    async fn remove_person(
+        &self,
+        event: EventId,
+        person: PersonId,
+        owner: &str,
+    ) -> Result<Vec<EventPerson>, EmberTroveError> {
+        let what = "take a person off an event";
+        let mut conn = self.pool.acquire().await.map_err(internal(what))?;
+        let done = sqlx::query(
+            "DELETE FROM event_people WHERE event_id = $1 AND person_id = $2 AND owner_id = $3",
+        )
+        .bind(event.0)
+        .bind(person.0)
+        .bind(owner)
+        .execute(&mut *conn)
+        .await
+        .map_err(internal(what))?;
+        if done.rows_affected() == 0 {
+            return Err(EmberTroveError::NotFound(PERSON_NOT_FOUND.to_string()));
+        }
+        people_on(&mut conn, event, owner).await
     }
 }

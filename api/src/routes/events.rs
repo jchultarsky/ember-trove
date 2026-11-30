@@ -27,11 +27,11 @@ use chrono::NaiveDate;
 use common::{
     auth::AuthClaims,
     event::{
-        EventInput, EventList, EventUpdate, ListedEvent, MAX_WINDOW_DAYS, MoveNeeds,
+        EventInput, EventList, EventPerson, EventUpdate, ListedEvent, MAX_WINDOW_DAYS, MoveNeeds,
         NOT_YOURS_TO_DETACH, NOT_YOURS_TO_MOVE, NodeOf, WRONG_KIND, kind_holds_events, may_detach,
         move_needs, normalize,
     },
-    id::{EventId, NodeId},
+    id::{EventId, NodeId, PersonId},
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -54,6 +54,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/{id}",
             get(get_event).put(update_event).delete(delete_event),
+        )
+        .route(
+            "/{id}/people/{person_id}",
+            axum::routing::put(add_person).delete(remove_person),
         )
 }
 
@@ -180,6 +184,8 @@ async fn create_event(
             event,
             node_title,
             may_edit: true,
+            // A new event names nobody yet.
+            people: Vec::new(),
         }),
     ))
 }
@@ -191,10 +197,13 @@ async fn get_event(
     Path(id): Path<Uuid>,
 ) -> Result<Json<ListedEvent>, ApiError> {
     let (stored, may_edit) = reach(&state, &claims, EventId(id)).await?;
+    // The caller's own people on it, and nobody else's.
+    let people = state.events.people_of(EventId(id), &claims.sub).await?;
     Ok(Json(ListedEvent {
         event: stored.event,
         node_title: stored.node_title,
         may_edit,
+        people,
     }))
 }
 
@@ -257,11 +266,52 @@ async fn update_event(
         )
         .await
         .map_err(or_missing_row(EVENT))?;
+    let people = state.events.people_of(EventId(id), &claims.sub).await?;
     Ok(Json(ListedEvent {
         event,
         node_title,
         may_edit: true,
+        people,
     }))
+}
+
+/// PUT /events/{id}/people/{person_id} — name one of the caller's own
+/// People on an event they can see. Answers their people on it.
+///
+/// SECURITY: the event first (`reach`: a hidden one is a missing one),
+/// then the person, who must be the caller's own. Seeing the event is
+/// enough: a viewer of a shared node names their own people on its
+/// events, for themself alone. No admin bypass on either half: the
+/// rows are bound to `claims.sub`.
+async fn add_person(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path((id, person_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Vec<EventPerson>>, ApiError> {
+    reach(&state, &claims, EventId(id)).await?;
+    Ok(Json(
+        state
+            .events
+            .add_person(EventId(id), PersonId(person_id), &claims.sub)
+            .await?,
+    ))
+}
+
+/// DELETE /events/{id}/people/{person_id} — take one of the caller's own
+/// People off an event. A person the caller does not name there is the
+/// same 404 as a person who doesn't exist.
+async fn remove_person(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path((id, person_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Vec<EventPerson>>, ApiError> {
+    reach(&state, &claims, EventId(id)).await?;
+    Ok(Json(
+        state
+            .events
+            .remove_person(EventId(id), PersonId(person_id), &claims.sub)
+            .await?,
+    ))
 }
 
 /// DELETE /events/{id}

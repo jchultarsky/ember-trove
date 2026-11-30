@@ -13,7 +13,8 @@ Keep it current as part of each change (see `POLICY.md` §10).
   routes, the capture destination, the purge, backup format 19 (#380).
   PR 2: the page (the Events page with its own sidebar entry, an Events
   section on a Project and an Area, occurred events in History, the
-  capture dialog). PR 3: people on an event, with the merge tool.
+  capture dialog) (#381). PR 3: people on an event (migration 063,
+  each account's own rows, the merge tool, backup format 20).
   Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`. A release needs the
   VM snapshot (migration). **After it:** S11b (calendar view).

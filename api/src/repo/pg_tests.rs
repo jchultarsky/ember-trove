@@ -5673,6 +5673,11 @@ async fn seed_two_accounts(pool: &PgPool) -> (uuid::Uuid, uuid::Uuid, uuid::Uuid
             ('{a}', NULL, 'a private', '2026-12-01'), ('{a}', '{a_shared}', 'a on a', '2026-12-01'),
             ('{a}', '{b_node}', 'a on b', '2026-12-01'), ('{b}', NULL, 'b private', '2026-12-01'),
             ('{b}', '{b_node}', 'b on b', '2026-12-01'), ('{b}', '{a_shared}', 'b on a', '2026-12-01')"),
+        // Their people on events (S11a): each account's person on every
+        // event it can name them on, here simply all six.
+        "INSERT INTO event_people (event_id, person_id, owner_id)
+            SELECT e.id, p.id, p.owner_id FROM events e, people p"
+            .to_string(),
         // Focus (#282): each has their own node and the other's in Focus.
         format!("INSERT INTO project_focus (subject_id, node_id, position, why_now) VALUES
             ('{a}', '{a_shared}', 0, 'a on a'), ('{a}', '{b_node}', 1, 'a on b'),
@@ -5791,6 +5796,8 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
         // B's private one, B's on B's node, and A's on B's node, now B's.
         ("SELECT count(*) FROM events", 3),
         ("SELECT count(*) FROM events WHERE title = 'a on b'", 1),
+        // B's person on the three events that are left; A's went with A's people.
+        ("SELECT count(*) FROM event_people", 3),
         ("SELECT count(*) FROM node_mentions", 1), // B's person on B's node
         ("SELECT count(*) FROM note_mentions", 1), // in B's note on B's node
         ("SELECT count(*) FROM tags", 1),
@@ -21336,6 +21343,307 @@ mod event_tests {
         none.events = Some(Vec::new());
         restore(&pool, &none).await;
         assert_eq!(count(&pool, "SELECT count(*) FROM events").await, 0);
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn a_person(pool: &PgPool, owner: &str, name: &str) -> common::person::Person {
+        use crate::repo::person::{PersonRepo, PgPersonRepo};
+        PgPersonRepo::new(pool.clone())
+            .create(
+                owner,
+                &common::person::PersonInput {
+                    display_name: name.into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("person")
+    }
+
+    fn names(people: &[common::event::EventPerson]) -> Vec<&str> {
+        people.iter().map(|p| p.display_name.as_str()).collect()
+    }
+
+    /// SECURITY (owner decision, 2026-11-30): the People an event names
+    /// are each account's own. Two readers of one shared event name
+    /// their own and are answered their own, in every read; nobody names
+    /// another account's person, whose id reads as a missing one.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn an_events_people_are_each_accounts_own_in_every_read(pool: PgPool) {
+        let repo = PgEventRepo::new(pool.clone());
+        let shared = project(&pool, "alice", "Shared").await;
+        grant(&pool, shared, "bob", "editor").await;
+        let event = make(&repo, "alice", input("Review", 5, Some(shared))).await;
+        let ada = a_person(&pool, "alice", "Ada").await;
+        let abe = a_person(&pool, "alice", "Abe").await;
+        let bea = a_person(&pool, "bob", "Bea").await;
+
+        assert_eq!(
+            names(&repo.add_person(event.id, ada.id, "alice").await.unwrap()),
+            ["Ada"]
+        );
+        // By name; a repeat changes nothing.
+        assert_eq!(
+            names(&repo.add_person(event.id, abe.id, "alice").await.unwrap()),
+            ["Abe", "Ada"]
+        );
+        assert_eq!(
+            names(&repo.add_person(event.id, abe.id, "alice").await.unwrap()),
+            ["Abe", "Ada"]
+        );
+        assert_eq!(
+            names(&repo.add_person(event.id, bea.id, "bob").await.unwrap()),
+            ["Bea"]
+        );
+
+        // Each is answered their own, on the event, its node's list and
+        // their calendar; a third account and an admin nobody's.
+        for (who, theirs) in [
+            ("alice", vec!["Abe", "Ada"]),
+            ("bob", vec!["Bea"]),
+            ("carol", vec![]),
+        ] {
+            assert_eq!(names(&repo.people_of(event.id, who).await.unwrap()), theirs);
+            let of_node = repo
+                .list_for_node(shared, who, who == "carol")
+                .await
+                .unwrap();
+            assert_eq!(
+                names(&of_node.events[0].people),
+                theirs,
+                "{who}, the node's list"
+            );
+        }
+        for (who, theirs) in [("alice", vec!["Abe", "Ada"]), ("bob", vec!["Bea"])] {
+            let calendar = repo.list(who, day(1), day(31)).await.unwrap();
+            assert_eq!(
+                names(&calendar.events[0].people),
+                theirs,
+                "{who}, the calendar"
+            );
+        }
+
+        // SECURITY: another account's person, and one that doesn't
+        // exist: one answer, and no row.
+        let missing = common::id::PersonId(uuid::Uuid::new_v4());
+        let mut said = Vec::new();
+        for person in [bea.id, missing] {
+            let e = repo
+                .add_person(event.id, person, "alice")
+                .await
+                .unwrap_err();
+            assert!(matches!(e, EmberTroveError::NotFound(_)), "{e:?}");
+            said.push(e.to_string());
+            // Nor taken off by someone who does not name them.
+            let e = repo
+                .remove_person(event.id, person, "alice")
+                .await
+                .unwrap_err();
+            assert!(matches!(e, EmberTroveError::NotFound(_)), "{e:?}");
+            said.push(e.to_string());
+        }
+        assert!(said.iter().all(|s| s == &said[0]), "{said:?}");
+        assert_eq!(
+            names(&repo.people_of(event.id, "bob").await.unwrap()),
+            ["Bea"]
+        );
+        // The database itself refuses one account's person under another's name.
+        let forged = sqlx::query(
+            "INSERT INTO event_people (event_id, person_id, owner_id) VALUES ($1, $2, 'alice')",
+        )
+        .bind(event.id.0)
+        .bind(bea.id.0)
+        .execute(&pool)
+        .await;
+        assert!(forged.is_err());
+
+        // One's own comes off; with the person or the event, the row goes.
+        assert_eq!(
+            names(&repo.remove_person(event.id, abe.id, "alice").await.unwrap()),
+            ["Ada"]
+        );
+        sqlx::query("DELETE FROM people WHERE id = $1")
+            .bind(ada.id.0)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(repo.people_of(event.id, "alice").await.unwrap().is_empty());
+        repo.delete(event.id, on(shared)).await.unwrap();
+        assert_eq!(count(&pool, "SELECT count(*) FROM event_people").await, 0);
+        // An event that is gone: said as a missing event, not a 500.
+        let e = repo.add_person(event.id, bea.id, "bob").await.unwrap_err();
+        assert!(
+            matches!(&e, EmberTroveError::NotFound(m) if m == EVENT_NOT_FOUND),
+            "{e:?}"
+        );
+    }
+
+    /// One account names at most `MAX_PEOPLE_PER_EVENT` people on one
+    /// event; another account's people there are not counted against it.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn an_event_names_a_bounded_number_of_each_accounts_people(pool: PgPool) {
+        use common::event::{MAX_PEOPLE_PER_EVENT, TOO_MANY_PEOPLE};
+        let repo = PgEventRepo::new(pool.clone());
+        let shared = project(&pool, "alice", "Shared").await;
+        grant(&pool, shared, "bob", "viewer").await;
+        let event = make(&repo, "alice", input("Party", 5, Some(shared))).await;
+        let mut last = None;
+        for i in 0..MAX_PEOPLE_PER_EVENT {
+            let p = a_person(&pool, "alice", &format!("Guest {i:02}")).await;
+            repo.add_person(event.id, p.id, "alice").await.unwrap();
+            last = Some(p.id);
+        }
+        let one_more = a_person(&pool, "alice", "One more").await;
+        let e = repo
+            .add_person(event.id, one_more.id, "alice")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&e, EmberTroveError::Validation(m) if m == TOO_MANY_PEOPLE),
+            "{e:?}"
+        );
+        // A repeat of one already there is still no refusal.
+        repo.add_person(event.id, last.unwrap(), "alice")
+            .await
+            .unwrap();
+        // Bob's are his own count.
+        let bea = a_person(&pool, "bob", "Bea").await;
+        assert_eq!(
+            names(&repo.add_person(event.id, bea.id, "bob").await.unwrap()),
+            ["Bea"]
+        );
+    }
+
+    /// A merge of two people (S8c): the events the one who goes was
+    /// named on name the kept person, once each, and nothing of another
+    /// account's moves.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_merge_moves_the_events_a_person_is_named_on(pool: PgPool) {
+        use crate::repo::person::{PersonRepo, PgPersonRepo};
+        let repo = PgEventRepo::new(pool.clone());
+        let people = PgPersonRepo::new(pool.clone());
+        let both = make(&repo, "alice", input("Both", 1, None)).await;
+        let only_gone = make(&repo, "alice", input("Only the one who goes", 2, None)).await;
+        let only_kept = make(&repo, "alice", input("Only the kept", 3, None)).await;
+        let ada = a_person(&pool, "alice", "Ada").await;
+        let abe = a_person(&pool, "alice", "Abe").await;
+        let shared = project(&pool, "alice", "Shared").await;
+        grant(&pool, shared, "bob", "viewer").await;
+        let seen_by_bob = make(&repo, "alice", input("Seen by Bob", 4, Some(shared))).await;
+        let bea = a_person(&pool, "bob", "Bea").await;
+        for (event, person, owner) in [
+            (both.id, ada.id, "alice"),
+            (both.id, abe.id, "alice"),
+            (only_gone.id, abe.id, "alice"),
+            (only_kept.id, ada.id, "alice"),
+            (seen_by_bob.id, abe.id, "alice"),
+            (seen_by_bob.id, bea.id, "bob"),
+        ] {
+            repo.add_person(event, person, owner).await.unwrap();
+        }
+
+        let plan = people.merge_plan("alice", ada.id, abe.id).await.unwrap();
+        people
+            .merge("alice", ada.id, abe.id, &plan.token)
+            .await
+            .unwrap();
+
+        for event in [both.id, only_gone.id, only_kept.id, seen_by_bob.id] {
+            assert_eq!(
+                names(&repo.people_of(event, "alice").await.unwrap()),
+                ["Ada"],
+                "the kept person, once"
+            );
+        }
+        assert_eq!(
+            names(&repo.people_of(seen_by_bob.id, "bob").await.unwrap()),
+            ["Bea"]
+        );
+        // Nothing still names the one who went.
+        assert_eq!(
+            count(
+                &pool,
+                &format!(
+                    "SELECT count(*) FROM event_people WHERE person_id = '{}'",
+                    abe.id.0
+                )
+            )
+            .await,
+            0
+        );
+        assert_eq!(count(&pool, "SELECT count(*) FROM event_people").await, 5);
+    }
+
+    /// Backup format 20: the People events name come back as they were,
+    /// each under its own account, and an older archive keeps the live
+    /// ones whose event and person are both still there.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn an_events_people_come_back_from_a_backup_and_survive_an_older_one(pool: PgPool) {
+        let repo = PgEventRepo::new(pool.clone());
+        let kept = project(&pool, "alice", "Kept").await;
+        grant(&pool, kept, "bob", "viewer").await;
+        let event = make(&repo, "alice", input("Review", 1, Some(kept))).await;
+        let ada = a_person(&pool, "alice", "Ada").await;
+        let bea = a_person(&pool, "bob", "Bea").await;
+        repo.add_person(event.id, ada.id, "alice").await.unwrap();
+        repo.add_person(event.id, bea.id, "bob").await.unwrap();
+
+        let archive = snapshot(&pool).await;
+        assert_eq!(archive.event_people.as_ref().map(Vec::len), Some(2));
+
+        // Since the backup: one taken off, one added.
+        let abe = a_person(&pool, "alice", "Abe").await;
+        repo.remove_person(event.id, ada.id, "alice").await.unwrap();
+        repo.add_person(event.id, abe.id, "alice").await.unwrap();
+        restore(&pool, &archive).await;
+        assert_eq!(
+            names(&repo.people_of(event.id, "alice").await.unwrap()),
+            ["Ada"]
+        );
+        assert_eq!(
+            names(&repo.people_of(event.id, "bob").await.unwrap()),
+            ["Bea"]
+        );
+
+        // SECURITY: an edited archive that puts Bob's person under
+        // Alice's name brings back nothing for it.
+        let mut edited = archive.clone();
+        for row in edited.event_people.as_mut().unwrap() {
+            row.owner_id = "alice".to_string();
+        }
+        restore(&pool, &edited).await;
+        assert_eq!(
+            names(&repo.people_of(event.id, "alice").await.unwrap()),
+            ["Ada"]
+        );
+        assert!(repo.people_of(event.id, "bob").await.unwrap().is_empty());
+        assert_eq!(count(&pool, "SELECT count(*) FROM event_people").await, 1);
+
+        // An archive from before format 20: the live rows are kept where
+        // both ends are there afterwards.
+        restore(&pool, &archive).await;
+        let mut older = archive.clone();
+        older.event_people = None;
+        let later = make(&repo, "alice", input("Made later", 2, None)).await;
+        repo.add_person(later.id, ada.id, "alice").await.unwrap();
+        restore(&pool, &older).await;
+        assert_eq!(
+            names(&repo.people_of(event.id, "alice").await.unwrap()),
+            ["Ada"]
+        );
+        assert_eq!(
+            names(&repo.people_of(event.id, "bob").await.unwrap()),
+            ["Bea"]
+        );
+        // The later event is not in the archive, so its row has no event.
+        assert_eq!(count(&pool, "SELECT count(*) FROM event_people").await, 2);
+
+        // From before events at all (format 18): the events stay, and
+        // their people with them.
+        let mut oldest = older;
+        oldest.events = None;
+        restore(&pool, &oldest).await;
+        assert_eq!(count(&pool, "SELECT count(*) FROM event_people").await, 2);
     }
 
     /// A capture becomes an event in one transaction: the capture goes

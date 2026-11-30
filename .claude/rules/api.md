@@ -729,9 +729,47 @@ cargo check && cargo clippy -- -D warnings
   transaction.
 - Nothing about an event goes to the activity log, a webhook, search
   or the export.
-- Not built: people on an event (PR 3: a second table, read for its
-  owner only, and the merge tool), a calendar view (S11b), milestones
-  (S12). Recurrence is not planned (§11).
+- **The People an event names** (`event_people`, migration 063).
+  - **SECURITY: a row belongs to an account, not to the event.**
+    `owner_id` is the account whose person it is, and every statement
+    binds it to a person (`&str`, never an `Option`): `people_of`,
+    `add_person`, `remove_person`, and the `people_json` subquery of
+    both lists. So two readers of one shared event each name their own
+    people and are answered their own; an admin is answered nobody's.
+    The owner decided "shown only to the owner" (2026-11-30); the
+    developer's reading is that every reader is the owner of their own
+    rows, which shows nobody anything of anyone else's.
+  - The names ride on the event's own answer (`ListedEvent.people`),
+    **for the caller**, as mention names ride on a text's. A new route
+    that answers a `ListedEvent` fills it with `people_of(id,
+    &claims.sub)`, never for the event's author.
+  - `PUT`/`DELETE /events/{id}/people/{person_id}`: `reach` first (a
+    hidden event is a missing event, whoever the person is), then the
+    repo. Seeing the event is enough; `may_edit` is not asked. The
+    person is read by id **and owner**: another account's is the same
+    404 as a missing one, and is never locked or waited on.
+  - **The database enforces "one account"**: the key names the person
+    by `(id, owner_id)`. Don't replace it with a single column.
+  - `MAX_PEOPLE_PER_EVENT` (20) is per account per event, checked in
+    the insert's transaction; a repeat is not a refusal.
+  - **Lock order: the person, then the row.** `add_person` takes
+    `FOR KEY SHARE` on the person's row (what the foreign key would
+    take) before it inserts. The merge holds its two people and then
+    their `event_people` rows (`FOR UPDATE`, in order), and moves them
+    by `UPDATE … SET person_id` where the kept person is not already
+    named: no event's row is read or locked. The rows are no part of
+    the merge's plan or token: nothing about them is shown or chosen.
+  - Purge: they go with the account's people (cascade); the sweep
+    covers `event_people.owner_id`.
+  - **Backup format 20**: `event_people: Option<Vec<EventPersonRecord>>`.
+    Every restore replaces the people, and the cascade empties the
+    rows. `Some` replaces them; `None` puts the live ones back, read
+    before anything is deleted. Either way only what
+    `event::restorable_people` lets through, against the events and
+    people **as the database holds them after the restore**.
+- Not built: a person's page does not list the events they are named
+  on; a calendar view (S11b); milestones (S12). Recurrence is not
+  planned (§11).
 
 ## Captures (#234)
 
