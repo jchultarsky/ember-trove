@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.36.0] - 2026-11-29
+
 ### Added
 - **People are linked to Companies** (S10b, #373; ONTOLOGY §8.1).
   - A person's page has a **Companies** section: link them to one of
