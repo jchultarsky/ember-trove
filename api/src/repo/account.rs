@@ -248,6 +248,7 @@ impl AccountRepo for PgAccountRepo {
                 subject_id,
             )
             .await?,
+            events: count(&mut conn, EVENTS_DELETED, subject_id).await?,
             files: count(&mut conn, FILES, subject_id).await?,
             settings,
         })
@@ -334,6 +335,23 @@ impl AccountRepo for PgAccountRepo {
             subject_id,
         )
         .await?;
+        // S11a: an event they made on someone else's node stays with
+        // that node, as a task does, and passes to its owner. The rest
+        // (on no node, or on their own nodes) go. Before the nodes, so
+        // those on their own nodes are counted here.
+        exec(
+            &mut tx,
+            "UPDATE events e SET owner_id = n.owner_id FROM nodes n
+             WHERE e.node_id = n.id AND e.owner_id = $1 AND n.owner_id <> $1",
+            subject_id,
+        )
+        .await?;
+        let events = exec(
+            &mut tx,
+            "DELETE FROM events WHERE owner_id = $1",
+            subject_id,
+        )
+        .await?;
         // Before the nodes, so favorites of their own nodes are counted
         // here rather than vanishing in the cascade.
         let mut settings = 0;
@@ -386,6 +404,7 @@ impl AccountRepo for PgAccountRepo {
             captures,
             people,
             companies,
+            events,
             files,
             settings,
         })
@@ -400,6 +419,11 @@ const SHARED_NODES: &str = "SELECT count(DISTINCT n.id) FROM nodes n
 /// Their live tasks on other people's nodes.
 const TASKS_HANDED_OVER: &str = "SELECT count(*) FROM node_tasks t JOIN nodes n ON n.id = t.node_id
      WHERE t.owner_id = $1 AND n.owner_id <> $1 AND t.deleted_at IS NULL";
+
+/// Their events that a purge deletes: all but those on other people's
+/// nodes, which are handed over.
+const EVENTS_DELETED: &str = "SELECT count(*) FROM events e LEFT JOIN nodes n ON n.id = e.node_id
+     WHERE e.owner_id = $1 AND (e.node_id IS NULL OR n.owner_id = $1)";
 
 /// Files attached to their nodes.
 const FILES: &str = "SELECT count(*) FROM attachments a JOIN nodes n ON n.id = a.node_id

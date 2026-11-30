@@ -9,6 +9,7 @@ pub mod companies;
 pub mod data_health;
 pub mod edges;
 pub mod editor_prefs;
+pub mod events;
 pub mod export;
 pub mod favorites;
 pub mod graph;
@@ -169,6 +170,7 @@ pub fn build_router(state: AppState) -> anyhow::Result<Router> {
         .nest("/inbox", inbox::router())
         .nest("/captures", captures::router())
         .nest("/companies", companies::router())
+        .nest("/events", events::router())
         .nest("/nodes/{node_id}/notes", notes::node_note_router())
         .nest("/notes", notes::note_router())
         .nest("/edges", edges::router())

@@ -134,7 +134,13 @@ pub struct EntityCounts {
 /// nothing, so the number moves. Archives of 3 to 17 still restore: none
 /// holds an account number, and the live ones are kept where their
 /// company is still there afterwards ([`BackupData::company_accounts`]).
-pub const SCHEMA_VERSION: u32 = 18;
+/// 19 (S11a, #379): the archive carries events (`events`). An older
+/// release would restore the nodes without their events, delete the
+/// live ones with the nodes and say nothing, so the number moves.
+/// Archives of 3 to 18 still restore: none holds an event, and the live
+/// ones are kept where their node is still there afterwards, or where
+/// they are on no node ([`BackupData::events`]).
+pub const SCHEMA_VERSION: u32 = 19;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -607,6 +613,15 @@ pub struct BackupData {
     /// installation with another key brings back rows it can't show.
     #[serde(default)]
     pub company_accounts: Option<Vec<crate::company_account::AccountRecord>>,
+    /// Every event, all owners (S11a). An event on a node goes with the
+    /// node, and every restore replaces the nodes; one on no node hangs
+    /// on nothing. `Some` replaces them all with the archive's. `None`
+    /// (an archive from before format 19) never held any: the live ones
+    /// are read before the nodes are replaced and put back where their
+    /// node is there after the restore, or where they have none. Either
+    /// way only what `event::restorable` lets through comes back.
+    #[serde(default)]
+    pub events: Option<Vec<crate::event::Event>>,
 }
 
 impl BackupData {
@@ -925,7 +940,7 @@ mod tests {
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 18);
+        assert_eq!(SCHEMA_VERSION, 19);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )

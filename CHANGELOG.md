@@ -6,6 +6,34 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Events: the data and the API** (S11a, #379; ONTOLOGY §10, §11).
+  Something that happens, known about and not completable: a title, a
+  day, an optional time of day, an open type label, optional text, and
+  at most one Project or Area it is about. No page yet; that is the
+  next change.
+  - `GET /api/events?from=&to=` (your calendar between two days),
+    `POST /api/events`, `GET`/`PUT`/`DELETE /api/events/{id}`,
+    `GET /api/nodes/{id}/events`.
+  - The day and the time are kept as written, with no time zone.
+  - A capture can become an event (`"into": "event"`).
+  - Deleting a node says how many events go with it. Deleting an
+    account deletes its events; one it made on someone else's node
+    passes to that node's owner, as a task does.
+  - Backups carry events (format 19). An older archive leaves the live
+    ones in place where their node is still there.
+
+### Security
+- **An event on a node follows the node's rights; one on no node is its
+  author's alone**, with no admin access (owner decision, 2026-11-30).
+  To anyone else an event answers exactly like an id that doesn't
+  exist.
+- **No move takes an event out of a shared node except by the node's
+  owner**: to a node of another account, or off its node. An editor
+  whose share ends keeps nothing.
+- A save or a delete lands only on the event as its rights check saw
+  it: one moved in between is refused.
+
 ## [3.37.0] - 2026-11-30
 
 ### Added
