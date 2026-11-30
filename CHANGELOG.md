@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.38.0] - 2026-11-30
+
 ### Added
 - **Events** (S11a, #379; ONTOLOGY §10, §11). Something that happens,
   known about and not completable: a title, a day, an optional time of
