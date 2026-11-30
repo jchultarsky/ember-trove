@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.37.0] - 2026-11-30
+
 ### Added
 - **Account numbers on a Company** (S10c, #376; ONTOLOGY §8.1): a label
   and a number ("Customer no.", "my employee id"), up to 20 a company.
