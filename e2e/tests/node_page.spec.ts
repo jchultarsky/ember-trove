@@ -61,7 +61,7 @@ test('every section is in the outline and one shared look (#131)', async ({ page
     await page.getByRole('button', { name: 'Sections', exact: true }).click();
     const items = page.getByRole('menu', { name: 'Sections' }).getByRole('menuitem');
     await expect(items).toHaveText([
-      /Brief/, /Tasks/, /History/, /People/, /External Links/, /Connections/, /Local Graph/,
+      /Brief/, /Tasks/, /Events/, /History/, /People/, /External Links/, /Connections/, /Local Graph/,
       /Unlinked Mentions/, /Attachments/, /Sharing/, /Versions/, /Activity/,
     ]);
     // Jumping to a collapsed section opens and focuses it.
@@ -70,8 +70,9 @@ test('every section is in the outline and one shared look (#131)', async ({ page
     await expect(versions).toBeFocused();
     await expect(versions.getByRole('button', { name: /Versions/ })).toHaveAttribute('aria-expanded', 'true');
     // One heading style: every section heading is an h2, named like the outline.
-    // Public Links went and People came (#147); the Brief came (#282).
-    await expect(page.locator('[data-testid^="node-"] h2')).toHaveCount(12);
+    // Public Links went and People came (#147); the Brief came (#282);
+    // Events came (S11a).
+    await expect(page.locator('[data-testid^="node-"] h2')).toHaveCount(13);
   } finally {
     await request.delete(`/api/nodes/${node.id}`);
   }

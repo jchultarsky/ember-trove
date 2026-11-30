@@ -20986,9 +20986,35 @@ mod event_tests {
         let of_viewed = repo.list_for_node(viewed, "bob", false).await.unwrap();
         assert_eq!(of_viewed.events.len(), 1);
         assert!(!of_viewed.events[0].may_edit);
+        assert!(!of_viewed.may_add, "a viewer adds nothing");
+        assert!(
+            repo.list_for_node(shared, "bob", false)
+                .await
+                .unwrap()
+                .may_add
+        );
+        assert!(repo.list("bob", day(1), day(31)).await.unwrap().may_add);
+        // An editor of a node that is no Project or Area adds none there.
+        let article = NodeId(insert_raw_node(&pool, "alice", "article", "An article", "").await);
+        own(&pool, article, "alice").await;
+        assert!(
+            !repo
+                .list_for_node(article, "alice", false)
+                .await
+                .unwrap()
+                .may_add
+        );
+        assert!(
+            !repo
+                .list_for_node(article, "an-admin", true)
+                .await
+                .unwrap()
+                .may_add
+        );
         assert_eq!(of_viewed.events[0].node_title.as_deref(), Some("Viewed"));
         let as_admin = repo.list_for_node(viewed, "an-admin", true).await.unwrap();
         assert!(as_admin.events[0].may_edit);
+        assert!(as_admin.may_add);
         let of_alices = repo.list_for_node(alices, "alice", false).await.unwrap();
         let listed: Vec<&str> = of_alices
             .events

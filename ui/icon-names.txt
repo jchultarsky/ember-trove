@@ -44,6 +44,8 @@ edit_note
 editor
 email
 error
+event
+events
 expand_less
 expand_more
 fact_check

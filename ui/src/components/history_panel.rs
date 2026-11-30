@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 
 use common::{
     activity::ActivityEntry,
-    history::{Chronology, HistoryItem, initial_cut, merge},
+    history::{Chronology, HistoryItem, initial_cut, merge_with_events},
     id::NodeId,
     note::{CreateNoteRequest, ReaderNote, UpdateNoteRequest},
 };
@@ -590,6 +590,11 @@ pub fn HistoryPanel(
     /// (its state, its status label, its Brief), so the changes read again.
     #[prop(into)]
     changes_refresh: Signal<u32>,
+    /// The node's events (S11a), when its kind has any: those whose day
+    /// has passed take their place in the chronology. Read by the page,
+    /// once, for this section and the Events section above it.
+    #[prop(optional_no_strip)]
+    events: Option<crate::components::events::NodeEvents>,
 ) -> impl IntoView {
     let refresh = RwSignal::new(0u32);
     let changes_retry = RwSignal::new(0u32);
@@ -693,7 +698,9 @@ pub fn HistoryPanel(
     Effect::new(move |_| {
         let merged = notes.get().and_then(Result::ok).map(|notes| {
             let (entries, more) = changes.get().and_then(Result::ok).unwrap_or_default();
-            merge(notes, entries, more)
+            // Occurred by this reader's own calendar, at their own time.
+            let occurred = events.map(|e| e.occurred()).unwrap_or_default();
+            merge_with_events(notes, entries, more, occurred)
         });
         chronology.set(merged);
     });
@@ -704,7 +711,17 @@ pub fn HistoryPanel(
     let phase = Memo::new(move |_| notes.with(|n| n.as_ref().map(Result::is_ok)));
     // The changes have answered, well or not. Until then "nothing yet"
     // would be a guess, and after a failure it would be untrue.
-    let changes_known = move || matches!(changes.get(), Some(Ok(_)));
+    // And the events, where the node has any: an unread or failed read
+    // of them is no "nothing yet" either.
+    let changes_known = move || {
+        matches!(changes.get(), Some(Ok(_))) && events.is_none_or(|e| e.answered() && !e.failed())
+    };
+    let events_busy = RwSignal::new(false);
+    let event_changed = Callback::new(move |()| {
+        if let Some(e) = events {
+            e.reread();
+        }
+    });
     let total = move || chronology.with(|c| c.as_ref().map_or(0, |c| c.items.len()));
     let cut = move || chronology.with(|c| c.as_ref().map_or(0, |c| initial_cut(&c.items)));
     let visible = move || {
@@ -941,10 +958,25 @@ pub fn HistoryPanel(
                                         format!("{}@{}", item.key(), note.updated_at.timestamp_micros())
                                     }
                                     HistoryItem::Change(_) => item.key(),
+                                    HistoryItem::Event(occurred) => format!(
+                                        "{}@{}",
+                                        item.key(),
+                                        occurred.event.event.updated_at.timestamp_micros()
+                                    ),
                                 }
                                 children=move |item| match item {
                                     HistoryItem::Note(note) => view! { <NoteCard note=note ctx=ctx /> }.into_any(),
                                     HistoryItem::Change(entry) => view! { <ChangeLine entry=entry /> }.into_any(),
+                                    // The Events section's own row, so a
+                                    // past event is changed or deleted here.
+                                    HistoryItem::Event(occurred) => view! {
+                                        <div class="rounded-lg border border-stone-200 dark:border-stone-800"
+                                            data-testid="history-event">
+                                            <crate::components::events::EventRow event=occurred.event
+                                                show_node=false fixed_node=Some(node_id)
+                                                busy=events_busy on_changed=event_changed />
+                                        </div>
+                                    }.into_any(),
                                 }
                             />
                         </div>

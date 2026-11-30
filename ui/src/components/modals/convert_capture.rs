@@ -1,6 +1,7 @@
 //! Convert a capture into exactly one thing (ONTOLOGY §9.1, #234): a new
-//! node (optionally filed into its home), a note on a node, or a Task in a
-//! Project. The server makes it and deletes the capture in one transaction.
+//! node (optionally filed into its home), a note on a node, a Task in a
+//! Project, or an Event (S11a). The server makes it and deletes the
+//! capture in one transaction.
 //!
 //! The text is prefilled and may be reworded. What the form would send is
 //! checked with `ConvertCaptureRequest::checked`, the server's own rule, so
@@ -35,15 +36,17 @@ enum Dest {
     Node,
     Note,
     Task,
+    Event,
 }
 
 impl Dest {
-    const ALL: [Dest; 3] = [Dest::Node, Dest::Note, Dest::Task];
+    const ALL: [Dest; 4] = [Dest::Node, Dest::Note, Dest::Task, Dest::Event];
     fn label(self) -> &'static str {
         match self {
             Dest::Node => "Node",
             Dest::Note => "Note",
             Dest::Task => "Task",
+            Dest::Event => "Event",
         }
     }
 }
@@ -54,6 +57,9 @@ const KINDS: [NodeType; 4] = [
     NodeType::Area,
     NodeType::Reference,
 ];
+
+/// The kinds of node an event may be about.
+const EVENT_NODES: &[NodeType] = &[NodeType::Project, NodeType::Area];
 
 /// A Task's title is one line: the capture's lines joined, whole.
 fn one_line(text: &str) -> String {
@@ -83,6 +89,13 @@ pub fn ConvertCaptureDialog(
     // task is set up the way a task made in its Project is.
     let priority = RwSignal::new("medium".to_string());
     let due = RwSignal::new(String::new());
+    // An Event (S11a): the first line is its title, the rest its notes.
+    // Its day starts as today and is the person's to set.
+    let event_title = RwSignal::new(first.clone());
+    let event_notes = RwSignal::new(rest.clone().unwrap_or_default());
+    let event_day = RwSignal::new(crate::components::format_helpers::local_today().to_string());
+    let event_time = RwSignal::new(String::new());
+    let event_node: RwSignal<Option<(NodeId, String)>> = RwSignal::new(None);
     let busy = RwSignal::new(false);
     let error: RwSignal<Option<String>> = RwSignal::new(None);
 
@@ -104,6 +117,14 @@ pub fn ConvertCaptureDialog(
                 title: task_title.get(),
                 due_date: due.get().trim().parse::<NaiveDate>().ok(),
                 priority: Some(parse_priority(&priority.get())),
+            },
+            Dest::Event => ConvertCaptureRequest::Event {
+                title: event_title.get(),
+                on_day: event_day.get().trim().parse::<NaiveDate>().ok()?,
+                at_time: common::event::parse_time_field(&event_time.get()).ok()?,
+                label: None,
+                body: Some(event_notes.get()),
+                node_id: event_node.get().map(|(id, _)| id),
             },
         })
     };
@@ -172,6 +193,7 @@ pub fn ConvertCaptureDialog(
             Dest::Node => type_label(kind.get_untracked().as_str()).to_string(),
             Dest::Note => note_node.get_untracked().map(|n| n.1).unwrap_or_default(),
             Dest::Task => project.get_untracked().map(|n| n.1).unwrap_or_default(),
+            Dest::Event => event_node.get_untracked().map(|n| n.1).unwrap_or_default(),
         };
         busy.set(true);
         error.set(None);
@@ -193,7 +215,11 @@ pub fn ConvertCaptureDialog(
                         // An event on a node opens there; one on no node
                         // is on the Events page.
                         Converted::Event { node_id, .. } => (
-                            "Made an event".to_string(),
+                            if made_in.is_empty() {
+                                "Made an event".to_string()
+                            } else {
+                                format!("Added an event to \u{201c}{made_in}\u{201d}")
+                            },
                             node_id.map_or_else(
                                 || "/events".to_string(),
                                 |node| format!("/nodes/{node}"),
@@ -339,6 +365,31 @@ pub fn ConvertCaptureDialog(
                             <PriorityPicker value=priority />
                             <DueDateField value=due />
                         </div>
+                    }.into_any(),
+                    Dest::Event => view! {
+                        <input class=field aria-label="Event title" prop:value=move || event_title.get()
+                            on:input=move |ev| event_title.set(event_target_value(&ev)) />
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <input type="date" class="rounded-md border border-stone-200 dark:border-stone-700 \
+                                bg-transparent px-2 py-1 text-sm text-stone-900 dark:text-stone-100"
+                                aria-label="Day" data-testid="event-day"
+                                prop:value=move || event_day.get()
+                                on:input=move |ev| event_day.set(event_target_value(&ev)) />
+                            <input type="time" class="rounded-md border border-stone-200 dark:border-stone-700 \
+                                bg-transparent px-2 py-1 text-sm text-stone-900 dark:text-stone-100"
+                                aria-label="Time (optional)" data-testid="event-time"
+                                prop:value=move || event_time.get()
+                                on:input=move |ev| event_time.set(event_target_value(&ev)) />
+                        </div>
+                        <textarea class=format!("{field} min-h-[4rem]") aria-label="Notes"
+                            prop:value=move || event_notes.get()
+                            on:input=move |ev| event_notes.set(event_target_value(&ev))></textarea>
+                        <NodePicker selected=event_node only_types=EVENT_NODES on_commit=after_pick
+                            placeholder="About a Project or an Area (optional)\u{2026}" />
+                        <p class="text-xs text-stone-500">
+                            "On a Project or an Area, everyone who can see it sees the event. \
+                             On none, only you do."
+                        </p>
                     }.into_any(),
                 }}
                 <Show when=move || error.get().is_some()>

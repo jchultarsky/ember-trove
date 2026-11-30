@@ -19,6 +19,9 @@ pub enum NodeSection {
     /// The Project Brief (#282): where the project stands now.
     Brief,
     Tasks,
+    /// What is still to come on a Project or an Area (S11a; ONTOLOGY
+    /// §11). What has occurred is in History.
+    Events,
     /// What occurred about the node (S6d; ONTOLOGY §10): its notes and
     /// the changes to it, in one chronology. Was "Notes".
     History,
@@ -37,9 +40,10 @@ pub enum NodeSection {
 
 impl NodeSection {
     /// Page order: the outline lists them this way.
-    pub const ALL: [NodeSection; 12] = [
+    pub const ALL: [NodeSection; 13] = [
         NodeSection::Brief,
         NodeSection::Tasks,
+        NodeSection::Events,
         NodeSection::History,
         NodeSection::People,
         NodeSection::Links,
@@ -56,6 +60,7 @@ impl NodeSection {
         match self {
             NodeSection::Brief => "Brief",
             NodeSection::Tasks => "Tasks",
+            NodeSection::Events => "Events",
             NodeSection::History => "History",
             NodeSection::People => "People",
             NodeSection::Links => "External Links",
@@ -77,6 +82,8 @@ impl NodeSection {
         match self {
             NodeSection::Brief => "segment",
             NodeSection::Tasks => "check_box",
+            // The sidebar's Events entry is `event`: this one must differ (#173).
+            NodeSection::Events => "calendar_month",
             NodeSection::History => "history",
             NodeSection::People => "person",
             NodeSection::Links => "open_in_new",
@@ -96,6 +103,7 @@ impl NodeSection {
         match self {
             NodeSection::Brief => "brief",
             NodeSection::Tasks => "tasks",
+            NodeSection::Events => "events",
             NodeSection::History => "history",
             NodeSection::People => "people",
             NodeSection::Links => "links",

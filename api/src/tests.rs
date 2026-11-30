@@ -10440,6 +10440,7 @@ impl crate::repo::event::EventRepo for StubEventRepo {
         Ok(common::event::EventList {
             events,
             more: false,
+            may_add: true,
         })
     }
     async fn list_for_node(
@@ -10465,9 +10466,11 @@ impl crate::repo::event::EventRepo for StubEventRepo {
                 may_edit: edits,
             })
             .collect();
+        let kind = StubNodeRepo.get(node).await?.node_type;
         Ok(common::event::EventList {
             events,
             more: false,
+            may_add: edits && common::event::kind_holds_events(&kind),
         })
     }
     async fn create(
@@ -10940,10 +10943,16 @@ async fn a_nodes_events_are_read_by_its_viewers_only() {
     let (status, body) = app.call(fake_claims(), of(AZ_VIEW_PROJECT)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["events"][0]["may_edit"], false);
+    assert_eq!(body["may_add"], false);
     let (_, body) = app.call(fake_claims(), of(AZ_SHARED_PROJECT)).await;
     assert_eq!(body["events"][0]["may_edit"], true);
+    assert_eq!(body["may_add"], true);
     let (_, body) = app.call(another_admin(), of(AZ_VIEW_PROJECT)).await;
     assert_eq!(body["events"][0]["may_edit"], true);
+    assert_eq!(body["may_add"], true);
+    // The caller's own Article: theirs to edit, and no place for events.
+    let (_, body) = app.call(fake_claims(), of(AZ_MY_ARTICLE)).await;
+    assert_eq!(body["may_add"], false);
 
     let asked = app.repo.asked_for.lock().unwrap().len();
     let foreign = app.call(a_stranger(), of(AZ_VIEW_PROJECT)).await;

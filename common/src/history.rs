@@ -5,17 +5,30 @@
 //! the changes its log holds that are something that *happened* to it
 //! (`ActivityAction::is_history`: a status label or a state changed, a
 //! cascade closed things, a Brief was replaced, it was published or
-//! archived). Events join it in a later slice (S11a).
+//! archived), and the events on it whose day has passed (S11a, §11).
 //!
-//! This module is the rule for putting the two together and nothing
-//! else. The notes and the changes are read by their own routes, each
-//! with its own rights and redaction; [`merge`] interleaves what a reader
-//! was given.
+//! This module is the rule for putting them together and nothing else.
+//! The notes, the changes and the events are read by their own routes,
+//! each with its own rights and redaction; [`merge`] and
+//! [`merge_with_events`] interleave what a reader was given.
 
 use chrono::{DateTime, Utc};
 
 use crate::activity::ActivityEntry;
+use crate::event::ListedEvent;
 use crate::note::ReaderNote;
+
+/// An event that has occurred, with its place in the chronology.
+///
+/// An event's day and time are as written, with no time zone, and
+/// "occurred" is by the reader's own calendar. So the page that reads
+/// the events decides which have occurred and where each falls in its
+/// reader's time (`at`); this module only puts it in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OccurredEvent {
+    pub at: DateTime<Utc>,
+    pub event: ListedEvent,
+}
 
 /// One line of a History.
 #[derive(Debug, Clone)]
@@ -24,6 +37,9 @@ pub enum HistoryItem {
     Note(ReaderNote),
     /// A change, at the time it was made.
     Change(ActivityEntry),
+    /// An event whose day has passed, at its day (and time, if it has
+    /// one) in the reader's own time.
+    Event(OccurredEvent),
 }
 
 impl HistoryItem {
@@ -33,6 +49,7 @@ impl HistoryItem {
         match self {
             Self::Note(note) => note.created_at,
             Self::Change(change) => change.created_at,
+            Self::Event(occurred) => occurred.at,
         }
     }
 
@@ -44,6 +61,7 @@ impl HistoryItem {
         match self {
             Self::Note(note) => format!("n:{}", note.id),
             Self::Change(change) => format!("c:{}", change.id.0),
+            Self::Event(occurred) => format!("e:{}", occurred.event.event.id),
         }
     }
 
@@ -52,13 +70,14 @@ impl HistoryItem {
         matches!(self, Self::Note(_))
     }
 
-    /// The order within one instant: notes before changes, then the
+    /// The order within one instant: notes before changes before events, then the
     /// larger id first (as the two reads order their own rows), so the
     /// order is total and the same on every load.
     fn tie(&self) -> (u8, std::cmp::Reverse<uuid::Uuid>) {
         match self {
             Self::Note(note) => (0, std::cmp::Reverse(note.id.0)),
             Self::Change(change) => (1, std::cmp::Reverse(change.id.0)),
+            Self::Event(occurred) => (2, std::cmp::Reverse(occurred.event.event.id.0)),
         }
     }
 }
@@ -89,6 +108,20 @@ pub struct Chronology {
 /// occurred.
 #[must_use]
 pub fn merge(notes: Vec<ReaderNote>, changes: Vec<ActivityEntry>, more: bool) -> Chronology {
+    merge_with_events(notes, changes, more, Vec::new())
+}
+
+/// [`merge`], with the node's occurred events among the notes and the
+/// changes. The caller gives only events that have occurred for its
+/// reader (`event::occurred`); an event is not cut by `more`, which is
+/// about the changes alone.
+#[must_use]
+pub fn merge_with_events(
+    notes: Vec<ReaderNote>,
+    changes: Vec<ActivityEntry>,
+    more: bool,
+    events: Vec<OccurredEvent>,
+) -> Chronology {
     // Taken over every row read, History or not: nothing older than the
     // oldest of them was read at all.
     let changes_cut_at = more
@@ -103,6 +136,7 @@ pub fn merge(notes: Vec<ReaderNote>, changes: Vec<ActivityEntry>, more: bool) ->
                 .filter(|change| change.action.is_history())
                 .map(HistoryItem::Change),
         )
+        .chain(events.into_iter().map(HistoryItem::Event))
         .collect();
     items.sort_by(|a, b| b.at().cmp(&a.at()).then_with(|| a.tie().cmp(&b.tie())));
     Chronology {
@@ -191,8 +225,55 @@ mod tests {
             .map(|item| match item {
                 HistoryItem::Note(n) => format!("n{}", n.id.0.as_u128()),
                 HistoryItem::Change(c) => format!("c{}", c.id.0.as_u128()),
+                HistoryItem::Event(e) => format!("e{}", e.event.event.id.0.as_u128()),
             })
             .collect()
+    }
+
+    fn occurred(id: u128, minutes: i64) -> OccurredEvent {
+        let when = at(minutes);
+        OccurredEvent {
+            at: when,
+            event: ListedEvent {
+                event: crate::event::Event {
+                    id: crate::id::EventId(Uuid::from_u128(id)),
+                    owner_id: "alice".into(),
+                    node_id: Some(NodeId(Uuid::nil())),
+                    title: format!("event {id}"),
+                    on_day: when.date_naive(),
+                    at_time: None,
+                    label: None,
+                    body: None,
+                    created_at: when,
+                    updated_at: when,
+                },
+                node_title: None,
+                may_edit: false,
+            },
+        }
+    }
+
+    #[test]
+    fn occurred_events_take_their_place_among_notes_and_changes() {
+        let merged = merge_with_events(
+            vec![note(1, 10), note(2, 30)],
+            vec![change(1, 20, ActivityAction::StatusChanged)],
+            false,
+            vec![occurred(1, 25), occurred(2, 5), occurred(3, 30)],
+        );
+        // Newest first; at one instant a note, then an event.
+        assert_eq!(keys(&merged), ["n2", "e3", "e1", "c1", "n1", "e2"]);
+        assert_eq!(merged.items[1].key(), format!("e:{}", Uuid::from_u128(3)));
+        assert!(!merged.items[1].is_note());
+        // Events are not what `more` is about.
+        let cut = merge_with_events(vec![], vec![], true, vec![occurred(1, 0)]);
+        assert_eq!(cut.changes_cut_at, None);
+        assert_eq!(keys(&cut), ["e1"]);
+        // Without events it is `merge`.
+        assert_eq!(
+            keys(&merge(vec![note(1, 10)], vec![], false)),
+            keys(&merge_with_events(vec![note(1, 10)], vec![], false, vec![]))
+        );
     }
 
     #[test]

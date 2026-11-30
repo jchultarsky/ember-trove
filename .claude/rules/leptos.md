@@ -24,7 +24,7 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   <Route path=path!("/tasks/captures") view=|| view!{ <TasksView active=TasksTab::Captures/> } />
   ```
 - **URL map:** `/tasks/my-day` · `/tasks/captures` · `/tasks/calendar` · `/dashboard` ·
-  `/graph` · `/search` · `/notes` · `/people` · `/people/:id` · `/companies` · `/companies/:id` · `/nodes` · `/nodes/new` · `/nodes/:id` ·
+  `/graph` · `/search` · `/notes` · `/people` · `/people/:id` · `/companies` · `/companies/:id` · `/events` · `/nodes` · `/nodes/new` · `/nodes/:id` ·
   `/nodes/:id/edit` · `/tags` · `/templates` · `/data-health` · `/webhooks` · `/admin/users` · `/admin/permissions` ·
   `/admin/backup` · `/admin/performance`. Legacy `/my-day`, `/inbox`, `/calendar` redirect to `/tasks/...`
   (bookmarks/PWA shortcuts predating v2.3.0). The Inbox became Captures (S4c,
@@ -557,6 +557,53 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   - Remove asks first (`InlineConfirm`): a number can't be brought back.
   - The fields are checked with `common::company_account`'s rules
     before anything is sent, and are `autocomplete="off"`.
+- **Events** (S11a, #379; `events.rs`): `EventsView` (the page, its own
+  sidebar entry by owner decision of 2026-11-30), `NodeEventsSection`
+  (a Project's or an Area's page), and the one `EventForm` and
+  `EventRow` they and History share.
+  - **A node's events are read once for its page**: `NodeEvents`, made
+    in `NodeView` only for a kind that holds events
+    (`common::event::kind_holds_events`), and handed to the Events
+    section and to `HistoryPanel`. A new place on the node page that
+    shows events takes the same handle; it never calls
+    `fetch_node_events` itself.
+  - **The section shows what is to come; History shows what has
+    occurred.** The split is `common::event::by_day` with the reader's
+    own `local_today()`. Never decide "past" from a UTC date, and never
+    ask the server.
+  - **In History an event is placed by the reader's own clock**
+    (`place_in_time`: its day and time as written, read in the
+    browser's zone; the start of the day when it has no time). That
+    instant is only for ordering among notes. What is shown is always
+    `when_words`, as written.
+  - History draws an occurred event with `EventRow` itself, so one that
+    did not happen is changed or deleted there. A change bumps
+    `NodeEvents::reread`, and both sections follow.
+  - "Nothing yet" in History also waits for the events read
+    (`changes_known`): unread or failed is not empty.
+  - **Controls follow the API's answers**: a row's `may_edit`, a list's
+    `may_add`. Don't work out rights from `is_owner` or a grant list
+    here.
+  - **A write applies at once**; the form is no part of any draft. It
+    sends what `common::event::normalize` lets through (`typed_event`),
+    so a refusal is the API's sentence without the round trip. Save
+    sends the `updated_at` the row was drawn from.
+  - On a node's page the form has no node picker (`fixed_node`): a new
+    event goes on that node and a changed one stays where it is. The
+    Events page's form has the picker (`NodePicker`, Projects and
+    Areas) and says who will see the event.
+  - The lists are keyed `<For>`s (`EventRows`) under a memoised phase,
+    as History is: a read that brings the same events redraws none, so
+    an open form stays.
+  - A form's Escape is its own (`stop_propagation`); Ctrl/⌘+Enter
+    saves. Plain Enter does not: the notes field is a textarea.
+  - A title, a label and the notes are text. A node's name is an
+    `<a href>`.
+  - Icons: `events::EVENTS_ICON` (`event`) for the sidebar and the
+    page, `calendar_month` for the node section (a section's icon must
+    differ from the sidebar's, #173).
+  - The capture dialog's Event choice sends the same fields; its node
+    is optional.
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.

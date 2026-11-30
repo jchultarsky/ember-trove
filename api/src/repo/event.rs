@@ -377,6 +377,8 @@ impl EventRepo for PgEventRepo {
         Ok(EventList {
             events: rows.into_iter().map(ListedEvent::from).collect(),
             more,
+            // An event on no node is anyone's to make for themself.
+            may_add: true,
         })
     }
 
@@ -406,9 +408,34 @@ impl EventRepo for PgEventRepo {
         .map_err(internal("list a node's events"))?;
         let (mut rows, more) = cut(rows);
         rows.reverse();
+        // Whether this reader may add one here: the write rule of
+        // `POST /events` read for them (an editor, on a Project or an
+        // Area), so the page offers it only where the call would pass.
+        let adds: Option<(String, bool)> = sqlx::query_as(&format!(
+            "SELECT n.node_type::text, ($3 OR {edits}) FROM nodes n WHERE n.id = $2",
+            edits = editable_by("n.id", 1),
+        ))
+        .bind(subject)
+        .bind(node.0)
+        .bind(edits_all)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal("list a node's events"))?;
+        let may_add = match adds {
+            Some((kind, edits)) => {
+                edits
+                    && common::event::kind_holds_events(&parse_wire(
+                        &kind,
+                        "node type",
+                        NodeType::parse,
+                    )?)
+            }
+            None => false,
+        };
         Ok(EventList {
             events: rows.into_iter().map(ListedEvent::from).collect(),
             more,
+            may_add,
         })
     }
 

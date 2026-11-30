@@ -7,11 +7,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **Events: the data and the API** (S11a, #379; ONTOLOGY §10, §11).
-  Something that happens, known about and not completable: a title, a
-  day, an optional time of day, an open type label, optional text, and
-  at most one Project or Area it is about. No page yet; that is the
-  next change.
+- **Events** (S11a, #379; ONTOLOGY §10, §11). Something that happens,
+  known about and not completable: a title, a day, an optional time of
+  day, an open type label, optional notes, and at most one Project or
+  Area it is about.
+  - **An Events page**, with its own entry in the sidebar: what is
+    coming, soonest first, and what has passed in the last year. Add,
+    change and delete from there; an event on no node says "Only you
+    see this".
+  - **An Events section on a Project and an Area**: what is still to
+    come there, and a button to add one.
+  - **Past events show in the node's History**, among its notes and
+    changes, by your own calendar. One that did not happen is changed
+    or deleted there.
+  - **Convert a capture into an event** from the Captures page.
   - `GET /api/events?from=&to=` (your calendar between two days),
     `POST /api/events`, `GET`/`PUT`/`DELETE /api/events/{id}`,
     `GET /api/nodes/{id}/events`.

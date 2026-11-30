@@ -201,6 +201,11 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                             // Computed here: the panels' wrapper takes its
                             // children by value.
                             let tasks_allowed = allows(&n.node_type, Capability::Tasks);
+                            // Events (S11a) belong to Projects and Areas: one
+                            // read, shared by the Events section (what is to
+                            // come) and History (what has occurred).
+                            let node_events = common::event::kind_holds_events(&n.node_type)
+                                .then(|| crate::components::events::NodeEvents::new(id));
                             // One counter for the node's home and links: the
                             // header's home chip and Connections both read it.
                             let home_refresh = RwSignal::new(0u32);
@@ -620,8 +625,11 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                                         // History (S6d): the node's notes and the changes to it, in one
                                         // chronology. The owner adds notes; everyone who can read
                                         // the node reads them.
+                                        {node_events.map(|events| view! {
+                                            <crate::components::events::NodeEventsSection node_id=id events=events />
+                                        })}
                                         <HistoryPanel node_id=id is_owner=is_owner
-                                            changes_refresh=history_writes />
+                                            changes_refresh=history_writes events=node_events />
                                         </crate::components::task_row::EditorPrefsScope>
                                         // People (#147): only the node's own owner may change them.
                                         <crate::components::node_people::NodePeoplePanel node_id=id can_edit=is_canonical_owner
