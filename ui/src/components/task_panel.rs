@@ -37,6 +37,9 @@ pub fn TaskPanel(
     /// carry-over, and each row's "in My Day" mark must say the same.
     #[prop(into)]
     project_state: Signal<Option<common::project_state::ProjectState>>,
+    /// The node's tasks, read by the page on `TaskRefresh`: the Plan
+    /// (S12) reads the same answer.
+    tasks: crate::components::node_plan::NodeTasks,
 ) -> impl IntoView {
     let task_refresh = expect_context::<TaskRefresh>().0;
     // The rows read the state when they are built. A change on the page
@@ -51,10 +54,7 @@ pub fn TaskPanel(
     // Captured at setup for the undo closures, which outlive the deleted rows.
     let toast_state = use_context::<ToastState>();
 
-    let tasks_resource = LocalResource::new(move || {
-        let _ = task_refresh.get();
-        async move { crate::api::fetch_tasks(node_id).await }
-    });
+    let tasks_resource = tasks;
 
     // Saved inline-editor heights for the rows.
     TaskEditorHeights::provide();

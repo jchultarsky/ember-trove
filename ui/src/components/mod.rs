@@ -38,6 +38,7 @@ pub mod node_list;
 pub mod node_meta;
 pub mod node_people;
 pub mod node_picker;
+pub mod node_plan;
 pub mod node_section;
 pub mod node_view;
 pub mod notes_view;

@@ -33,6 +33,7 @@ use common::event::{
 use common::history::OccurredEvent;
 use common::id::{EventId, NodeId, PersonId};
 use common::node::NodeType;
+use common::plan::{MILESTONE, form_label, is_milestone};
 use leptos::prelude::*;
 
 use crate::components::data_health_view::InlineConfirm;
@@ -49,6 +50,10 @@ use crate::components::toast::{ToastLevel, push_toast};
 /// The sidebar's and the page's icon. Already in the font subset: a
 /// task's due date uses it.
 pub const EVENTS_ICON: &str = "event";
+
+/// A milestone's mark (S12), wherever an event is shown. Already in the
+/// font subset: a status change in History uses it.
+pub const MILESTONE_ICON: &str = "flag";
 
 /// A form's commit button: icon and word.
 const COMMIT_CLASS: &str = "inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg \
@@ -123,7 +128,7 @@ fn place_in_time(on_day: NaiveDate, at_time: Option<NaiveTime>) -> DateTime<Utc>
 #[derive(Clone, Copy)]
 pub struct NodeEvents {
     /// `None`: not read yet. `Err`: the read failed.
-    list: RwSignal<Option<Result<EventList, ()>>>,
+    pub(crate) list: RwSignal<Option<Result<EventList, ()>>>,
     version: RwSignal<u32>,
 }
 
@@ -214,9 +219,16 @@ pub fn EventForm(
             .to_string(),
     );
     let time = RwSignal::new(time_field(was.as_ref().and_then(|e| e.at_time)));
+    // A milestone is the label `milestone` (S12): the switch stands for
+    // the word, and the Kind box then holds nothing of its own.
+    let milestone = RwSignal::new(
+        was.as_ref()
+            .is_some_and(|e| is_milestone(e.label.as_deref())),
+    );
     let label = RwSignal::new(
         was.as_ref()
             .and_then(|e| e.label.clone())
+            .filter(|l| !is_milestone(Some(l)))
             .unwrap_or_default(),
     );
     let body = RwSignal::new(
@@ -252,7 +264,7 @@ pub fn EventForm(
             &title.get_untracked(),
             &day.get_untracked(),
             &time.get_untracked(),
-            &label.get_untracked(),
+            &form_label(milestone.get_untracked(), &label.get_untracked()),
             &body.get_untracked(),
             node_id,
         ) {
@@ -284,6 +296,7 @@ pub fn EventForm(
     let adding = editing.is_none();
     let (title_id, day_id, time_id, label_id, body_id) =
         (id("title"), id("day"), id("time"), id("label"), id("text"));
+    let milestone_id = id("milestone");
     let title_ref: NodeRef<leptos::html::Input> = NodeRef::new();
     // Tracked in an effect, not a frame callback (`.claude/rules/leptos.md`).
     Effect::new(move |_| {
@@ -327,12 +340,27 @@ pub fn EventForm(
                 </div>
                 <div>
                     <label class=LABEL_CLASS for=label_id.clone()>"Kind (optional)"</label>
-                    <input id=label_id type="text" class=INPUT_CLASS
+                    // An event has one label: a milestone carries no other.
+                    <input id=label_id type="text"
+                        class=format!("{INPUT_CLASS} disabled:opacity-60")
                         maxlength=MAX_LABEL.to_string() autocomplete="off"
-                        placeholder="appointment, milestone\u{2026}"
-                        prop:value=move || label.get()
+                        placeholder=move || if milestone.get() { MILESTONE } else { "appointment, deadline\u{2026}" }
+                        disabled=move || milestone.get()
+                        prop:value=move || if milestone.get() { String::new() } else { label.get() }
                         on:input=move |ev| label.set(event_target_value(&ev)) />
                 </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <input id=milestone_id.clone() type="checkbox" data-testid="event-milestone"
+                    class="h-4 w-4 accent-amber-600 cursor-pointer"
+                    prop:checked=move || milestone.get()
+                    on:change=move |ev| milestone.set(event_target_checked(&ev)) />
+                <label for=milestone_id class="text-sm text-stone-700 dark:text-stone-300 cursor-pointer">
+                    "Milestone"
+                </label>
+                <span class="text-xs text-stone-500 dark:text-stone-400">
+                    "A point the plan is measured against."
+                </span>
             </div>
             <div>
                 <label class=LABEL_CLASS for=body_id.clone()>"Notes (optional)"</label>
@@ -391,6 +419,7 @@ pub fn EventRow(
     let when = when_words(event.event.on_day, event.event.at_time);
     let title = event.event.title.clone();
     let label = event.event.label.clone();
+    let milestone = is_milestone(label.as_deref());
     let body = event.event.body.clone();
     let node = event.event.node_id.filter(|_| show_node).map(|node| {
         (
@@ -437,7 +466,8 @@ pub fn EventRow(
     });
 
     view! {
-        <div class="px-4 py-2 space-y-2" data-testid="event-row" data-event-id=id.to_string()>
+        <div class="px-4 py-2 space-y-2" data-testid="event-row" data-event-id=id.to_string()
+            data-milestone=milestone.then_some("true")>
             {move || (!editing.get()).then(|| {
                 let (edit_label, delete_label) = (edit_label.clone(), delete_label.clone());
                 view! {
@@ -449,9 +479,17 @@ pub fn EventRow(
                                 data-testid="event-title">{title.clone()}</span>
                             <span class="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
                                 {label.clone().map(|l| view! {
-                                    <span class="text-[11px] px-1.5 py-0.5 rounded-full bg-stone-100 \
+                                    <span class="inline-flex items-center gap-0.5 text-[11px] px-1.5 py-0.5 \
+                                                 rounded-full bg-stone-100 \
                                                  dark:bg-stone-800 text-stone-600 dark:text-stone-300"
-                                        data-testid="event-label">{l}</span>
+                                        data-testid="event-label">
+                                        // Told apart by the mark, not by a colour.
+                                        {milestone.then(|| view! {
+                                            <span class="material-symbols-outlined" style="font-size:12px;"
+                                                aria-hidden="true">{MILESTONE_ICON}</span>
+                                        })}
+                                        {l}
+                                    </span>
                                 })}
                                 {node.clone().map(|(node, name)| view! {
                                     <a href=format!("/nodes/{node}")
@@ -668,7 +706,7 @@ fn EventPeople(
 /// A list of rows, keyed so that a read which brings the same events
 /// again redraws none of them (an open form stays).
 #[component]
-fn EventRows(
+pub fn EventRows(
     #[prop(into)] events: Signal<Vec<ListedEvent>>,
     show_node: bool,
     #[prop(optional_no_strip)] fixed_node: Option<NodeId>,
