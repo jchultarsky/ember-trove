@@ -6,6 +6,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **The Project Plan** (S12, #386; ONTOLOGY §10; owner decisions of
+  2026-11-30). A Project's page has a Plan section in place of Events:
+  its events still to come and its tasks still to do that have a due
+  date, in time order under month headings. Overdue tasks lead. Tasks
+  with no due date are counted in one line, and events that have passed
+  are in History as before. An Area keeps its Events section.
+  - It is a timeline of days, not bars: an event has no end and a task
+    no start, and that stays so.
+  - Nothing is stored for it and no new request is made: the Plan and
+    the Tasks section read one answer, so a task ticked in Tasks leaves
+    the Plan at once. A failed read of events leaves the due dates on
+    screen, and the reverse.
+- **Milestones** (§10: a milestone is an event labelled `milestone`).
+  The event form has a Milestone switch that writes the label. In the
+  Plan a milestone leads its day and says how many tasks are still to
+  do and due by then. The Calendar and every event row mark a milestone
+  with a flag and say "Milestone" to a screen reader.
+
 ## [3.39.0] - 2026-11-30
 
 ### Added

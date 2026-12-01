@@ -293,6 +293,20 @@ CI job is too slow a feedback loop for selector work.
   Truncate first (`db_grain` in pg_tests), and take "the same instant"
   from one clock read, not two.
 
+- **The Project Plan** (S12, plan.spec.ts): a Project's page has
+  `node-plan` and no `node-events` (an Area the reverse). Rows are
+  `plan-row` with `data-kind` (`milestone`, `event`, `task`); an event
+  row holds the usual `event-row`, a task `plan-task` with
+  `data-plan-task="<id>"` (never `data-task-id`: that is the Tasks
+  section's row). Others: `plan-list`, `plan-month`,
+  `plan-overdue-heading`, `plan-day`, `milestone-due-by`,
+  `plan-undated`, `plan-empty`, `plan-tasks-failed`,
+  `earlier-events-note`. The add button is "Add an event or a
+  milestone"; the switch is `getByRole('checkbox', { name:
+  'Milestone' })`. Read the order with `listed()` there, under
+  `expect.poll`. Fixture days are relative to today and may fall in two
+  months: don't count `plan-month`. To release a `page.route` made with
+  a function, keep the function and pass the same one to `unroute`.
 - **The Calendar** (S11b, calendar.spec.ts): a day is
   `[data-date="YYYY-MM-DD"]`; its chips are `calendar-birthday`,
   `calendar-event` (links) and `calendar-task` (a button). A chip's

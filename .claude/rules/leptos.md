@@ -613,6 +613,35 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     first opens; a failed read says so and offers a retry), without
     those already named. A change applies at once; nothing about it is
     in the event form.
+- **The Project Plan is a view over two reads the page already makes**
+  (S12, #386; `node_plan.rs`, rules in `common::plan`). It takes the
+  place of `NodeEventsSection` on a Project (`Capability::Plan`); an
+  Area keeps Events.
+  - **What is listed and in what order is `common::plan::plan`**:
+    overdue tasks, then the days to come by month, a day's milestones
+    first, then its other events, then its tasks due. A milestone is
+    `plan::is_milestone(label)` and nothing else; its "to do by then"
+    count is the plan's. Don't sort, count or decide "milestone" in the
+    page.
+  - **A timeline of days** (owner decision, 2026-11-30): no bars, no
+    start date on a task, no end on an event. Don't draw a length.
+  - **The node's tasks are read once, by `NodeView`** (`NodeTasks`, on
+    `TaskRefresh`) and handed to `TaskPanel` and the Plan. A new
+    section that needs the node's tasks takes the same resource; it
+    never calls `fetch_tasks` itself.
+  - **Each read fails on its own**, and "Nothing planned yet" needs
+    both to have answered well.
+  - The rows are a keyed `<For>` (`Row::key`): a task ticked in Tasks
+    reads the tasks again, and an event's open form in the Plan stays.
+    A key holds everything the row shows (a milestone's count, the
+    day's words).
+  - An event is the shared `EventRow`; a task is shown, not edited, and
+    its title goes to its row in Tasks (`focus_task_here`, else the
+    section is opened).
+  - **The Milestone switch is the label** (`plan::form_label`): on, the
+    Kind box is disabled and `milestone` is sent. `MILESTONE_ICON`
+    (`flag`) marks one on a row and on the Calendar's chip, whose name
+    is `calendar::event_kind`. Never by colour alone.
 - **The Calendar is a view over three reads** (S11b, #383;
   `calendar_view.rs`): the caller's tasks due (`/calendar`, per month),
   events (`/events?from=&to=`) and birthdays (`/people/birthdays`),

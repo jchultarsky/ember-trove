@@ -71,6 +71,7 @@ pub mod person;
 pub mod person_carry;
 pub mod person_merge;
 pub mod picker;
+pub mod plan;
 pub mod project_focus;
 pub mod project_state;
 pub mod project_status;

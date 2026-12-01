@@ -468,14 +468,22 @@ fn MonthGrid(
                                 }
                                 DayItem::Event(e) => {
                                     let words = event_words(&e.event);
+                                    let kind = common::calendar::event_kind(&e.event);
+                                    let milestone = common::plan::is_milestone(e.event.label.as_deref());
+                                    let icon = if milestone {
+                                        crate::components::events::MILESTONE_ICON
+                                    } else {
+                                        crate::components::events::EVENTS_ICON
+                                    };
                                     view! {
                                         <a href=event_opens(&e.event)
                                             class=format!("{CHIP} bg-sky-100/70 dark:bg-sky-900/20 \
                                                 text-stone-700 dark:text-stone-300")
                                             data-testid="calendar-event"
-                                            title=format!("Event: {words}")
-                                            aria-label=format!("Event: {words}")>
-                                            <span class="material-symbols-outlined shrink-0" style="font-size:13px;" aria-hidden="true">"event"</span>
+                                            data-milestone=milestone.then_some("true")
+                                            title=format!("{kind}: {words}")
+                                            aria-label=format!("{kind}: {words}")>
+                                            <span class="material-symbols-outlined shrink-0" style="font-size:13px;" aria-hidden="true">{icon}</span>
                                             <span class="truncate">{words.clone()}</span>
                                         </a>
                                     }.into_any()
