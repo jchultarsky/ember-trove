@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.40.0] - 2026-12-01
+
 ### Added
 - **The Project Plan** (S12, #386; ONTOLOGY §10; owner decisions of
   2026-11-30). A Project's page has a Plan section in place of Events:
