@@ -131,7 +131,7 @@ async function events_of(who: APIRequestContext, title: string) {
   return (await events(who)).filter((e) => e.title.includes(title));
 }
 
-test('a project shows what is coming in Events and what has occurred in History', async ({ page, request }) => {
+test('a project shows what is coming in its Plan and what has occurred in History', async ({ page, request }) => {
   const stamp = `${Date.now()}`;
   const project = await createProject(request, `${NODE_PREFIX}${stamp}`);
   const past = `${MARK} kickoff ${stamp}`;
@@ -139,12 +139,12 @@ test('a project shows what is coming in Events and what has occurred in History'
   await addEvent(request, { title: past, on_day: localISO(-2), node_id: project.id });
 
   await page.goto(`/nodes/${project.id}`);
-  const section = page.getByTestId('node-events');
-  await expect(section.getByTestId('no-upcoming-events')).toBeVisible();
+  const section = page.getByTestId('node-plan');
+  await expect(section.getByTestId('plan-empty')).toBeVisible();
   await expect(section.getByTestId('earlier-events-note')).toContainText('1 event earlier');
 
   // Added from the page: it goes on this node, with no node to choose.
-  await section.getByRole('button', { name: 'Add an event' }).click();
+  await section.getByRole('button', { name: 'Add an event or a milestone' }).click();
   const form = section.getByTestId('event-form');
   await expect(form.getByRole('combobox')).toHaveCount(0);
   await form.getByRole('textbox', { name: 'Title' }).fill(coming);
@@ -168,7 +168,7 @@ test('a project shows what is coming in Events and what has occurred in History'
   await section.getByTestId('event-form').getByTestId('event-day').fill(localISO(-1));
   await section.getByTestId('event-form').getByRole('button', { name: 'Save' }).click();
   await expect(history.getByTestId('history-event')).toHaveCount(2);
-  await expect(section.getByTestId('no-upcoming-events')).toBeVisible();
+  await expect(section.getByTestId('plan-empty')).toBeVisible();
 
   // One that did not happen is deleted from History itself.
   const wrong = history.getByTestId('history-event').filter({ hasText: past });
@@ -188,6 +188,19 @@ test('an article has no Events section', async ({ page, request }) => {
   await page.goto(`/nodes/${article.id}`);
   await expect(page.getByTestId('node-history')).toBeVisible();
   await expect(page.getByTestId('node-events')).toHaveCount(0);
+  await expect(page.getByTestId('node-plan')).toHaveCount(0);
+});
+
+test('an area keeps its Events section, and has no Plan', async ({ page, request }) => {
+  const stamp = `${Date.now()}`;
+  const area = await createNode(request, `${NODE_PREFIX}area ${stamp}`, { node_type: 'area' });
+  const coming = `${MARK} open day ${stamp}`;
+  await addEvent(request, { title: coming, on_day: localISO(4), node_id: area.id });
+  await page.goto(`/nodes/${area.id}`);
+  const section = page.getByTestId('node-events');
+  await expect(section.getByTestId('event-row')).toContainText(coming);
+  await expect(section.getByRole('button', { name: 'Add an event' })).toHaveCount(1);
+  await expect(page.getByTestId('node-plan')).toHaveCount(0);
 });
 
 test('an event on a shared node is seen by its viewers, and one on no node by nobody else', async ({
@@ -224,13 +237,13 @@ test('an event on a shared node is seen by its viewers, and one on no node by no
 
   // The page: seen, with no control to change it or to add one.
   await page.goto(`/nodes/${theirs.id}`);
-  const section = page.getByTestId('node-events');
+  const section = page.getByTestId('node-plan');
   const row = section.getByTestId('event-row');
   await expect(row).toContainText(`${MARK} shared ${stamp}`);
   await expect(row.getByRole('button', { name: /^(Edit|Delete) / })).toHaveCount(0);
   // Naming their own people on it is theirs to do, for themself alone.
   await expect(row.getByRole('button', { name: /^Add a person to / })).toHaveCount(1);
-  await expect(section.getByRole('button', { name: 'Add an event' })).toHaveCount(0);
+  await expect(section.getByRole('button', { name: 'Add an event or a milestone' })).toHaveCount(0);
 
   await page.goto('/events');
   await expect(page.getByTestId('event-row').filter({ hasText: `${MARK} shared ${stamp}` })).toHaveCount(1);
@@ -263,7 +276,7 @@ test('the people on an event are each reader\u2019s own', async ({ page, request
 
   // Named from the row: it applies at once, and says who sees it.
   await page.goto(`/nodes/${project.id}`);
-  const row = page.getByTestId('node-events').getByTestId('event-row');
+  const row = page.getByTestId('node-plan').getByTestId('event-row');
   await expect(row.getByTestId('event-person')).toHaveCount(0);
   await row.getByRole('button', { name: `Add a person to ${title}` }).click();
   await row.getByTestId('event-person-choice').selectOption({ label: `${MARK} Ada ${stamp}` });

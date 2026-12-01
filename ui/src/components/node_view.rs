@@ -206,6 +206,16 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                             // come) and History (what has occurred).
                             let node_events = common::event::kind_holds_events(&n.node_type)
                                 .then(|| crate::components::events::NodeEvents::new(id));
+                            // One read of the node's tasks, for the Tasks
+                            // section and the Plan (S12).
+                            let node_tasks: crate::components::node_plan::NodeTasks =
+                                LocalResource::new(move || {
+                                    let _ = task_refresh.get();
+                                    async move { crate::api::fetch_tasks(id).await }
+                                });
+                            // A Project's events to come are in its Plan
+                            // (§10); an Area's in Events.
+                            let has_plan = allows(&n.node_type, Capability::Plan);
                             // One counter for the node's home and links: the
                             // header's home chip and Connections both read it.
                             let home_refresh = RwSignal::new(0u32);
@@ -621,12 +631,19 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                                         <crate::components::task_row::EditorPrefsScope>
                                         <TaskPanel node_id=id allowed=tasks_allowed
                                             can_fix=is_canonical_owner
-                                            project_state=state_now />
+                                            project_state=state_now tasks=node_tasks />
                                         // History (S6d): the node's notes and the changes to it, in one
                                         // chronology. The owner adds notes; everyone who can read
                                         // the node reads them.
-                                        {node_events.map(|events| view! {
-                                            <crate::components::events::NodeEventsSection node_id=id events=events />
+                                        {node_events.map(|events| if has_plan {
+                                            view! {
+                                                <crate::components::node_plan::NodePlanSection
+                                                    node_id=id events=events tasks=node_tasks />
+                                            }.into_any()
+                                        } else {
+                                            view! {
+                                                <crate::components::events::NodeEventsSection node_id=id events=events />
+                                            }.into_any()
                                         })}
                                         <HistoryPanel node_id=id is_owner=is_owner
                                             changes_refresh=history_writes events=node_events />

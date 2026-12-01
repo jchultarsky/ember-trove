@@ -78,6 +78,17 @@ pub fn event_words(event: &Event) -> String {
     }
 }
 
+/// What a chip calls an event: a milestone is said as one (S12, §10),
+/// in words and not by a colour.
+#[must_use]
+pub fn event_kind(event: &Event) -> &'static str {
+    if crate::plan::is_milestone(event.label.as_deref()) {
+        "Milestone"
+    } else {
+        "Event"
+    }
+}
+
 /// Where an event is changed: its node's page when it is on one, the
 /// Events page otherwise.
 #[must_use]
@@ -286,6 +297,16 @@ mod tests {
         );
         let private = event("Dentist", day(2026, 12, 10), None, None);
         assert_eq!(event_opens(&private.event), "/events");
+    }
+
+    #[test]
+    fn a_milestone_is_called_one_on_its_chip() {
+        let mut launch = event("Launch", day(2026, 12, 10), None, Some(7));
+        assert_eq!(event_kind(&launch.event), "Event");
+        launch.event.label = Some("Milestone".into());
+        assert_eq!(event_kind(&launch.event), "Milestone");
+        launch.event.label = Some("appointment".into());
+        assert_eq!(event_kind(&launch.event), "Event");
     }
 
     #[test]
