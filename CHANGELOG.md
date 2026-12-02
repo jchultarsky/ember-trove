@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.41.0] - 2026-12-01
+
 ### Added
 - **A Project's next milestone on its card** (S12b, #388; ONTOLOGY
   §10). The dashboard's Project cards and the Focus cards say the
