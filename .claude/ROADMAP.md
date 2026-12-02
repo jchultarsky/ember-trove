@@ -17,6 +17,12 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **v3.41.0 shipped: S12b, the next milestone on a Project's card** (#388, PR #389; developer's
+  decisions by the owner's standing word of 2026-12-01: the page sends
+  its own `today`, no day means no milestone, shown on active, parked
+  and Focus cards, one line with no task count).
+  `EventRepo::next_milestones`, `plan::NextMilestone`, `ReadersDay`.
+  No migration, backup format still 21. **Next:** S13 (mixed graph).
 - **v3.40.0 shipped: S12, the Project Plan** (#386, PR #387; ONTOLOGY
   §10; owner decisions of 2026-11-30: a timeline of days and no bars,
   the Plan in place of Events on a Project, a Milestone switch in the

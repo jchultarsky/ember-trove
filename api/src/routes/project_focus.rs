@@ -23,7 +23,7 @@ use std::collections::HashMap;
 
 use axum::{
     Extension, Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, put},
 };
@@ -40,7 +40,7 @@ use uuid::Uuid;
 use crate::{
     auth::permissions::{is_admin, or_missing, or_missing_row, require_viewer},
     error::ApiError,
-    routes::tasks::dashboard_entries,
+    routes::tasks::{ReadersDay, dashboard_entries},
     state::AppState,
 };
 
@@ -65,13 +65,14 @@ pub fn router() -> Router<AppState> {
 async fn list_focus(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    Query(reader): Query<ReadersDay>,
 ) -> Result<Json<Vec<FocusEntry>>, ApiError> {
     let focused = state.focus.list(&claims.sub, is_admin(&claims)).await?;
     let (items, nodes): (Vec<FocusItem>, Vec<_>) =
         focused.into_iter().map(|f| (f.item, f.node)).unzip();
     // The cards are matched to the entries by node, not by position: the
     // Focus order is the entries', whatever order the cards come back in.
-    let mut cards: HashMap<NodeId, _> = dashboard_entries(&state, &claims, nodes)
+    let mut cards: HashMap<NodeId, _> = dashboard_entries(&state, &claims, nodes, reader.today)
         .await?
         .into_iter()
         .map(|card| (card.node_id, card))

@@ -46,6 +46,7 @@ use common::{
     },
     id::{EventId, NodeId, PersonId},
     node::NodeType,
+    plan::NextMilestone,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -87,6 +88,19 @@ pub struct NodeFacts {
     pub title: String,
 }
 
+/// Whether a label makes its event a milestone: the SQL twin of
+/// `common::plan::is_milestone` (the word, whatever its ASCII case and
+/// the spaces round it). The C collation changes ASCII letters only, so
+/// no installation's locale gives another answer (a Turkish one lowers
+/// `I` to a dotless i). A NULL label is not one.
+/// `the_sql_for_a_milestone_is_the_shared_rule` holds the two together.
+pub(crate) fn is_milestone_sql(column: &str) -> String {
+    format!(
+        "COALESCE(lower(btrim({column}) COLLATE \"C\") = '{word}', false)",
+        word = common::plan::MILESTONE
+    )
+}
+
 #[async_trait]
 pub trait EventRepo: Send + Sync {
     /// One event, whoever it belongs to. **No rights applied.**
@@ -112,6 +126,19 @@ pub trait EventRepo: Send + Sync {
         subject: &str,
         edits_all: bool,
     ) -> Result<EventList, EmberTroveError>;
+    /// Each node's next milestone (S12b): its earliest event labelled
+    /// `milestone` on `from` or later, a day with no time before a time.
+    /// A node with none is left out.
+    ///
+    /// SECURITY: **no rights applied.** An event on a node follows the
+    /// node, so the caller must already be allowed to view every node in
+    /// `nodes` (`dashboard_entries` and its two callers). An event on no
+    /// node is never answered.
+    async fn next_milestones(
+        &self,
+        nodes: &[NodeId],
+        from: NaiveDate,
+    ) -> Result<Vec<(NodeId, NextMilestone)>, EmberTroveError>;
     /// Store a new event, made by `owner`. The route has checked the
     /// node. NotFound when the node went meanwhile.
     async fn create(&self, owner: &str, input: &EventInput) -> Result<Event, EmberTroveError>;
@@ -562,6 +589,42 @@ impl EventRepo for PgEventRepo {
             more,
             may_add,
         })
+    }
+
+    async fn next_milestones(
+        &self,
+        nodes: &[NodeId],
+        from: NaiveDate,
+    ) -> Result<Vec<(NodeId, NextMilestone)>, EmberTroveError> {
+        if nodes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<Uuid> = nodes.iter().map(|n| n.0).collect();
+        let rows: Vec<(Uuid, String, NaiveDate, Option<NaiveTime>)> = sqlx::query_as(&format!(
+            "SELECT DISTINCT ON (e.node_id) e.node_id, e.title, e.on_day, e.at_time \
+             FROM events e \
+             WHERE e.node_id = ANY($1) AND e.on_day >= $2 AND {milestone} \
+             ORDER BY e.node_id, e.on_day, e.at_time NULLS FIRST, e.created_at, e.id",
+            milestone = is_milestone_sql("e.label"),
+        ))
+        .bind(&ids)
+        .bind(from)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal("read the next milestones"))?;
+        Ok(rows
+            .into_iter()
+            .map(|(node, title, on_day, at_time)| {
+                (
+                    NodeId(node),
+                    NextMilestone {
+                        title,
+                        on_day,
+                        at_time,
+                    },
+                )
+            })
+            .collect())
     }
 
     async fn create(&self, owner: &str, input: &EventInput) -> Result<Event, EmberTroveError> {

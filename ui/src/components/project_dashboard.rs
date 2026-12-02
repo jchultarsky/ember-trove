@@ -66,14 +66,17 @@ pub fn ProjectDashboard() -> impl IntoView {
     let entries = LocalResource::new(move || {
         let _ = task_refresh.get();
         let _ = dashboard_refresh.get();
-        async move { crate::api::fetch_project_dashboard().await }
+        async move {
+            crate::api::fetch_project_dashboard(crate::components::format_helpers::local_today())
+                .await
+        }
     });
     // The viewer's Focus (#282). Refetched with the rest, so a toggle on
     // any card moves the project in or out of the section.
     let focus = LocalResource::new(move || {
         let _ = task_refresh.get();
         let _ = dashboard_refresh.get();
-        async move { crate::api::fetch_focus().await }
+        async move { crate::api::fetch_focus(crate::components::format_helpers::local_today()).await }
     });
     let activity = LocalResource::new(move || {
         let _ = task_refresh.get();
@@ -657,6 +660,11 @@ fn ProjectCard(
     );
     let blocked_label = common::blockers::blocked_label(entry.blocked_by);
     let blocked_tasks = entry.blocked_tasks;
+    let today = crate::components::format_helpers::local_today();
+    let next_milestone = entry
+        .next_milestone
+        .clone()
+        .filter(|m| m.still_to_come(today));
     let done_pct = (counts.done * 100)
         .checked_div(total)
         .map_or(0.0, |v| v as f32);
@@ -974,6 +982,30 @@ fn ProjectCard(
                     </div>
                 </div>
             </div>
+
+            // The next milestone (S12b), as the server read it from
+            // this reader's own today. Text: a title is what someone
+            // typed. Not shown once its day has passed here (a page
+            // left open over midnight).
+            {next_milestone.map(|m| {
+                let when = m.when_words(today);
+                let name = format!("Next milestone: {}, {when}", m.title);
+                view! {
+                    <div class="px-4 pb-3 -mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs
+                                text-stone-600 dark:text-stone-300"
+                        data-testid="card-milestone" aria-label=name role="group">
+                        <span class="material-symbols-outlined flex-shrink-0 text-stone-400"
+                            style="font-size:14px;" aria-hidden="true">
+                            {crate::components::events::MILESTONE_ICON}
+                        </span>
+                        <span class="min-w-0 break-words font-medium" data-testid="card-milestone-title">
+                            {m.title}
+                        </span>
+                        <span class="text-stone-500 dark:text-stone-400 whitespace-nowrap"
+                            data-testid="card-milestone-when">{when}</span>
+                    </div>
+                }
+            })}
 
             // The detail blocks: the Brief and the open tasks.
             {(brief.is_some() || !open_tasks.is_empty()).then(|| {

@@ -6,6 +6,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.41.0] - 2026-12-01
+
+### Added
+- **A Project's next milestone on its card** (S12b, #388; ONTOLOGY
+  §10). The dashboard's Project cards and the Focus cards say the
+  project's next milestone in one line: its title, its day and how far
+  off it is ("Fri 11 Dec, in 10 days"). A project with no milestone to
+  come has no such line. Parked projects show theirs too.
+  - "Next" is counted from the reader's own day: the page sends it
+    (`?today=YYYY-MM-DD` on `GET /dashboard/projects` and `GET /focus`).
+    A request that names no day is answered no milestone: the server
+    never guesses a reader's day.
+  - No new rule of sight: a milestone is an event on the project, read
+    by whoever can view the project, and the cards are only of projects
+    the reader can view.
+
 ## [3.40.0] - 2026-12-01
 
 ### Added

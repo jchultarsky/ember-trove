@@ -362,6 +362,12 @@ pub struct ProjectDashboardEntry {
     /// "Blocked" in its list, counted for this reader.
     #[serde(default)]
     pub blocked_tasks: u32,
+    /// The Project's next milestone (S12b, #388): its earliest event
+    /// labelled `milestone` on or after the day the reader called today.
+    /// `None` when it has none, and when the request named no day: the
+    /// server never guesses a reader's today.
+    #[serde(default)]
+    pub next_milestone: Option<crate::plan::NextMilestone>,
 }
 
 /// Why a task can't be made without a Project or taken off its own

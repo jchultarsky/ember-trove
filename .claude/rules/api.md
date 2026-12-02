@@ -810,6 +810,21 @@ cargo check && cargo clippy -- -D warnings
     before anything is deleted. Either way only what
     `event::restorable_people` lets through, against the events and
     people **as the database holds them after the restore**.
+- **A card's next milestone** (S12b, #388): `EventRepo::next_milestones(nodes,
+  from)`, read in `dashboard_entries` for the dashboard and Focus.
+  - **It applies no rights**: its caller has checked that the reader
+    may view every node passed in (an event on a node follows the
+    node). It reads only events on those nodes, so never one on no
+    node. Don't call it with ids from a request.
+  - **The day is the reader's**: `ReadersDay` (`?today=`) on
+    `GET /dashboard/projects` and `GET /focus`. With none, nothing is
+    read and every `next_milestone` is null. Never fall back to the
+    server's date.
+  - "Is a milestone" in SQL is `is_milestone_sql(column)`, the twin of
+    `common::plan::is_milestone` (`the_sql_for_a_milestone_is_the_shared_rule`).
+    Don't write `label = 'milestone'` in a query.
+  - The earliest by day, then time (none first), then `created_at`,
+    then id: the Plan's order for one day's milestones is by time too.
 - Not built: a person's page does not list the events they are named
   on; a calendar view (S11b); milestones (S12). Recurrence is not
   planned (§11).
