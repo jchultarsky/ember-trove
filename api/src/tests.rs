@@ -5280,6 +5280,115 @@ async fn the_cards_blocked_counts_are_read_for_the_caller() {
     assert_eq!(seen, both(Some("test-sub")));
 }
 
+/// S12b: a card's next milestone, on the dashboard and in Focus, is read
+/// from the day the caller called today, and not at all without one: the
+/// server never puts its own day in a reader's place.
+#[tokio::test]
+async fn a_cards_next_milestone_is_read_from_the_readers_own_today() {
+    let day = |d: u32| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+    let repo = Arc::new(StubEventRepo::default());
+    let state = AppState {
+        events: repo.clone(),
+        ..test_state()
+    };
+    let seed = |title: &str, on: chrono::NaiveDate, label: Option<&str>, node: Option<u128>| {
+        repo.rows.lock().unwrap().push(stored_event(
+            Uuid::new_v4(),
+            "test-sub",
+            &common::event::EventInput {
+                title: title.to_string(),
+                on_day: on,
+                at_time: None,
+                label: label.map(str::to_string),
+                body: None,
+                node_id: node.map(|n| NodeId(Uuid::from_u128(n))),
+            },
+        ));
+    };
+    seed("Past", day(1), Some("milestone"), Some(AZ_MY_PROJECT));
+    seed("Launch", day(20), Some("Milestone"), Some(AZ_MY_PROJECT));
+    seed("Beta", day(10), Some("milestone"), Some(AZ_MY_PROJECT));
+    seed("Review", day(6), None, Some(AZ_MY_PROJECT));
+    // On no node, and on a node that is no card of this call.
+    seed("Private", day(6), Some("milestone"), None);
+    seed(
+        "Elsewhere",
+        day(6),
+        Some("milestone"),
+        Some(AZ_FOREIGN_NODE),
+    );
+    let call = |path: &'static str| {
+        let state = state.clone();
+        async move {
+            let resp = Router::new()
+                .nest("/dashboard", crate::routes::tasks::dashboard_router())
+                .nest("/focus", crate::routes::project_focus::router())
+                .layer(axum::Extension(fake_claims()))
+                .with_state(state)
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = resp.status();
+            let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (
+                status,
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default(),
+            )
+        }
+    };
+    let asked = || std::mem::take(&mut *repo.milestones_from.lock().unwrap());
+
+    // Focus: the card of a real project of the caller's.
+    // No day named (an older tab): nothing is read, nothing is guessed.
+    let (status, list) = call("/focus").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        list[0]["project"]["node_id"],
+        serde_json::json!(Uuid::from_u128(AZ_MY_PROJECT))
+    );
+    assert!(list[0]["project"]["next_milestone"].is_null(), "{list}");
+    assert!(asked().is_empty(), "the repo was not asked");
+
+    // From the reader's today: the earliest milestone on it or after.
+    let (status, list) = call("/focus?today=2026-12-05").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        list[0]["project"]["next_milestone"],
+        serde_json::json!({ "title": "Beta", "on_day": "2026-12-10", "at_time": null }),
+        "{list}"
+    );
+    // Nothing of another node's, and nothing on no node.
+    let said = list.to_string();
+    assert!(
+        !said.contains("Private") && !said.contains("Elsewhere"),
+        "{said}"
+    );
+    let (_, list) = call("/focus?today=2026-12-10").await;
+    assert_eq!(list[0]["project"]["next_milestone"]["title"], "Beta");
+    let (_, list) = call("/focus?today=2026-12-11").await;
+    assert_eq!(list[0]["project"]["next_milestone"]["title"], "Launch");
+    let (_, list) = call("/focus?today=2026-12-21").await;
+    assert!(list[0]["project"]["next_milestone"].is_null());
+    assert_eq!(asked(), [day(5), day(10), day(11), day(21)]);
+
+    // The dashboard builds its cards the same way (the stub lists a
+    // project of its own making, with no events): asked only with a day,
+    // and from that day.
+    let (status, cards) = call("/dashboard").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(cards[0]["next_milestone"].is_null(), "{cards}");
+    assert!(asked().is_empty(), "the repo was not asked");
+    let (status, _) = call("/dashboard?today=2026-12-05").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(asked(), [day(5)]);
+
+    // A day that is no day is refused, not read as "no day".
+    let (status, _) = call("/dashboard?today=tomorrow").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
 /// `GET /nodes/{id}/home` (#228): a home is named only to someone who can
 /// see it; the child's editors learn a hidden one exists, nothing more.
 #[tokio::test]
@@ -10565,6 +10674,8 @@ struct StubEventRepo {
     asked_for: std::sync::Mutex<Vec<String>>,
     /// (event, person, the account whose person it is).
     named: std::sync::Mutex<Vec<(common::id::EventId, common::id::PersonId, String)>>,
+    /// The day each read of the next milestones was asked from.
+    milestones_from: std::sync::Mutex<Vec<chrono::NaiveDate>>,
 }
 
 impl StubEventRepo {
@@ -10689,6 +10800,33 @@ impl crate::repo::event::EventRepo for StubEventRepo {
             more: false,
             may_add: edits && common::event::kind_holds_events(&kind),
         })
+    }
+    async fn next_milestones(
+        &self,
+        nodes: &[NodeId],
+        from: chrono::NaiveDate,
+    ) -> Result<Vec<(NodeId, common::plan::NextMilestone)>, EmberTroveError> {
+        self.milestones_from.lock().unwrap().push(from);
+        let rows = self.rows.lock().unwrap();
+        Ok(nodes
+            .iter()
+            .filter_map(|node| {
+                rows.iter()
+                    .filter(|e| e.node_id == Some(*node) && e.on_day >= from)
+                    .filter(|e| common::plan::is_milestone(e.label.as_deref()))
+                    .min_by_key(|e| (e.on_day, e.at_time))
+                    .map(|e| {
+                        (
+                            *node,
+                            common::plan::NextMilestone {
+                                title: e.title.clone(),
+                                on_day: e.on_day,
+                                at_time: e.at_time,
+                            },
+                        )
+                    })
+            })
+            .collect())
     }
     async fn create(
         &self,

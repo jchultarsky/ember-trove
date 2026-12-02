@@ -506,7 +506,7 @@ details.
 | POST | `/api/tasks` | Create a task on the Project its body names in `node_id`. A body that names none is refused (**422**): a task needs a Project, and loose input is a capture |
 | PUT | `/api/tasks/reorder` | Set `sort_order` on several tasks; tasks the caller may not edit are skipped |
 | GET | `/api/calendar?year=YYYY&month=M` | The caller's tasks due in that month |
-| GET | `/api/dashboard/projects` | The caller's Projects with task counts (open, waiting, done, cancelled), project status, the current Brief and the top tasks still to do (open before waiting). Also `blocked_by` (the Project's own unmet dependencies) and `blocked_tasks` (its tasks still to do that wait for a task not done), both counted from what the caller can see |
+| GET | `/api/dashboard/projects` | The caller's Projects with task counts (open, waiting, done, cancelled), project status, the current Brief and the top tasks still to do (open before waiting). Also `blocked_by` (the Project's own unmet dependencies) and `blocked_tasks` (its tasks still to do that wait for a task not done), both counted from what the caller can see. With `?today=YYYY-MM-DD` (the caller's own day), `next_milestone`: the project's earliest event labelled `milestone` on that day or later (`title`, `on_day`, `at_time`), else `null`; without it, always `null` |
 | GET | `/api/dashboard/activity?since=&limit=` | Recent activity on the caller's nodes (the dashboard recap) |
 
 ### Focus
@@ -515,7 +515,7 @@ The caller's own Focus: private to each account, with no admin bypass.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/focus` | The caller's Focus in their order: each entry (`node_id`, `why_now`, `added_at`) with the project's dashboard card, its `blocked_by` and `blocked_tasks` counted for the caller. Archived projects, and ones the caller can no longer view, are left out |
+| GET | `/api/focus` | The caller's Focus in their order: each entry (`node_id`, `why_now`, `added_at`) with the project's dashboard card, its `blocked_by` and `blocked_tasks` counted for the caller. Archived projects, and ones the caller can no longer view, are left out. `?today=YYYY-MM-DD` fills each card's `next_milestone`, as on the dashboard |
 | GET | `/api/focus/{node_id}` | The caller's entry for that project, or `null` |
 | PUT | `/api/focus/{node_id}` | Put a Project the caller can view in their Focus (last), or change its why-line. `why_now` absent keeps the why-line, `null` clears it, a string (one line, at most 200 characters) sets it. A project the caller can't see is a **404**, like one that doesn't exist; not a Project, or archived, is **422** |
 | PUT | `/api/focus/{node_id}/why` | Body `{ "why_now": ... }`: change the why-line of a project that is in the caller's Focus (`null` or blank clears it). It never adds one: a project that isn't there is a **404** |

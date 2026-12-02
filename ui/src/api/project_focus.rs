@@ -7,8 +7,9 @@ use super::{delete_empty, get_json, put_empty, put_json};
 use crate::error::UiError;
 
 /// The caller's Focus (#282), in their order, each entry with its card.
-pub async fn fetch_focus() -> Result<Vec<FocusEntry>, UiError> {
-    get_json("/focus").await
+pub async fn fetch_focus(today: chrono::NaiveDate) -> Result<Vec<FocusEntry>, UiError> {
+    // With the reader's own day, for each card's next milestone (S12b).
+    get_json(&format!("/focus?today={today}")).await
 }
 
 /// The caller's Focus entry for one project, or `None` when it isn't in

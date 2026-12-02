@@ -10,7 +10,9 @@
 //! **A timeline of days, not bars** (owner decision, 2026-11-30): an event
 //! has no end and a task no start (§11), so nothing here has a length.
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, NaiveDate, NaiveTime};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use crate::birthday::month_name;
 use crate::event::{ListedEvent, occurred};
@@ -37,6 +39,53 @@ pub fn form_label(milestone: bool, typed: &str) -> String {
         MILESTONE.to_string()
     } else {
         typed.to_string()
+    }
+}
+
+/// A Project's next milestone, as its dashboard card is answered it
+/// (S12b, #388): the earliest one on or after the day the reader called
+/// today. An event on a node follows the node, so whoever is shown the
+/// card may read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct NextMilestone {
+    pub title: String,
+    /// The calendar day, as written.
+    pub on_day: NaiveDate,
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub at_time: Option<NaiveTime>,
+}
+
+impl NextMilestone {
+    /// Whether the card still shows it: not once its day has passed for
+    /// this reader (a page left open over midnight).
+    #[must_use]
+    pub fn still_to_come(&self, today: NaiveDate) -> bool {
+        !occurred(self.on_day, today)
+    }
+
+    /// The card's line after the title: "Fri 11 Dec, in 10 days". The
+    /// year is said only when it is not this one.
+    #[must_use]
+    pub fn when_words(&self, today: NaiveDate) -> String {
+        let day = if self.on_day.year() == today.year() {
+            self.on_day.format("%a %-d %b")
+        } else {
+            self.on_day.format("%a %-d %b %Y")
+        };
+        format!("{day}, {}", away_words(self.on_day, today))
+    }
+}
+
+/// How far off a day is: "today", "tomorrow", "in 10 days".
+#[must_use]
+pub fn away_words(day: NaiveDate, today: NaiveDate) -> String {
+    match (day - today).num_days() {
+        0 => "today".to_string(),
+        1 => "tomorrow".to_string(),
+        n if n > 1 => format!("in {n} days"),
+        -1 => "yesterday".to_string(),
+        n => format!("{} days ago", -n),
     }
 }
 
@@ -388,6 +437,39 @@ mod tests {
         );
         assert_eq!(past.listed(), 0);
         assert_eq!(past.earlier_events, 1);
+    }
+
+    #[test]
+    fn a_cards_next_milestone_says_when_and_how_far_off() {
+        let today = day(2026, 12, 1);
+        let at = |on| NextMilestone {
+            title: "Launch".into(),
+            on_day: on,
+            at_time: None,
+        };
+        assert_eq!(at(today).when_words(today), "Tue 1 Dec, today");
+        assert_eq!(
+            at(day(2026, 12, 2)).when_words(today),
+            "Wed 2 Dec, tomorrow"
+        );
+        assert_eq!(
+            at(day(2026, 12, 11)).when_words(today),
+            "Fri 11 Dec, in 10 days"
+        );
+        // Another year is said.
+        assert_eq!(
+            at(day(2027, 1, 15)).when_words(today),
+            "Fri 15 Jan 2027, in 45 days"
+        );
+        // A page left open over midnight stops showing it.
+        assert!(at(today).still_to_come(today));
+        assert!(!at(today).still_to_come(day(2026, 12, 2)));
+        assert_eq!(away_words(day(2026, 11, 30), today), "yesterday");
+        assert_eq!(away_words(day(2026, 11, 28), today), "3 days ago");
+        // An older answer without a time still reads.
+        let read: NextMilestone =
+            serde_json::from_str(r#"{"title":"Launch","on_day":"2026-12-11"}"#).unwrap();
+        assert_eq!(read, at(day(2026, 12, 11)));
     }
 
     #[test]

@@ -293,6 +293,13 @@ CI job is too slow a feedback loop for selector work.
   Truncate first (`db_grain` in pg_tests), and take "the same instant"
   from one clock read, not two.
 
+- **A card's next milestone** (S12b, plan.spec.ts): `card-milestone`
+  inside a `project-card`, holding `card-milestone-title` and
+  `card-milestone-when`; absent when there is none (`toHaveCount(0)`).
+  The API gives one only with `?today=YYYY-MM-DD`.
+  The page's reads of `/api/focus` and `/api/dashboard/projects` carry
+  that query, so a `page.route` glob without it matches nothing: match
+  on `url.pathname`.
 - **The Project Plan** (S12, plan.spec.ts): a Project's page has
   `node-plan` and no `node-events` (an Area the reverse). Rows are
   `plan-row` with `data-kind` (`milestone`, `event`, `task`); an event

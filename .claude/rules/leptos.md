@@ -638,6 +638,12 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   - An event is the shared `EventRow`; a task is shown, not edited, and
     its title goes to its row in Tasks (`focus_task_here`, else the
     section is opened).
+  - **A card's next milestone** (S12b, #388; `ProjectCard`): the
+    dashboard and Focus reads send `local_today()`, and the card shows
+    `ProjectDashboardEntry.next_milestone` only while
+    `NextMilestone::still_to_come(today)` (a page left open past
+    midnight). Its words are `NextMilestone::when_words`. The title is
+    text. Don't read a project's events from a card.
   - **The Milestone switch is the label** (`plan::form_label`): on, the
     Kind box is disabled and `milestone` is sent. `MILESTONE_ICON`
     (`flag`) marks one on a row and on the Calendar's chip, whose name
