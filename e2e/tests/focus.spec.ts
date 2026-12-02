@@ -372,8 +372,10 @@ test('a failed Focus load is said, and no card offers a toggle it cannot trust',
   const project = await createNode(request, title, { node_type: 'project' });
   try {
     let fail = true;
-    await page.route('**/api/focus', (route) =>
-      fail ? route.fulfill({ status: 500, body: 'no' }) : route.continue(),
+    // By path: the page asks with its own day in the query (S12b).
+    await page.route(
+      (url) => url.pathname === '/api/focus',
+      (route) => (fail ? route.fulfill({ status: 500, body: 'no' }) : route.continue()),
     );
     await page.goto('/dashboard');
     const error = page.getByTestId('load-error');

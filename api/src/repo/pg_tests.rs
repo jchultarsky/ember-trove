@@ -20941,6 +20941,125 @@ mod event_tests {
         }
     }
 
+    /// S12b: the SQL for "is a milestone" is `common::plan::is_milestone`,
+    /// for every label the API stores (`normalize` trims one) and for a
+    /// NULL.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn the_sql_for_a_milestone_is_the_shared_rule(pool: PgPool) {
+        let labels = [
+            "milestone",
+            "Milestone",
+            "MILESTONE",
+            "mIlEsToNe",
+            "milestones",
+            "mile stone",
+            "a milestone",
+            "deadline",
+            // Not ASCII: a dotted capital I and a dotless i are other letters.
+            "M\u{130}LESTONE",
+            "m\u{131}lestone",
+            "",
+        ];
+        let sql = format!(
+            "SELECT {}",
+            crate::repo::event::is_milestone_sql("$1::text")
+        );
+        for label in labels {
+            let said: bool = sqlx::query_scalar(&sql)
+                .bind(label)
+                .fetch_one(&pool)
+                .await
+                .expect("ask");
+            assert_eq!(said, common::plan::is_milestone(Some(label)), "{label:?}");
+            // With spaces round it, as an archive may hold it.
+            let spaced = format!("  {label} ");
+            let said: bool = sqlx::query_scalar(&sql)
+                .bind(&spaced)
+                .fetch_one(&pool)
+                .await
+                .expect("ask");
+            assert_eq!(
+                said,
+                common::plan::is_milestone(Some(&spaced)),
+                "{spaced:?}"
+            );
+        }
+        let null: bool = sqlx::query_scalar(&sql)
+            .bind(None::<String>)
+            .fetch_one(&pool)
+            .await
+            .expect("ask");
+        assert!(!null && !common::plan::is_milestone(None));
+    }
+
+    /// S12b: each node's next milestone is its earliest one from the day
+    /// asked, a day with no time before a time. SECURITY: only the nodes
+    /// asked for are answered, and never an event on no node.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_nodes_next_milestone_is_its_earliest_from_the_day_asked(pool: PgPool) {
+        let repo = PgEventRepo::new(pool.clone());
+        let mine = project(&pool, "ann", "Mine").await;
+        let other = project(&pool, "ann", "Other").await;
+        let theirs = project(&pool, "bob", "Theirs").await;
+        let bare = project(&pool, "ann", "No milestones").await;
+        let labelled =
+            |title: &str, d: u32, at: Option<(u32, u32)>, label: Option<&str>, node| EventInput {
+                at_time: at.and_then(|(h, m)| NaiveTime::from_hms_opt(h, m, 0)),
+                label: label.map(str::to_string),
+                ..input(title, d, node)
+            };
+        for i in [
+            labelled("Past", 2, None, Some("milestone"), Some(mine)),
+            labelled("Timed", 10, Some((9, 0)), Some("milestone"), Some(mine)),
+            labelled("All day", 10, None, Some("Milestone"), Some(mine)),
+            labelled("Later", 20, None, Some("milestone"), Some(mine)),
+            labelled("Not one", 6, None, Some("deadline"), Some(mine)),
+            labelled("Unlabelled", 7, None, None, Some(mine)),
+            labelled("Other's", 15, None, Some("milestone"), Some(other)),
+            labelled("Only an event", 8, None, None, Some(bare)),
+            labelled("Private", 6, None, Some("milestone"), None),
+        ] {
+            make(&repo, "ann", i).await;
+        }
+        make(
+            &repo,
+            "bob",
+            labelled("Bob's", 6, None, Some("milestone"), Some(theirs)),
+        )
+        .await;
+
+        let read = |nodes: Vec<NodeId>, from: u32| {
+            let repo = &repo;
+            async move {
+                let mut got: Vec<(NodeId, String, NaiveDate)> = repo
+                    .next_milestones(&nodes, day(from))
+                    .await
+                    .expect("read")
+                    .into_iter()
+                    .map(|(n, m)| (n, m.title, m.on_day))
+                    .collect();
+                got.sort_by_key(|(_, title, _)| title.clone());
+                got
+            }
+        };
+        assert_eq!(
+            read(vec![mine, other, bare], 5).await,
+            [
+                (mine, "All day".to_string(), day(10)),
+                (other, "Other's".to_string(), day(15)),
+            ]
+        );
+        // The day asked counts: on it, not after it.
+        assert_eq!(read(vec![mine], 10).await[0].1, "All day");
+        assert_eq!(read(vec![mine], 11).await[0].1, "Later");
+        assert_eq!(read(vec![mine], 2).await[0].1, "Past");
+        assert!(read(vec![mine], 21).await.is_empty());
+        // Only what was asked for: no other node's, and no private one.
+        assert_eq!(read(vec![theirs], 1).await[0].1, "Bob's");
+        assert!(read(vec![bare], 1).await.is_empty());
+        assert!(read(vec![], 1).await.is_empty());
+    }
+
     /// SECURITY: a person's calendar holds their own private events and
     /// the events on nodes they own or were given, marked with whether
     /// they may change each. Never another account's private event, and

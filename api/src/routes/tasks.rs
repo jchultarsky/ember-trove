@@ -604,6 +604,7 @@ const DASHBOARD_TASK_LIMIT: i64 = 10;
 async fn project_dashboard(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    Query(reader): Query<ReadersDay>,
 ) -> Result<Json<Vec<ProjectDashboardEntry>>, ApiError> {
     // Fetch all project nodes for this owner.
     let params = NodeListParams {
@@ -624,7 +625,7 @@ async fn project_dashboard(
         sort: Default::default(),
     };
     let (projects, _) = state.nodes.list(params).await?;
-    let mut entries = dashboard_entries(&state, &claims, projects).await?;
+    let mut entries = dashboard_entries(&state, &claims, projects, reader.today).await?;
 
     // Pinned projects float to the top within their group; among
     // unpinned (or among pinned), most recently active first — keeps
@@ -637,6 +638,16 @@ async fn project_dashboard(
     });
 
     Ok(Json(entries))
+}
+
+/// The day its reader calls today (S12b), for what depends on it: a
+/// card's next milestone. A date, not typed text, so it may ride in the
+/// query string. Absent (a tab from before S12b), nothing that needs a
+/// today is answered: the server never puts its own UTC day in its place.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ReadersDay {
+    #[serde(default)]
+    pub today: Option<NaiveDate>,
 }
 
 /// The dashboard card of each project, in the order given: its task
@@ -652,6 +663,7 @@ pub(crate) async fn dashboard_entries(
     state: &AppState,
     claims: &AuthClaims,
     projects: Vec<common::node::Node>,
+    today: Option<NaiveDate>,
 ) -> Result<Vec<ProjectDashboardEntry>, ApiError> {
     if projects.is_empty() {
         return Ok(vec![]);
@@ -705,6 +717,21 @@ pub(crate) async fn dashboard_entries(
     let blocked_tasks_map: std::collections::HashMap<NodeId, u32> =
         blocked_tasks_result?.into_iter().collect();
 
+    // The next milestone of each (S12b). SECURITY: an event on a node
+    // follows the node, and the caller may view every node here (see
+    // above), so no further check is made. Only with the reader's own
+    // today: "next" is theirs to say, never the server's.
+    let mut milestone_map: std::collections::HashMap<NodeId, common::plan::NextMilestone> =
+        match today {
+            Some(today) => state
+                .events
+                .next_milestones(&node_ids, today)
+                .await?
+                .into_iter()
+                .collect(),
+            None => std::collections::HashMap::new(),
+        };
+
     let empty = TaskCounts {
         open: 0,
         waiting: 0,
@@ -745,6 +772,7 @@ pub(crate) async fn dashboard_entries(
                 brief: brief_map.remove(&n.id),
                 blocked_by: blocked_map.get(&n.id).copied().unwrap_or(0),
                 blocked_tasks: blocked_tasks_map.get(&n.id).copied().unwrap_or(0),
+                next_milestone: milestone_map.remove(&n.id),
             }
         })
         .collect())

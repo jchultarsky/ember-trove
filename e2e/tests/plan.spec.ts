@@ -226,3 +226,69 @@ test('each read of the plan fails on its own', async ({ page, request }) => {
   await expect(plan.getByTestId('plan-empty')).toHaveCount(0);
   await expect(plan.getByTestId('plan-tasks-failed')).toHaveCount(0);
 });
+
+test('the dashboard and Focus cards name the project’s next milestone, from the reader’s own today', async ({
+  page,
+  request,
+  otherRequest,
+}) => {
+  const stamp = `${Date.now()}`;
+  const title = `${NODE_PREFIX}${stamp}`;
+  const project = await createProject(request, title);
+  const bare = await createProject(request, `${NODE_PREFIX}bare ${stamp}`);
+  await addEvent(request, { title: `${MARK} kickoff ${stamp}`, on_day: localISO(-5), node_id: project.id, label: 'milestone' });
+  await addEvent(request, { title: `${MARK} review ${stamp}`, on_day: localISO(3), node_id: project.id });
+  await addEvent(request, { title: `${MARK} beta ${stamp}`, on_day: localISO(6), node_id: project.id, label: 'Milestone' });
+  await addEvent(request, { title: `${MARK} launch ${stamp}`, on_day: localISO(12), node_id: project.id, label: 'milestone' });
+  // An event that is no milestone gives its project none.
+  await addEvent(request, { title: `${MARK} chat ${stamp}`, on_day: localISO(2), node_id: bare.id });
+
+  type Card = { node_id: string; next_milestone: { title: string; on_day: string; at_time: string | null } | null };
+  const cards = async (who: APIRequestContext, query: string): Promise<Card[]> => {
+    const resp = await who.get(`/api/dashboard/projects${query}`);
+    expect(resp.ok(), await resp.text()).toBeTruthy();
+    return resp.json();
+  };
+  const of = (all: Card[], id: string) => all.find((c) => c.node_id === id);
+
+  // The API: the earliest milestone on the day named or after it, and
+  // none at all when no day is named (the server never guesses one).
+  expect(of(await cards(request, `?today=${localISO(0)}`), project.id)?.next_milestone).toEqual({
+    title: `${MARK} beta ${stamp}`,
+    on_day: localISO(6),
+    at_time: null,
+  });
+  expect(of(await cards(request, `?today=${localISO(7)}`), project.id)?.next_milestone?.title).toBe(
+    `${MARK} launch ${stamp}`,
+  );
+  expect(of(await cards(request, `?today=${localISO(13)}`), project.id)?.next_milestone).toBeNull();
+  expect(of(await cards(request, ''), project.id)?.next_milestone).toBeNull();
+  expect(of(await cards(request, `?today=${localISO(0)}`), bare.id)?.next_milestone).toBeNull();
+  // Nobody else's dashboard holds it.
+  expect(JSON.stringify(await cards(otherRequest, `?today=${localISO(0)}`))).not.toContain(stamp);
+
+  // The page: one line on the card, in words.
+  await page.goto('/dashboard');
+  const card = page.getByTestId('project-groups').getByTestId('project-card').filter({ hasText: title });
+  await expect(card).toHaveCount(1);
+  const line = card.getByTestId('card-milestone');
+  await expect(line.getByTestId('card-milestone-title')).toHaveText(`${MARK} beta ${stamp}`);
+  await expect(line.getByTestId('card-milestone-when')).toContainText('in 6 days');
+  await expect(line).toHaveAttribute('aria-label', new RegExp(`^Next milestone: .*beta ${stamp}, .*in 6 days$`));
+  const other = page
+    .getByTestId('project-groups')
+    .getByTestId('project-card')
+    .filter({ hasText: `${NODE_PREFIX}bare ${stamp}` });
+  await expect(other).toHaveCount(1);
+  await expect(other.getByTestId('card-milestone')).toHaveCount(0);
+
+  // In Focus the card says the same.
+  try {
+    expect((await request.put(`/api/focus/${project.id}`, { data: {} })).ok()).toBeTruthy();
+    await page.goto('/dashboard');
+    const focused = page.getByTestId('focus-section').getByTestId('project-card').filter({ hasText: title });
+    await expect(focused.getByTestId('card-milestone-title')).toHaveText(`${MARK} beta ${stamp}`);
+  } finally {
+    await request.delete(`/api/focus/${project.id}`);
+  }
+});
