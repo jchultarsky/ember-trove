@@ -151,7 +151,13 @@ pub struct EntityCounts {
 /// Archives of 3 to 20 still restore: their people have none, and come
 /// back with none, as every other field of a restored person is the
 /// archive's.
-pub const SCHEMA_VERSION: u32 = 21;
+/// 22 (S13, #390): the archive carries where each account put its People,
+/// Companies and Tasks in its graph (`graph_vertex_positions`). An older
+/// release would restore without them and say nothing, so the number
+/// moves. Archives of 3 to 21 still restore: none holds one, and the live
+/// ones are kept where their vertex is there afterwards
+/// ([`BackupData::graph_vertex_positions`]).
+pub const SCHEMA_VERSION: u32 = 22;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -643,6 +649,24 @@ pub struct BackupData {
     /// `event::restorable_people` lets through comes back.
     #[serde(default)]
     pub event_people: Option<Vec<crate::event::EventPersonRecord>>,
+    /// Where each account put its People, Companies and Tasks in its graph
+    /// (S13, format 22). They hang on the people, the companies and the
+    /// tasks, which a restore replaces, so the cascade empties the live
+    /// ones. `Some` replaces them with the archive's. `None` (an archive
+    /// from before format 22) never held any: the live ones are read
+    /// before anything is deleted and put back where their vertex is
+    /// there after the restore (and, for a person or a company, is the
+    /// place's own account's).
+    #[serde(default)]
+    pub graph_vertex_positions: Option<Vec<BackupVertexPosition>>,
+}
+
+/// One account's kept place for a vertex of its graph (S13).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BackupVertexPosition {
+    pub owner_id: String,
+    #[serde(flatten)]
+    pub position: crate::graph::VertexPosition,
 }
 
 impl BackupData {
@@ -961,7 +985,7 @@ mod tests {
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 21);
+        assert_eq!(SCHEMA_VERSION, 22);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )

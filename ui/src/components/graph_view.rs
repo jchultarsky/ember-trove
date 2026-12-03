@@ -26,14 +26,20 @@ use web_sys::{MouseEvent, TouchEvent, WheelEvent};
 
 use common::{
     edge::{CreateEdgeRequest, Edge, EdgeType},
-    graph::GraphNode,
+    graph::{
+        GraphData, GraphNode, LinkKind, VertexFilter, VertexKind, VertexPosition, drawn_vertices,
+        shown_links,
+    },
     graph_layout::{cluster_layout, fit_transform},
     id::{EdgeId, NodeId, TagId},
     node::NodeType,
 };
 
 use crate::{
-    api::{create_edge, delete_edge, fetch_graph, save_position, save_positions},
+    api::{
+        create_edge, delete_edge, fetch_graph, save_position, save_positions, save_vertex_positions,
+    },
+    components::graph_vertices::{DragCtx, link_style, link_views, vertex_colors, vertex_views},
     components::node_meta::{status_color_hex, status_label, type_icon, type_label},
 };
 use leptos_router::hooks::use_navigate;
@@ -344,6 +350,21 @@ pub fn GraphView() -> impl IntoView {
     let nodes_sig: RwSignal<Vec<GraphNode>> = RwSignal::new(vec![]);
     let edges_sig: RwSignal<Vec<Edge>> = RwSignal::new(vec![]);
     let positions: RwSignal<HashMap<Uuid, (f64, f64)>> = RwSignal::new(HashMap::new());
+    // S13 (#390): the caller's People and Companies, the tasks still to do
+    // and the links, as answered (its nodes, edges and positions are kept
+    // empty here: they live in the signals above). Each vertex's kind, so
+    // a drag is saved to the right place.
+    let extras: RwSignal<GraphData> = RwSignal::new(GraphData {
+        nodes: vec![],
+        edges: vec![],
+        positions: vec![],
+        people: vec![],
+        companies: vec![],
+        tasks: vec![],
+        links: vec![],
+        vertex_positions: vec![],
+    });
+    let vertex_kinds: RwSignal<HashMap<Uuid, VertexKind>> = RwSignal::new(HashMap::new());
 
     let pan_x = RwSignal::new(0.0_f64);
     let pan_y = RwSignal::new(0.0_f64);
@@ -394,9 +415,22 @@ pub fn GraphView() -> impl IntoView {
     let end_drag_and_save = move || {
         if let Some(nid) = drag_node.get_untracked() {
             let (x, y) = positions.with_untracked(|m| m.get(&nid).copied().unwrap_or((0.0, 0.0)));
-            spawn_local(async move {
-                let _ = save_position(nid, x, y).await;
-            });
+            // A person, a company or a task is kept in the caller's own
+            // graph (S13); a node's place is the node's.
+            match vertex_kinds.with_untracked(|k| k.get(&nid).copied()) {
+                Some(kind) => spawn_local(async move {
+                    let _ = save_vertex_positions(vec![VertexPosition {
+                        kind,
+                        id: nid,
+                        x,
+                        y,
+                    }])
+                    .await;
+                }),
+                None => spawn_local(async move {
+                    let _ = save_position(nid, x, y).await;
+                }),
+            }
             drag_node.set(None);
         }
     };
@@ -431,6 +465,11 @@ pub fn GraphView() -> impl IntoView {
     let show_projects: RwSignal<bool> = RwSignal::new(true);
     let show_areas: RwSignal<bool> = RwSignal::new(true);
     let show_references: RwSignal<bool> = RwSignal::new(true);
+    // S13: the new kinds. Tasks start hidden (owner decision, #390).
+    let start = VertexFilter::default();
+    let show_people: RwSignal<bool> = RwSignal::new(start.people);
+    let show_companies: RwSignal<bool> = RwSignal::new(start.companies);
+    let show_tasks: RwSignal<bool> = RwSignal::new(start.tasks);
 
     // ── Orphans filter ───────────────────────────────────────────────────────
     // When on, only nodes with no edges at all are shown — a maintenance lens
@@ -455,15 +494,35 @@ pub fn GraphView() -> impl IntoView {
                     error_msg.set(Some(format!("{e}")));
                     loading.set(false);
                 }
-                Ok(common::graph::GraphData {
+                Ok(GraphData {
                     nodes,
                     edges,
                     positions: saved,
+                    people,
+                    companies,
+                    tasks,
+                    links,
+                    vertex_positions,
                 }) => {
-                    let node_ids: Vec<Uuid> = nodes.iter().map(|n| n.id.0).collect();
+                    // Every vertex is laid out, the hidden kinds too, so
+                    // turning one on shows it in place (S13).
+                    let kinds: HashMap<Uuid, VertexKind> = people
+                        .iter()
+                        .map(|p| (p.id.0, VertexKind::Person))
+                        .chain(companies.iter().map(|c| (c.id.0, VertexKind::Company)))
+                        .chain(tasks.iter().map(|t| (t.id.0, VertexKind::Task)))
+                        .collect();
+                    let node_ids: Vec<Uuid> = nodes
+                        .iter()
+                        .map(|n| n.id.0)
+                        .chain(people.iter().map(|p| p.id.0))
+                        .chain(companies.iter().map(|c| c.id.0))
+                        .chain(tasks.iter().map(|t| t.id.0))
+                        .collect();
                     let edge_pairs: Vec<(Uuid, Uuid)> = edges
                         .iter()
                         .map(|e| (e.source_id.0, e.target_id.0))
+                        .chain(links.iter().map(|l| (l.from, l.to)))
                         .collect();
 
                     // Auto-grow: increase effective canvas area based on node count.
@@ -475,8 +534,11 @@ pub fn GraphView() -> impl IntoView {
 
                     // Saved positions are authoritative on load: pin them all
                     // and let only never-placed nodes settle near neighbours.
-                    let seeds: HashMap<Uuid, (f64, f64)> =
-                        saved.iter().map(|p| (p.node_id.0, (p.x, p.y))).collect();
+                    let seeds: HashMap<Uuid, (f64, f64)> = saved
+                        .iter()
+                        .map(|p| (p.node_id.0, (p.x, p.y)))
+                        .chain(vertex_positions.iter().map(|p| (p.id, (p.x, p.y))))
+                        .collect();
                     let pinned: HashSet<Uuid> = seeds.keys().copied().collect();
                     let mut layout = cluster_layout(&node_ids, &edge_pairs, &seeds, &pinned);
                     if pinned.is_empty() {
@@ -495,6 +557,17 @@ pub fn GraphView() -> impl IntoView {
                     positions.set(layout);
                     nodes_sig.set(nodes);
                     edges_sig.set(edges);
+                    vertex_kinds.set(kinds);
+                    extras.set(GraphData {
+                        nodes: vec![],
+                        edges: vec![],
+                        positions: vec![],
+                        people,
+                        companies,
+                        tasks,
+                        links,
+                        vertex_positions: vec![],
+                    });
                     loading.set(false);
 
                     spawn_local(async {
@@ -515,15 +588,38 @@ pub fn GraphView() -> impl IntoView {
         let nodes = nodes_sig.get_untracked();
         let edges = edges_sig.get_untracked();
         let seeds = positions.get_untracked();
+        // The kinds the legend shows are arranged with the nodes; a hidden
+        // kind keeps its places (S13).
+        let all_nodes: std::collections::HashSet<Uuid> = nodes.iter().map(|n| n.id.0).collect();
+        let filter = VertexFilter {
+            people: show_people.get_untracked(),
+            companies: show_companies.get_untracked(),
+            tasks: show_tasks.get_untracked(),
+        };
+        let (vertices, links) = extras.with_untracked(|data| {
+            let vertices = drawn_vertices(data, filter, &all_nodes);
+            let mut on: std::collections::HashSet<Uuid> = all_nodes.clone();
+            on.extend(vertices.iter().map(|v| v.id));
+            let links: Vec<(Uuid, Uuid)> = shown_links(&data.links, &on)
+                .into_iter()
+                .map(|l| (l.from, l.to))
+                .collect();
+            (vertices, links)
+        });
 
         // Use a timeout to let the spinner render before blocking computation.
         spawn_local(async move {
             gloo_timers::future::TimeoutFuture::new(80).await;
 
-            let node_ids: Vec<Uuid> = nodes.iter().map(|n| n.id.0).collect();
+            let node_ids: Vec<Uuid> = nodes
+                .iter()
+                .map(|n| n.id.0)
+                .chain(vertices.iter().map(|v| v.id))
+                .collect();
             let edge_pairs: Vec<(Uuid, Uuid)> = edges
                 .iter()
                 .map(|e| (e.source_id.0, e.target_id.0))
+                .chain(links)
                 .collect();
 
             let (viewport_w, viewport_h) = canvas_size();
@@ -536,16 +632,35 @@ pub fn GraphView() -> impl IntoView {
             let (fit_pan_x, fit_pan_y, fit_zoom) =
                 fit_transform(&new_positions, viewport_w, viewport_h);
 
-            // Persist all positions to the DB in a single batch call.
-            let batch: Vec<(NodeId, f64, f64)> = new_positions
-                .iter()
-                .map(|(id, (x, y))| (NodeId(*id), *x, *y))
-                .collect();
+            // Persist all positions to the DB in a single batch call: the
+            // nodes' to their places, the rest to the caller's own (S13).
+            let kinds = vertex_kinds.get_untracked();
+            let (batch, vertex_batch): (Vec<(NodeId, f64, f64)>, Vec<VertexPosition>) =
+                new_positions.iter().fold(
+                    (vec![], vec![]),
+                    |(mut nodes, mut others), (id, (x, y))| {
+                        match kinds.get(id) {
+                            Some(kind) => others.push(VertexPosition {
+                                kind: *kind,
+                                id: *id,
+                                x: *x,
+                                y: *y,
+                            }),
+                            None => nodes.push((NodeId(*id), *x, *y)),
+                        }
+                        (nodes, others)
+                    },
+                );
             if let Err(e) = save_positions(&batch).await {
                 tracing::error!("Failed to save auto-arrange positions: {e}");
             }
+            if !vertex_batch.is_empty()
+                && let Err(e) = save_vertex_positions(vertex_batch).await
+            {
+                tracing::error!("Failed to save auto-arrange positions: {e}");
+            }
 
-            positions.set(new_positions);
+            positions.update(|map| map.extend(new_positions));
             pan_x.set(fit_pan_x);
             pan_y.set(fit_pan_y);
             zoom.set(fit_zoom);
@@ -856,6 +971,9 @@ pub fn GraphView() -> impl IntoView {
                     <LegendToggle label="Project"   color="#5c6f96" shape="diamond"  show=show_projects />
                     <LegendToggle label="Area"      color="#78864f" shape="rect"     show=show_areas />
                     <LegendToggle label="Reference" color="#a1493c" shape="triangle" show=show_references />
+                    <LegendToggle label="People"    color=vertex_colors(VertexKind::Person).0  shape="small-circle" show=show_people />
+                    <LegendToggle label="Companies" color=vertex_colors(VertexKind::Company).0 shape="square"       show=show_companies />
+                    <LegendToggle label="Tasks"     color=vertex_colors(VertexKind::Task).0    shape="small-square" show=show_tasks />
                 </div>
                 // Orphans-only maintenance lens.
                 <button
@@ -900,6 +1018,9 @@ pub fn GraphView() -> impl IntoView {
                     <LegendEdge label="Depends on"  color="#f97316" dash="3,4"     width="1.5" />
                     <LegendEdge label="Derived from" color="#ec4899" dash="8,3,2,3" width="1.5" />
                     <LegendEdge label="Wiki link"   color="#60a5fa" dash="4,2"     width="1.0" />
+                    <LegendEdge label="Member of"   color=link_style(LinkKind::Member).0  dash=link_style(LinkKind::Member).1  width=link_style(LinkKind::Member).2 />
+                    <LegendEdge label="Works at"    color=link_style(LinkKind::WorksAt).0 dash=link_style(LinkKind::WorksAt).1 width=link_style(LinkKind::WorksAt).2 />
+                    <LegendEdge label="Task of"     color=link_style(LinkKind::TaskOf).0  dash=link_style(LinkKind::TaskOf).1  width=link_style(LinkKind::TaskOf).2 />
                 </div>
             </div>
 
@@ -1086,6 +1207,39 @@ pub fn GraphView() -> impl IntoView {
                     .iter()
                     .map(|n| (n.id.0, n.title.clone()))
                     .collect();
+
+                // ── People, Companies and Tasks (S13) ────────────────────────
+                // The tag filter and the orphans lens are about nodes: while
+                // either is on, the new kinds stand aside.
+                let lens = orphans_only || active_tag.is_some();
+                let filter = VertexFilter {
+                    people: show_people.get() && !lens,
+                    companies: show_companies.get() && !lens,
+                    tasks: show_tasks.get() && !lens,
+                };
+                let ctx = DragCtx {
+                    positions,
+                    drag_node,
+                    drag_offset,
+                    did_drag,
+                    pan_x,
+                    pan_y,
+                    zoom,
+                    re_layouting,
+                    edge_create_mode,
+                };
+                let (link_svgs, vertex_svgs) = extras.with(|data| {
+                    let vertices = drawn_vertices(data, filter, &visible_ids);
+                    let mut on_screen = visible_ids.clone();
+                    on_screen.extend(vertices.iter().map(|v| v.id));
+                    let mut names = title_map.clone();
+                    names.extend(vertices.iter().map(|v| (v.id, v.name.clone())));
+                    let links = shown_links(&data.links, &on_screen).into_iter().cloned().collect();
+                    (
+                        link_views(links, &names, ctx),
+                        vertex_views(vertices, ctx, focused_node, navigate.clone()),
+                    )
+                });
 
                 // ── Edge SVGs ────────────────────────────────────────────────
                 // Each edge: transparent wide hit-area path + visible styled path.
@@ -1929,8 +2083,10 @@ pub fn GraphView() -> impl IntoView {
                                 zoom.get(),
                             )
                         }>
+                            {link_svgs}
                             {edge_svgs}
                             {node_svgs}
+                            {vertex_svgs}
                             {hover_card}
                             // Node summary card — shown on hover, rendered last so it's on top.
                             {move || {
@@ -2100,6 +2256,33 @@ fn legend_shape_icon(color: &'static str, shape: &'static str) -> AnyView {
             <svg width="14" height="14" viewBox="0 0 14 14" style="flex-shrink:0;">
                 <rect
                     x="1" y="3" width="12" height="8" rx="2"
+                    style=format!("fill:{color}; stroke:{color}; stroke-width:0.5;")
+                />
+            </svg>
+        }
+        .into_any(),
+        "small-circle" => view! {
+            <svg width="14" height="14" viewBox="0 0 14 14" style="flex-shrink:0;">
+                <circle
+                    cx="7" cy="7" r="4.5"
+                    style=format!("fill:{color}; stroke:{color}; stroke-width:0.5;")
+                />
+            </svg>
+        }
+        .into_any(),
+        "square" => view! {
+            <svg width="14" height="14" viewBox="0 0 14 14" style="flex-shrink:0;">
+                <rect
+                    x="2" y="2" width="10" height="10" rx="2.5"
+                    style=format!("fill:{color}; stroke:{color}; stroke-width:0.5;")
+                />
+            </svg>
+        }
+        .into_any(),
+        "small-square" => view! {
+            <svg width="14" height="14" viewBox="0 0 14 14" style="flex-shrink:0;">
+                <rect
+                    x="3.5" y="3.5" width="7" height="7" rx="1.5"
                     style=format!("fill:{color}; stroke:{color}; stroke-width:0.5;")
                 />
             </svg>

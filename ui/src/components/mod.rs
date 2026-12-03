@@ -19,6 +19,7 @@ pub mod events;
 pub mod favorites_section;
 pub mod format_helpers;
 pub mod free_text_combo;
+pub mod graph_vertices;
 pub mod graph_view;
 pub mod history_panel;
 pub mod icon_button;

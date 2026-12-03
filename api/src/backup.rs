@@ -404,6 +404,12 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
     let events = repo::event::list_all_on(&mut *conn).await?;
     // And the People they name: each account's own rows.
     let event_people = repo::event::list_all_people_on(&mut *conn).await?;
+    // Where each account put its People, Companies and Tasks (S13).
+    let graph_vertex_positions = repo::graph::list_all_vertex_positions_on(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|(owner_id, position)| common::backup::BackupVertexPosition { owner_id, position })
+        .collect();
     // Activity (#208): the History record (ONTOLOGY §10).
     let activity = repo::activity::list_all_on(&mut *conn).await?;
     // Format 5 (#281): what a restore onto an empty database used to lose.
@@ -443,6 +449,7 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
         company_accounts: Some(company_accounts),
         events: Some(events),
         event_people: Some(event_people),
+        graph_vertex_positions: Some(graph_vertex_positions),
     })
 }
 
@@ -871,6 +878,27 @@ pub(crate) async fn restore_into(
         Some(list) => Cow::Borrowed(list),
         None => Cow::Owned(repo::event::list_all_people_on(&mut *conn).await?),
     };
+
+    // Kept places in the graph (S13) hang on people, companies and tasks,
+    // all replaced below. An archive that carries them replaces them; an
+    // older one never held any, so the live ones are read here and put
+    // back where their vertex is still there.
+    let vertex_positions: Cow<'_, [common::backup::BackupVertexPosition]> =
+        match &data.graph_vertex_positions {
+            Some(list) => Cow::Borrowed(list),
+            None => Cow::Owned(
+                repo::graph::list_all_vertex_positions_on(&mut *conn)
+                    .await?
+                    .into_iter()
+                    .map(
+                        |(owner_id, position)| common::backup::BackupVertexPosition {
+                            owner_id,
+                            position,
+                        },
+                    )
+                    .collect(),
+            ),
+        };
 
     // Delete all nodes (CASCADE removes edges, notes, tasks, attachments, permissions).
     // The attachment trigger queues every live file for deletion (#239);
@@ -1478,6 +1506,19 @@ pub(crate) async fn restore_into(
     restore_companies(&mut *conn, data).await?;
     restore_company_links(&mut *conn, &links).await?;
     restore_company_accounts(&mut *conn, &accounts, data.company_accounts.is_some()).await?;
+
+    // Kept places (S13), last: their people, companies and tasks are all
+    // back by now. Each comes back only where its vertex is there and, for
+    // a person or a company, is the place's own account's. Any left from
+    // before (a company an older archive did not replace) give way.
+    sqlx::query("DELETE FROM graph_vertex_positions")
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| ApiError::Internal(format!("delete graph positions failed: {e}")))?;
+    for p in vertex_positions.iter() {
+        repo::graph::insert_restored_vertex_position_on(&mut *conn, &p.owner_id, &p.position)
+            .await?;
+    }
 
     // The archive's files are back under their old keys: keep them out of
     // the deletion queue (the drain also skips any key a row names).
