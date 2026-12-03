@@ -648,6 +648,19 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     Kind box is disabled and `milestone` is sent. `MILESTONE_ICON`
     (`flag`) marks one on a row and on the Calendar's chip, whose name
     is `calendar::event_kind`. Never by colour alone.
+- **The mixed graph** (S13, #390; `graph_vertices.rs`): the graph view
+  keeps one `positions` map for nodes and the new vertices, and
+  `vertex_kinds` says which ids are a person, a company or a task, so a
+  drag is saved to `PUT /graph/vertex-positions` and a node's to its own
+  route. What is drawn is `common::graph::drawn_vertices` and
+  `shown_links`; don't filter vertices in the view.
+  - Tasks start hidden (`VertexFilter::default`). Every vertex is laid
+    out on load, hidden ones too, so turning a kind on shows it in place.
+    Auto-arrange arranges the kinds shown and leaves the others' places.
+  - A vertex is told apart by shape and icon, never colour alone; its
+    name is text. It opens on double-click, Enter or a tap, as a node
+    does.
+  - The tag filter and the orphans lens hide the new kinds.
 - **The Calendar is a view over three reads** (S11b, #383;
   `calendar_view.rs`): the caller's tasks due (`/calendar`, per month),
   events (`/events?from=&to=`) and birthdays (`/people/birthdays`),

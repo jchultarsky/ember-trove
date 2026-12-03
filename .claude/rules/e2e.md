@@ -314,6 +314,12 @@ CI job is too slow a feedback loop for selector work.
   `expect.poll`. Fixture days are relative to today and may fall in two
   months: don't count `plan-month`. To release a `page.route` made with
   a function, keep the function and pass the same one to `unroute`.
+- **The mixed graph** (S13, graph.spec.ts): a vertex is
+  `g[data-vertex-kind="person|company|task"][data-vertex-id="<id>"]`,
+  a link `g[data-link-kind="member|works_at|task_of"]` with its words in
+  a `<title>`. Tasks are hidden until the legend's "Tasks" button is
+  pressed. Drag one with in-page touch events, as for nodes, and read
+  `vertex_positions` from `GET /api/graph`. Fixtures hold `e2e gx`.
 - **The Calendar** (S11b, calendar.spec.ts): a day is
   `[data-date="YYYY-MM-DD"]`; its chips are `calendar-birthday`,
   `calendar-event` (links) and `calendar-task` (a button). A chip's

@@ -1,4 +1,14 @@
-import { test, expect, createNode, type Page } from './fixtures';
+import {
+  test,
+  expect,
+  createNode,
+  createProject,
+  addTask,
+  deleteNodesByPrefix,
+  shareNode,
+  type APIRequestContext,
+  type Page,
+} from './fixtures';
 
 /**
  * Graph view — the largest UI surface (ui/src/components/graph_view.rs) and,
@@ -355,5 +365,144 @@ test.describe('graph view', () => {
       await request.delete(`/api/nodes/${b.id}`);
       await request.delete(`/api/nodes/${orphan.id}`);
     }
+  });
+});
+
+/**
+ * People, Companies and Tasks in the graph (S13, #390; ONTOLOGY §6).
+ * The caller's own People and Companies only; tasks still to do follow
+ * their node, hidden until the legend shows them; a dragged one keeps its
+ * place in the caller's own graph.
+ */
+test.describe('the mixed graph', () => {
+  const MARK = 'e2e gx';
+  type Named = { id: string; display_name?: string; name?: string; title?: string };
+
+  async function wipe(who: APIRequestContext) {
+    const people: Named[] = await (await who.get(`/api/people?q=${encodeURIComponent(MARK)}&limit=500`)).json();
+    for (const p of people) await who.delete(`/api/people/${p.id}`);
+    const companies: Named[] = await (await who.get('/api/companies')).json();
+    for (const c of companies.filter((c) => c.name?.includes(MARK))) await who.delete(`/api/companies/${c.id}`);
+    await deleteNodesByPrefix(who, `${MARK} node `);
+  }
+
+  test.beforeEach(async ({ request, otherRequest }) => {
+    await wipe(request);
+    await wipe(otherRequest);
+  });
+  test.afterEach(async ({ request, otherRequest }) => {
+    await wipe(request);
+    await wipe(otherRequest);
+  });
+
+  const vertex = (page: Page, kind: string, id: string) =>
+    page.locator(`g[data-vertex-kind="${kind}"][data-vertex-id="${id}"]`);
+
+  test('draws the caller’s own people and companies, and tasks behind the legend', async ({
+    page,
+    request,
+    otherRequest,
+  }) => {
+    const stamp = Date.now();
+    const project = await createProject(request, `${MARK} node ${stamp}`);
+    await shareNode(request, project.id, 'e2e-other-user');
+    const ada = await (await request.post('/api/people', { data: { display_name: `${MARK} Ada ${stamp}` } })).json();
+    const acme = await (await request.post('/api/companies', { data: { name: `${MARK} Acme ${stamp}` } })).json();
+    expect(
+      (await request.post(`/api/nodes/${project.id}/people`, { data: { person_id: ada.id, role: 'Lead' } })).ok(),
+    ).toBeTruthy();
+    expect((await request.put(`/api/people/${ada.id}/companies/${acme.id}`, { data: { title: 'CTO' } })).ok()).toBeTruthy();
+    const ship = await addTask(request, project.id, { title: `${MARK} ship ${stamp}` });
+    const old = await addTask(request, project.id, { title: `${MARK} old ${stamp}` });
+    expect((await request.patch(`/api/tasks/${old.id}`, { data: { status: 'done' } })).ok()).toBeTruthy();
+    const bob = await (await otherRequest.post('/api/people', { data: { display_name: `${MARK} Bob ${stamp}` } })).json();
+
+    type Graph = {
+      people: { id: string }[];
+      companies: { id: string }[];
+      tasks: { id: string }[];
+      links: { kind: string; from: string; to: string; label: string | null }[];
+      vertex_positions: { kind: string; id: string }[];
+    };
+    const graph = async (who: APIRequestContext): Promise<Graph> => {
+      const resp = await who.get('/api/graph');
+      expect(resp.ok()).toBeTruthy();
+      return resp.json();
+    };
+
+    // The owner: their person, company and the task still to do, linked.
+    const mine = await graph(request);
+    expect(mine.people.map((p) => p.id)).toContain(ada.id);
+    expect(mine.companies.map((c) => c.id)).toContain(acme.id);
+    const taskIds = mine.tasks.map((t) => t.id);
+    expect(taskIds).toContain(ship.id);
+    expect(taskIds).not.toContain(old.id);
+    const links = mine.links.filter((l) => [ada.id, ship.id].includes(l.from));
+    expect(links).toEqual(
+      expect.arrayContaining([
+        { kind: 'member', from: ada.id, to: project.id, label: 'Lead' },
+        { kind: 'works_at', from: ada.id, to: acme.id, label: 'CTO' },
+        { kind: 'task_of', from: ship.id, to: project.id, label: null },
+      ]),
+    );
+
+    // The sharee: the Project's task, none of its owner's people.
+    const theirs = await graph(otherRequest);
+    expect(theirs.tasks.map((t) => t.id)).toContain(ship.id);
+    expect(theirs.people.map((p) => p.id)).toEqual(expect.arrayContaining([bob.id]));
+    expect(JSON.stringify(theirs.people)).not.toContain(ada.id);
+    expect(JSON.stringify(theirs.companies)).not.toContain(acme.id);
+    expect(JSON.stringify(theirs.links)).not.toContain(ada.id);
+
+    // The page.
+    await gotoGraph(page);
+    await expect(vertex(page, 'person', ada.id)).toBeVisible();
+    await expect(vertex(page, 'person', ada.id)).toHaveAttribute('aria-label', `Person: ${MARK} Ada ${stamp}`);
+    await expect(vertex(page, 'company', acme.id)).toBeVisible();
+    await expect(vertex(page, 'person', bob.id)).toHaveCount(0);
+    await expect(page.locator(`g[data-link-kind="member"] title`, { hasText: 'Lead' })).toHaveCount(1);
+    // Tasks start hidden; the legend shows them.
+    await expect(vertex(page, 'task', ship.id)).toHaveCount(0);
+    await page.getByRole('button', { name: /^Tasks/ }).click();
+    await expect(vertex(page, 'task', ship.id)).toBeVisible();
+    await expect(vertex(page, 'task', old.id)).toHaveCount(0);
+    await expect(page.locator(`g[data-link-kind="task_of"]`).first()).toBeAttached();
+
+    // A dragged person keeps the place, in the caller's own graph.
+    await page.evaluate(
+      ([id]) => {
+        const g = document.querySelector(`g[data-vertex-id="${id}"]`)!;
+        const r = g.getBoundingClientRect();
+        let [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+        const fire = (type: string) => {
+          const touch = new Touch({ identifier: 1, target: g, clientX: x, clientY: y });
+          const end = type === 'touchend';
+          g.dispatchEvent(
+            new TouchEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              touches: end ? [] : [touch],
+              targetTouches: end ? [] : [touch],
+              changedTouches: [touch],
+            }),
+          );
+        };
+        fire('touchstart');
+        x += 70;
+        y += 30;
+        fire('touchmove');
+        fire('touchend');
+      },
+      [ada.id],
+    );
+    await expect
+      .poll(async () => (await graph(request)).vertex_positions.some((p) => p.kind === 'person' && p.id === ada.id))
+      .toBe(true);
+    await expect(page).toHaveURL(/\/graph$/);
+    expect((await graph(otherRequest)).vertex_positions).toEqual([]);
+
+    // Opening a company goes to its page.
+    await vertex(page, 'company', acme.id).dispatchEvent('dblclick');
+    await expect(page).toHaveURL(new RegExp(`/companies/${acme.id}`));
   });
 });

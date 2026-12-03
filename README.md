@@ -483,9 +483,10 @@ details.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/graph` | Everything the graph view draws in one response: the visible nodes without bodies (title, kind, status, pinned, tag ids and colours, a 100-character plain-text preview), the edges and the saved positions |
+| GET | `/api/graph` | Everything the graph view draws in one response: the visible nodes without bodies (title, kind, status, pinned, tag ids and colours, a 100-character plain-text preview), the edges and the saved positions. Also (S13) the caller's own `people` and `companies` (names only), `tasks` still to do on the nodes drawn, `links` (`member` person→Project with the role, `works_at` person→company with the title, `task_of` task→node) and `vertex_positions` (the caller's kept places). People and companies are never another account's, an admin's included |
 | GET | `/api/graph/positions` | List saved node positions |
 | PUT | `/api/graph/positions/{node_id}` | Save / update a node position |
+| PUT | `/api/graph/vertex-positions` | Body `{ "positions": [{ "kind": "person" \| "company" \| "task", "id", "x", "y" }] }` (at most 2000): keep where the caller put People, Companies and Tasks in their own graph. A person or company that isn't the caller's, or a task on a node they can't view, is dropped without a word. **204** |
 
 ### Tasks
 
