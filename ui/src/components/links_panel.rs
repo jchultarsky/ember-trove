@@ -200,8 +200,12 @@ pub fn LinksPanel(node_id: NodeId, is_editor: bool) -> impl IntoView {
                                                                           style="font-size:16px; flex-shrink:0;">
                                                                         "open_in_new"
                                                                     </span>
+                                                                    // SECURITY: an `href` only for a web address. A link
+                                                                    // saved before 2026-11-10 may hold `javascript:`; it
+                                                                    // shows as words (security review, 2026-12-03).
                                                                     <a
-                                                                        href=url_display.clone()
+                                                                        href=common::node_link::is_web_url(&url_display)
+                                                                            .then(|| url_display.clone())
                                                                         target="_blank"
                                                                         rel="noopener noreferrer"
                                                                         class="flex-1 text-sm text-amber-600 dark:text-amber-400

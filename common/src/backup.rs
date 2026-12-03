@@ -172,6 +172,33 @@ pub fn attachment_entry_path(id: AttachmentId) -> String {
     format!("attachments/{}", id.0)
 }
 
+/// Whether an attachment's storage key is the one the upload route makes
+/// for it: `<its node's id>/<a uuid>/<file name>`, the name with no
+/// separator, no control character, and not `.` or `..`.
+///
+/// SECURITY (review of 2026-12-03): an archive is a file someone can edit,
+/// and a restore stores this key, writes the archive's bytes to it, and
+/// serves it to everyone who can view the node. Backups share the store
+/// (`backups/<job>.tar.gz`), so an unchecked key could overwrite a backup,
+/// hand every account's data to a node's viewers, or have a backup or
+/// another node's file deleted with the attachment. Restore leaves out an
+/// attachment whose key doesn't fit, and uploads nothing to it.
+#[must_use]
+pub fn attachment_key_fits(a: &Attachment) -> bool {
+    let Some(rest) = a.s3_key.strip_prefix(&format!("{}/", a.node_id.0)) else {
+        return false;
+    };
+    let Some((folder, name)) = rest.split_once('/') else {
+        return false;
+    };
+    Uuid::parse_str(folder).is_ok_and(|u| u.hyphenated().to_string() == folder)
+        && !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\'])
+        && !name.chars().any(char::is_control)
+}
+
 /// Where formats 3 and 4 put an attachment's bytes. Two attachments on one
 /// node with the same file name share this path (#281).
 fn legacy_attachment_entry_path(a: &Attachment) -> String {
@@ -767,6 +794,15 @@ impl BackupData {
             .filter(|w| w.is_active && !w.restored_active())
             .count()
     }
+
+    /// How many attachments a restore leaves out because their storage key
+    /// is not one the app makes ([`attachment_key_fits`]).
+    pub fn attachments_left_out(&self) -> usize {
+        self.attachments
+            .iter()
+            .filter(|a| !attachment_key_fits(a))
+            .count()
+    }
 }
 
 /// Returned by the preview endpoint before a restore is confirmed.
@@ -782,6 +818,51 @@ pub struct BackupPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn attachment_keyed(node: Uuid, key: &str) -> Attachment {
+        Attachment {
+            id: AttachmentId(Uuid::new_v4()),
+            node_id: crate::id::NodeId(node),
+            filename: "a.png".into(),
+            content_type: "image/png".into(),
+            size_bytes: 1,
+            s3_key: key.into(),
+            created_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn only_a_key_the_upload_route_makes_is_restored() {
+        let node = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let folder = Uuid::new_v4();
+        let fits = |key: String| attachment_key_fits(&attachment_keyed(node, &key));
+        assert!(fits(format!("{node}/{folder}/scan 1.png")));
+        for bad in [
+            "backups/0b7c4f1e-0000-4000-8000-000000000000.tar.gz".to_string(),
+            format!("{other}/{folder}/a.png"),
+            format!("{node}/{folder}/../../backups/x.tar.gz"),
+            format!("{node}/{folder}/sub/a.png"),
+            format!("{node}/{folder}/a\\b.png"),
+            format!("{node}/{folder}/.."),
+            format!("{node}/{folder}/"),
+            format!("{node}/{folder}/a\nb"),
+            format!("{node}/not-a-uuid/a.png"),
+            format!("{node}/{}/a.png", folder.simple()),
+            format!("{node}/a.png"),
+            format!("/{node}/{folder}/a.png"),
+        ] {
+            assert!(!fits(bad.clone()), "{bad:?}");
+        }
+        let data = BackupData {
+            attachments: vec![
+                attachment_keyed(node, &format!("{node}/{folder}/a.png")),
+                attachment_keyed(node, "backups/x.tar.gz"),
+            ],
+            ..BackupData::default()
+        };
+        assert_eq!(data.attachments_left_out(), 1);
+    }
 
     /// Format 11: a note's `edited_at` has three cases in an archive, and
     /// each restores differently. An archive from before the field must
