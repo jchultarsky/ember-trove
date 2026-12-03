@@ -17,6 +17,13 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **v3.42.1 shipped: fixes from the security review of v3.17.0..v3.42.0**
+  (PR #392; no high findings). Restore writes only what the API would
+  (attachment keys, members, links, webhook addresses); the service worker
+  keeps no exports or attachment files; no archive values or raw token key
+  ids in the logs; images keep no size. No migration. Left: typed text in
+  query strings (people, search, lookup, notes feed, dependency picker) to
+  POST bodies; chrono's unmaintained notice (a move to `jiff` or `time`).
 - **v3.42.0 shipped: S13, the mixed graph** (#390, PR #391; owner decisions of 2026-12-03: the
   caller's own People and Companies only, no admin bypass; tasks still to
   do behind the legend's filter, off by default; dragged places kept per

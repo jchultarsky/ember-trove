@@ -14,6 +14,14 @@ use uuid::Uuid;
 
 use crate::{error::ApiError, ssrf::is_blocked_ip, state::AppState};
 
+/// Whether a webhook address read from an older archive (formats 5 and 6)
+/// may come back as it is: within the length limit and past
+/// [`validate_webhook_url`]. Delivery still vets every address again
+/// (`ssrf::vet_url_for_dispatch`); this keeps the stored rule one rule.
+pub(crate) fn restorable_address(url: &str) -> bool {
+    url.chars().count() <= common::webhook::WEBHOOK_URL_MAX && validate_webhook_url(url).is_ok()
+}
+
 /// Reject webhook URLs targeting private/internal networks (SSRF prevention).
 /// Synchronous structural checks (scheme, literal IPs, internal hostnames).
 /// DNS resolution is handled separately by [`validate_webhook_dns`].

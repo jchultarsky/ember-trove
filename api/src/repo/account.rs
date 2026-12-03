@@ -328,7 +328,9 @@ impl AccountRepo for PgAccountRepo {
             subject_id,
         )
         .await?;
-        // S10a: nothing hangs on a company yet, and no node reaches it.
+        // No node reaches a company. Its links to people (S10b; already gone
+        // with the people above), its account numbers (S10c) and its kept
+        // graph places (S13) cascade from it.
         let companies = exec(
             &mut tx,
             "DELETE FROM companies WHERE owner_id = $1",

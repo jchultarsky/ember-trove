@@ -62,7 +62,9 @@
 //   v24: mentions of people (S9, #360) — a node's own answer and its
 //        notes carry `mentions`; an older cached answer would show every
 //        mention as unresolved.
-const CACHE_NAME = "ember-trove-v24";
+//   v25: account exports and attachment files are no longer kept on the
+//        device (security review, 2026-12-03); evicts the copies v24 kept.
+const CACHE_NAME = "ember-trove-v25";
 
 // Trunk's content-hashed output, e.g. /ui-847b9072e1d6f172_bg.wasm.
 const HASHED_ASSET = /-[0-9a-f]{16}(_bg)?\.[a-z0-9]+$/;
@@ -95,6 +97,14 @@ self.addEventListener("activate", (event) => {
   // Claim all open tabs so the SW is in control without a reload.
   self.clients.claim();
 });
+
+/** Whether an API path answers with a file to save rather than data. */
+function isFile(pathname) {
+  return pathname === "/api/export"
+    || pathname.startsWith("/api/export/")
+    || /^\/api\/nodes\/[^/]+\/export$/.test(pathname)
+    || pathname.startsWith("/api/attachments/");
+}
 
 // ── Fetch: routing strategy ──────────────────────────────────────────────────
 self.addEventListener("fetch", (event) => {
@@ -131,6 +141,12 @@ self.addEventListener("fetch", (event) => {
 
   // Admin data (user lists, backup archives) is never kept on the device.
   if (url.pathname.startsWith("/api/admin/")) return;
+
+  // Nor are files: the whole-account export, a node's export, and
+  // attachment files (a scanned ID, say). They are fetched to be saved or
+  // looked at, not read offline, and a cached copy would stay on a shared
+  // device until the next logout (security review, 2026-12-03).
+  if (isFile(url.pathname)) return;
 
   // API mutations — network only, never cache.
   if (url.pathname.startsWith("/api/") && request.method !== "GET") return;

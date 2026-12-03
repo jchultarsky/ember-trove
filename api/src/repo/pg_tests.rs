@@ -22477,4 +22477,104 @@ mod graph_vertex_tests {
         assert_eq!(kept(&pool, "b").await, vec![(VertexKind::Task, task, 2.0)]);
         assert!(kept(&pool, "a").await.is_empty());
     }
+
+    /// SECURITY (review of 2026-12-03): what an edited archive adds is held
+    /// to the rules the API writes with. A foreign storage key, a member of
+    /// another account, a link that isn't a web address and a webhook
+    /// address the create route refuses all stay out, and the sound rows
+    /// beside them come back.
+    #[sqlx::test(migrations = "../migrations")]
+    #[allow(clippy::expect_used)]
+    async fn an_edited_archive_restores_only_what_the_api_would_write(pool: PgPool) {
+        let node = project(&pool, "a", "Project").await;
+        let ada = person(&pool, "a", "Ada").await;
+        let bob = person(&pool, "b", "Bob").await;
+        member(&pool, node, ada, "Lead").await;
+
+        let mut tx = crate::backup::begin_snapshot(&pool).await.expect("begin");
+        let mut data = crate::backup::read_snapshot(&mut tx).await.expect("read");
+        drop(tx);
+        let now = chrono::Utc::now();
+        let attachment = |key: String| common::attachment::Attachment {
+            id: common::id::AttachmentId(Uuid::new_v4()),
+            node_id: common::id::NodeId(node),
+            filename: "a.png".into(),
+            content_type: "image/png".into(),
+            size_bytes: 1,
+            s3_key: key,
+            created_at: now,
+        };
+        let sound = attachment(format!("{node}/{}/a.png", Uuid::new_v4()));
+        let foreign = attachment("backups/job.tar.gz".into());
+        data.attachments = vec![sound.clone(), foreign];
+        data.node_people.push(common::person::MembershipRecord {
+            id: common::id::MembershipId(Uuid::new_v4()),
+            node_id: common::id::NodeId(node),
+            person_id: common::id::PersonId(bob),
+            role: Some("Planted".into()),
+            note: None,
+            created_at: now,
+        });
+        let link = |url: &str| common::node_link::NodeLink {
+            id: common::id::NodeLinkId(Uuid::new_v4()),
+            node_id: common::id::NodeId(node),
+            name: "l".into(),
+            url: url.into(),
+            created_at: now,
+        };
+        data.node_links = vec![link("https://example.com/"), link("javascript:alert(1)")];
+        let hook = |url: &str| common::backup::BackupWebhook {
+            id: common::id::WebhookId(Uuid::new_v4()),
+            owner_id: "a".into(),
+            url: Some(url.into()),
+            events: vec![],
+            is_active: true,
+            had_secret: false,
+            created_at: now,
+            updated_at: now,
+        };
+        let (good, private) = (
+            hook("https://hooks.example.com/x"),
+            hook("https://10.0.0.1/x"),
+        );
+        data.webhooks = Some(vec![good.clone(), private.clone()]);
+
+        let mut tx = pool.begin().await.expect("tx");
+        crate::backup::restore_into(&mut tx, &data)
+            .await
+            .expect("restore");
+        tx.commit().await.expect("commit");
+
+        let keys: Vec<String> = sqlx::query_scalar("SELECT s3_key FROM attachments")
+            .fetch_all(&pool)
+            .await
+            .expect("attachments");
+        assert_eq!(keys, vec![sound.s3_key]);
+        let members: Vec<Uuid> = sqlx::query_scalar("SELECT person_id FROM node_people")
+            .fetch_all(&pool)
+            .await
+            .expect("members");
+        assert_eq!(members, vec![ada]);
+        let urls: Vec<String> = sqlx::query_scalar("SELECT url FROM node_links")
+            .fetch_all(&pool)
+            .await
+            .expect("links");
+        assert_eq!(urls, vec!["https://example.com/".to_string()]);
+        let hooks: Vec<(Uuid, String, bool)> =
+            sqlx::query_as("SELECT id, url, is_active FROM webhooks ORDER BY url")
+                .fetch_all(&pool)
+                .await
+                .expect("webhooks");
+        assert_eq!(
+            hooks,
+            vec![
+                (
+                    private.id.0,
+                    common::backup::WEBHOOK_URL_NOT_IN_BACKUP.to_string(),
+                    false
+                ),
+                (good.id.0, "https://hooks.example.com/x".to_string(), true),
+            ]
+        );
+    }
 }

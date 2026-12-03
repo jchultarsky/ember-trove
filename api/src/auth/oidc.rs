@@ -336,7 +336,7 @@ impl OidcClient {
     /// details (key IDs, audience mismatches, etc.).
     pub async fn validate_token(&self, token: &str) -> Result<OidcClaims, ApiError> {
         let header = jsonwebtoken::decode_header(token).map_err(|e| {
-            tracing::warn!(%e, "JWT decode header failed");
+            tracing::warn!(error = ?e, "JWT decode header failed");
             ApiError::Unauthorized("invalid token".to_string())
         })?;
 
@@ -348,12 +348,12 @@ impl OidcClient {
         let jwks = self.get_jwks(kid).await?;
 
         let jwk = jwks.find(kid).ok_or_else(|| {
-            tracing::warn!(%kid, "JWT references unknown key ID");
+            tracing::warn!(kid = ?loggable(kid), "JWT references unknown key ID");
             ApiError::Unauthorized("invalid token".to_string())
         })?;
 
         let decoding_key = DecodingKey::from_jwk(jwk).map_err(|e| {
-            tracing::warn!(%e, %kid, "failed to derive decoding key from JWK");
+            tracing::warn!(error = ?e, kid = ?loggable(kid), "failed to derive decoding key from JWK");
             ApiError::Unauthorized("invalid token".to_string())
         })?;
 
@@ -372,7 +372,7 @@ impl OidcClient {
 
         let token_data = jsonwebtoken::decode::<OidcClaims>(token, &decoding_key, &validation)
             .map_err(|e| {
-                tracing::warn!(%e, %kid, "JWT validation failed");
+                tracing::warn!(error = ?e, kid = ?loggable(kid), "JWT validation failed");
                 ApiError::Unauthorized("invalid token".to_string())
             })?;
 
@@ -380,7 +380,7 @@ impl OidcClient {
         // in place of an ID token. Lenient: only an explicit "access" is
         // rejected (ID tokens carry "id"; tokens without the claim are allowed).
         if token_data.claims.token_use.as_deref() == Some("access") {
-            tracing::warn!(%kid, "access token presented on the session path; rejected");
+            tracing::warn!(kid = ?loggable(kid), "access token presented on the session path; rejected");
             return Err(ApiError::Unauthorized("invalid token".to_string()));
         }
 
@@ -534,10 +534,30 @@ impl OidcClient {
     }
 }
 
+/// A token's key id as it may be logged. It comes from a header nobody has
+/// verified yet, so anyone can send any text: logged with `?` (Debug), which
+/// escapes line breaks and control characters, and cut to 64 characters, so
+/// it can neither forge a log line nor fill the log (review of 2026-12-03).
+fn loggable(kid: &str) -> String {
+    kid.chars().take(64).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
     use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
+
+    #[test]
+    fn a_key_id_from_an_unverified_token_cannot_forge_or_fill_a_log_line() {
+        let forged = format!("x\n2026-12-03T00:00:00Z  INFO fake line{}", "y".repeat(500));
+        let shown = format!("{:?}", super::loggable(&forged));
+        assert!(!shown.contains('\n'), "{shown}");
+        assert!(
+            shown.contains("\\n"),
+            "the break is written escaped: {shown}"
+        );
+        assert!(shown.chars().count() <= 64 + 3, "{shown}");
+    }
 
     #[test]
     fn cognito_endpoint_detection_is_host_suffix_based() {

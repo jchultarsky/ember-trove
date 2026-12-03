@@ -198,7 +198,32 @@ fn warnings_about(data: &BackupData, key_fingerprint: Option<i32>) -> Vec<String
     warnings.extend(edge_rules_warning(data));
     warnings.extend(folded_links_warnings(data));
     warnings.extend(webhooks_warning(data.webhooks_switched_off()));
+    warnings.extend(attachments_left_out_warning(data.attachments_left_out()));
     warnings
+}
+
+/// The restore preview's line about attachments whose storage key the app
+/// never makes (`common::backup::attachment_key_fits`): a count only.
+fn attachments_left_out_warning(n: usize) -> Option<String> {
+    (n > 0).then(|| {
+        format!(
+            "{n} attachment(s) in this backup have a storage key this app never makes: \
+             they will be left out."
+        )
+    })
+}
+
+/// A JSON parse error as it may be logged: where it failed and what kind of
+/// error it was. Never its message: serde_json quotes the value it could not
+/// read, and an archive's values are people's notes and contact details
+/// (review of 2026-12-03).
+fn parse_error(e: &serde_json::Error) -> String {
+    format!(
+        "parse data.json failed ({:?} at line {}, column {})",
+        e.classify(),
+        e.line(),
+        e.column()
+    )
 }
 
 /// The restore preview's line about them: a count, never a title.
@@ -662,7 +687,8 @@ pub async fn preview_restore(
             ));
         }
         Err(e) => {
-            tracing::warn!("restore preview couldn't read data.json: {e:?}");
+            // `extract_data`'s error holds no archive value (`parse_error`).
+            tracing::warn!("restore preview couldn't read data.json: {e}");
             warnings.push(
                 "This backup's data couldn't be read to check its links; the restore may fail."
                     .to_string(),
@@ -774,6 +800,11 @@ async fn upload_restored_files(
             unmatched += 1;
             continue;
         };
+        // SECURITY: never write to a key the app doesn't make: it could be
+        // a backup's, or another node's file (`attachment_key_fits`).
+        if !common::backup::attachment_key_fits(att) {
+            continue;
+        }
         match store
             .put(
                 &att.s3_key,
@@ -1215,8 +1246,21 @@ pub(crate) async fn restore_into(
         .map_err(|e| ApiError::Internal(format!("insert task dependency failed: {e}")))?;
     }
 
-    // Insert attachment metadata rows.
-    for att in &data.attachments {
+    // Insert attachment metadata rows: only those whose storage key is the
+    // one the upload route makes for them (`attachment_key_fits`). The
+    // preview counts the rest.
+    let left_out = data.attachments_left_out();
+    if left_out > 0 {
+        tracing::warn!(
+            left_out,
+            "restore: attachments with a foreign storage key left out"
+        );
+    }
+    for att in data
+        .attachments
+        .iter()
+        .filter(|a| common::backup::attachment_key_fits(a))
+    {
         sqlx::query(
             r#"
             INSERT INTO attachments
@@ -1239,8 +1283,14 @@ pub(crate) async fn restore_into(
 
     // ── Schema v2 entities ──────────────────────────────────────────────────
 
-    // Insert node links.
-    for link in &data.node_links {
+    // Insert node links: only web addresses, the rule a link is saved with
+    // since 2026-11-10. An older or edited archive may hold `javascript:`,
+    // which the page would put in an `href` (review of 2026-12-03).
+    for link in data
+        .node_links
+        .iter()
+        .filter(|l| common::node_link::is_web_url(&l.url))
+    {
         sqlx::query(
             r#"
             INSERT INTO node_links (id, node_id, name, url, created_at)
@@ -1385,11 +1435,19 @@ pub(crate) async fn restore_into(
         .map_err(|e| ApiError::Internal(format!("insert person failed: {e}")))?;
     }
     set_restoring_people(&mut *conn, false).await?;
+    // A membership comes back only where the person belongs to the node's
+    // owner: the only membership the API makes (a node's owner adds their
+    // own person). An edited archive could otherwise put one account's
+    // person on another's node (review of 2026-12-03).
     for m in &data.node_people {
         sqlx::query(
             r#"
             INSERT INTO node_people (id, node_id, person_id, role, note, created_at)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            SELECT $1, $2, $3, $4, $5, $6
+            WHERE EXISTS (
+                SELECT 1 FROM people p JOIN nodes n ON n.id = $2
+                WHERE p.id = $3 AND p.owner_id = n.owner_id
+            )
             ON CONFLICT DO NOTHING
             "#,
         )
@@ -1822,12 +1880,14 @@ async fn restore_account_settings(
                     w.restored_active_over_live(secret.is_some()),
                 ),
                 // An older archive's own address; it never held a secret.
-                (None, Some(url)) => (url.as_str(), None, w.restored_active()),
-                (None, None) => (
-                    common::backup::WEBHOOK_URL_NOT_IN_BACKUP,
-                    None,
-                    w.restored_active(),
-                ),
+                // Only one the create route would take (review of
+                // 2026-12-03): an edited archive is no way round it.
+                (None, Some(url)) if crate::routes::webhooks::restorable_address(url) => {
+                    (url.as_str(), None, w.restored_active())
+                }
+                // No address, or one refused above: switched off until its
+                // owner enters one.
+                (None, _) => (common::backup::WEBHOOK_URL_NOT_IN_BACKUP, None, false),
             };
             sqlx::query(
                 r#"
@@ -1917,7 +1977,7 @@ fn extract_manifest(archive_bytes: &[u8]) -> Result<BackupManifest, ApiError> {
 /// skipped unread, so a preview never holds their bytes.
 fn extract_data(archive_bytes: &[u8]) -> Result<BackupData, ApiError> {
     serde_json::from_slice(&read_entry(archive_bytes, "data.json")?)
-        .map_err(|e| ApiError::Internal(format!("parse data.json failed: {e}")))
+        .map_err(|e| ApiError::Internal(parse_error(&e)))
 }
 
 /// Decompression-bomb guard: the most one archive entry may expand to.
@@ -2038,7 +2098,7 @@ fn extract_full(
         &data_bytes
             .ok_or_else(|| ApiError::Internal("data.json missing from archive".to_string()))?,
     )
-    .map_err(|e| ApiError::Internal(format!("parse data.json failed: {e}")))?;
+    .map_err(|e| ApiError::Internal(parse_error(&e)))?;
 
     Ok((manifest, data, attachment_files))
 }
@@ -2464,8 +2524,8 @@ mod tests {
     fn two_with_one_name(sizes: (i64, i64)) -> Vec<Attachment> {
         let node = Uuid::new_v4();
         [
-            ("key/first/image.png", sizes.0),
-            ("key/second/image.png", sizes.1),
+            (format!("{node}/{}/image.png", Uuid::new_v4()), sizes.0),
+            (format!("{node}/{}/image.png", Uuid::new_v4()), sizes.1),
         ]
         .into_iter()
         .map(|(key, size)| Attachment {
@@ -2474,7 +2534,7 @@ mod tests {
             filename: "image.png".into(),
             content_type: "image/png".into(),
             size_bytes: size,
-            s3_key: key.into(),
+            s3_key: key,
             created_at: chrono::Utc::now(),
         })
         .collect()
@@ -2485,10 +2545,8 @@ mod tests {
         // #281: restore sent both entries to the first attachment's key, so
         // that key ended up with the second file and the second key with none.
         let attachments = two_with_one_name((5, 7));
-        let live = MemStore::holding(&[
-            ("key/first/image.png", b"first"),
-            ("key/second/image.png", b"second!"),
-        ]);
+        let (first, second) = (attachments[0].s3_key.clone(), attachments[1].s3_key.clone());
+        let live = MemStore::holding(&[(first.as_str(), b"first"), (second.as_str(), b"second!")]);
         let data = BackupData {
             attachments,
             ..BackupData::default()
@@ -2508,14 +2566,8 @@ mod tests {
         let restored = MemStore::default();
         let uploaded = upload_restored_files(&restored, &read.attachments, &files).await;
         assert_eq!(uploaded, 2);
-        assert_eq!(
-            restored.at("key/first/image.png").as_deref(),
-            Some(&b"first"[..])
-        );
-        assert_eq!(
-            restored.at("key/second/image.png").as_deref(),
-            Some(&b"second!"[..])
-        );
+        assert_eq!(restored.at(&first).as_deref(), Some(&b"first"[..]));
+        assert_eq!(restored.at(&second).as_deref(), Some(&b"second!"[..]));
     }
 
     #[tokio::test]
@@ -2523,6 +2575,7 @@ mod tests {
         // A format-4 archive already written: both files sit under one path,
         // in the order of `attachments`, and are the same length.
         let attachments = two_with_one_name((6, 6));
+        let (first, second) = (attachments[0].s3_key.clone(), attachments[1].s3_key.clone());
         let shared = format!("attachments/{}/image.png", attachments[0].node_id.0);
         let data = BackupData {
             attachments,
@@ -2545,14 +2598,8 @@ mod tests {
         let restored = MemStore::default();
         let uploaded = upload_restored_files(&restored, &read.attachments, &files).await;
         assert_eq!(uploaded, 2);
-        assert_eq!(
-            restored.at("key/first/image.png").as_deref(),
-            Some(&b"first!"[..])
-        );
-        assert_eq!(
-            restored.at("key/second/image.png").as_deref(),
-            Some(&b"second"[..])
-        );
+        assert_eq!(restored.at(&first).as_deref(), Some(&b"first!"[..]));
+        assert_eq!(restored.at(&second).as_deref(), Some(&b"second"[..]));
     }
 
     #[tokio::test]
@@ -2568,6 +2615,45 @@ mod tests {
             0
         );
         assert!(restored.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn no_file_is_written_to_a_key_the_app_never_makes() {
+        // Review of 2026-12-03: an edited archive pointed an attachment at a
+        // backup's key. Its bytes must not land there.
+        let mut attachments = two_with_one_name((5, 5));
+        attachments[1].s3_key = "backups/some-job.tar.gz".into();
+        let files: Vec<(String, Vec<u8>)> = attachments
+            .iter()
+            .map(|a| {
+                (
+                    common::backup::attachment_entry_path(a.id),
+                    b"bytes".to_vec(),
+                )
+            })
+            .collect();
+        let restored = MemStore::default();
+        assert_eq!(
+            upload_restored_files(&restored, &attachments, &files).await,
+            1
+        );
+        assert!(restored.at("backups/some-job.tar.gz").is_none());
+        assert!(restored.at(&attachments[0].s3_key).is_some());
+        assert_eq!(
+            attachments_left_out_warning(1).as_deref(),
+            Some(
+                "1 attachment(s) in this backup have a storage key this app never makes: \
+                 they will be left out."
+            )
+        );
+    }
+
+    #[test]
+    fn a_parse_error_names_where_it_failed_never_the_value() {
+        let e = serde_json::from_str::<Vec<u32>>(r#"["ada@example.com"]"#).unwrap_err();
+        let said = parse_error(&e);
+        assert!(!said.contains("ada@example.com"), "{said}");
+        assert!(said.contains("line 1"), "{said}");
     }
 
     #[test]

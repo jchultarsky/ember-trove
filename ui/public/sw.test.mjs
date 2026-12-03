@@ -150,6 +150,18 @@ test('admin data is never kept on the device', async () => {
   assert.equal(sw.store.size, 0);
 });
 
+test('exports and attachment files are never kept on the device', async () => {
+  const sw = loadWorker((path) => ok(`net:${path}`));
+  for (const path of ['/api/export', '/api/nodes/abc/export', '/api/attachments/abc/download']) {
+    assert.equal(await sw.dispatch(path), undefined, `${path} not intercepted`);
+    assert.equal(await sw.dispatch(path, { mode: 'navigate' }), undefined, `${path} as a download`);
+  }
+  // Data beside them still is, for offline reads.
+  await sw.dispatch('/api/nodes/abc');
+  await sw.dispatch('/api/nodes/abc/exports-like-title');
+  assert.deepEqual([...sw.store.keys()], [`${ORIGIN}/api/nodes/abc`, `${ORIGIN}/api/nodes/abc/exports-like-title`]);
+});
+
 test('logout purges every cached API response, keeping static files', async () => {
   const sw = loadWorker((path) => ok(`net:${path}`));
   await sw.dispatch('/api/nodes/1');
