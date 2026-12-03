@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.42.0] - 2026-12-03
+
 ### Added
 - **The mixed graph** (S13, #390; ONTOLOGY §6; owner decisions of
   2026-12-03). The graph draws your People (a small circle), your
