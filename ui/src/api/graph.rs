@@ -12,6 +12,14 @@ pub async fn save_position(node_id: uuid::Uuid, x: f64, y: f64) -> Result<(), Ui
     put_empty(&format!("/graph/positions/{node_id}"), &req).await
 }
 
+/// Keeps where the caller put People, Companies and Tasks (S13).
+pub async fn save_vertex_positions(
+    positions: Vec<common::graph::VertexPosition>,
+) -> Result<(), UiError> {
+    let req = common::graph::SaveVertexPositionsRequest { positions };
+    put_empty("/graph/vertex-positions", &req).await
+}
+
 /// Batch-save all node positions at once (used by auto-arrange).
 pub async fn save_positions(positions: &[(common::id::NodeId, f64, f64)]) -> Result<(), UiError> {
     let req = common::graph::SavePositionsRequest {

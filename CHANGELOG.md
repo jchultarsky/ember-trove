@@ -6,6 +6,40 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.42.0] - 2026-12-03
+
+### Added
+- **The mixed graph** (S13, #390; ONTOLOGY §6; owner decisions of
+  2026-12-03). The graph draws your People (a small circle), your
+  Companies (a rounded square) and the tasks still to do on its nodes (a
+  small square), with the relations that already exist as links: a
+  person's membership of a Project (with the role), a person's link to a
+  company (with the title), and a task to its node. Nothing new is stored
+  as a relation.
+  - Tasks are hidden until "Tasks" is turned on in the legend, so a busy
+    graph looks as before. A waiting task says so on its icon.
+  - A person, a company or a task keeps the place you drag it to, in your
+    own graph; the nodes' layout is unchanged. Double-click, Enter or a
+    tap opens its page (a task opens its row on its Project).
+  - The tag filter and "Orphans only" are about nodes: while either is on,
+    the new kinds stand aside.
+
+### Security
+- The graph shows only **your own** People and Companies, with no admin
+  bypass: an account a Project is shared with sees its tasks and none of
+  its owner's people, and an admin's graph holds only the admin's own. A
+  membership is drawn only where the person is yours and the Project is
+  one you can view. A task is drawn only with its node, under the nodes'
+  rule of sight. A kept place for a person or a company is tied to its
+  account by the database's keys, and one for a task is written only for
+  a task you can view.
+
+### Changed
+- Backup format 22: an archive carries the places kept in each account's
+  graph. Archives of 3 to 21 still restore, and keep the live places where
+  their person, company or task comes back.
+- Migration 065 (`graph_vertex_positions`).
+
 ## [3.41.0] - 2026-12-01
 
 ### Added

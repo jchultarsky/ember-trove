@@ -22123,3 +22123,358 @@ mod birthday_tests {
         assert_eq!(repo.get("a", cy.id).await.expect("cy").birthday, None);
     }
 }
+
+/// S13 (#390): People, Companies and Tasks in the graph.
+mod graph_vertex_tests {
+    use super::*;
+    use crate::repo::company::{CompanyRepo, PgCompanyRepo};
+    use crate::repo::company_link::{CompanyLinkRepo, PgCompanyLinkRepo};
+    use crate::repo::graph::{GraphRepo, PgGraphRepo};
+    use crate::repo::person::{PersonRepo, PgPersonRepo};
+    use common::company::CompanyInput;
+    use common::graph::{LinkKind, VertexKind, VertexPosition};
+    use common::id::NodeId;
+    use common::person::PersonInput;
+    use uuid::Uuid;
+
+    #[allow(clippy::expect_used)]
+    async fn person(pool: &PgPool, owner: &str, name: &str) -> Uuid {
+        PgPersonRepo::new(pool.clone())
+            .create(
+                owner,
+                &PersonInput {
+                    display_name: name.into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("person")
+            .id
+            .0
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn company(pool: &PgPool, owner: &str, name: &str) -> Uuid {
+        PgCompanyRepo::new(pool.clone())
+            .create(
+                owner,
+                &CompanyInput {
+                    name: name.into(),
+                    ..CompanyInput::default()
+                },
+            )
+            .await
+            .expect("company")
+            .id
+            .0
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn project(pool: &PgPool, owner: &str, title: &str) -> Uuid {
+        let id = insert_raw_node(pool, owner, "project", title, "").await;
+        own(pool, NodeId(id), owner).await;
+        id
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn member(pool: &PgPool, node: Uuid, person: Uuid, role: &str) {
+        sqlx::query("INSERT INTO node_people (node_id, person_id, role) VALUES ($1, $2, $3)")
+            .bind(node)
+            .bind(person)
+            .bind(role)
+            .execute(pool)
+            .await
+            .expect("member");
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn task_in(pool: &PgPool, owner: &str, node: Uuid, title: &str, status: &str) -> Uuid {
+        let id = raw_task(pool, owner, node, title).await;
+        sqlx::query(
+            "UPDATE node_tasks SET status = $2::task_status, \
+             completed_at = CASE WHEN $2 = 'done' THEN now() END WHERE id = $1",
+        )
+        .bind(id)
+        .bind(status)
+        .execute(pool)
+        .await
+        .expect("status");
+        id
+    }
+
+    fn at(kind: VertexKind, id: Uuid, x: f64) -> VertexPosition {
+        VertexPosition { kind, id, x, y: -x }
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn kept(pool: &PgPool, owner: &str) -> Vec<(VertexKind, Uuid, f64)> {
+        let mut all: Vec<_> = PgGraphRepo::new(pool.clone())
+            .list_vertex_positions(owner)
+            .await
+            .expect("kept")
+            .into_iter()
+            .map(|p| (p.kind, p.id, p.x))
+            .collect();
+        all.sort_by_key(|(k, id, _)| (k.as_str(), *id));
+        all
+    }
+
+    /// SECURITY: a sharee's graph holds the shared Project's tasks still to
+    /// do and none of its owner's People, Companies or memberships; an
+    /// admin's holds every node's tasks but only the admin's own People.
+    #[sqlx::test(migrations = "../migrations")]
+    #[allow(clippy::expect_used)]
+    async fn the_graph_draws_only_the_callers_own_people_and_the_tasks_it_can_see(pool: PgPool) {
+        let repo = PgGraphRepo::new(pool.clone());
+        let shared = project(&pool, "a", "Shared").await;
+        let private = project(&pool, "c", "Private").await;
+        share(&pool, shared, "b").await;
+
+        let ada = person(&pool, "a", "Ada").await;
+        let acme = company(&pool, "a", "Acme").await;
+        member(&pool, shared, ada, "Lead").await;
+        // A membership of the same person on a node "b" can't see.
+        let own_private = project(&pool, "a", "A's own").await;
+        member(&pool, own_private, ada, "Sponsor").await;
+        PgCompanyLinkRepo::new(pool.clone())
+            .put(
+                "a",
+                common::id::PersonId(ada),
+                common::id::CompanyId(acme),
+                Some("CTO"),
+            )
+            .await
+            .expect("link");
+        let bob = person(&pool, "b", "Bob").await;
+
+        let open = task_in(&pool, "a", shared, "Open", "open").await;
+        let waiting = task_in(&pool, "a", shared, "Waiting", "waiting").await;
+        task_in(&pool, "a", shared, "Done", "done").await;
+        task_in(&pool, "a", shared, "Cancelled", "cancelled").await;
+        let trashed = task_in(&pool, "a", shared, "Trashed", "open").await;
+        sqlx::query("UPDATE node_tasks SET deleted_at = now() WHERE id = $1")
+            .bind(trashed)
+            .execute(&pool)
+            .await
+            .expect("trash");
+        let theirs = task_in(&pool, "c", private, "C's", "open").await;
+
+        // The sharee.
+        let people: Vec<Uuid> = repo
+            .list_people("b")
+            .await
+            .expect("people")
+            .iter()
+            .map(|p| p.id.0)
+            .collect();
+        assert_eq!(people, vec![bob]);
+        assert!(
+            repo.list_companies("b")
+                .await
+                .expect("companies")
+                .is_empty()
+        );
+        assert!(
+            repo.list_links("b", Some("b"))
+                .await
+                .expect("links")
+                .is_empty()
+        );
+        let mut tasks: Vec<Uuid> = repo
+            .list_tasks(Some("b"))
+            .await
+            .expect("tasks")
+            .iter()
+            .map(|t| t.id.0)
+            .collect();
+        tasks.sort();
+        let mut expected = vec![open, waiting];
+        expected.sort();
+        assert_eq!(tasks, expected);
+
+        // The owner: their memberships and their link, labelled.
+        let links: Vec<(LinkKind, Uuid, Uuid, Option<String>)> = repo
+            .list_links("a", Some("a"))
+            .await
+            .expect("links")
+            .into_iter()
+            .map(|l| (l.kind, l.from, l.to, l.label))
+            .collect();
+        assert!(links.contains(&(LinkKind::Member, ada, shared, Some("Lead".into()))));
+        assert!(links.contains(&(LinkKind::Member, ada, own_private, Some("Sponsor".into()))));
+        assert!(links.contains(&(LinkKind::WorksAt, ada, acme, Some("CTO".into()))));
+        assert_eq!(links.len(), 3);
+        assert_eq!(
+            repo.list_companies("a").await.expect("companies")[0].name,
+            "Acme"
+        );
+
+        // The admin: every node's tasks, and nobody else's People.
+        let all_tasks: Vec<Uuid> = repo
+            .list_tasks(None)
+            .await
+            .expect("tasks")
+            .iter()
+            .map(|t| t.id.0)
+            .collect();
+        assert!(all_tasks.contains(&theirs) && all_tasks.contains(&open));
+        assert!(repo.list_people("admin").await.expect("people").is_empty());
+        assert!(
+            repo.list_links("admin", None)
+                .await
+                .expect("links")
+                .is_empty()
+        );
+    }
+
+    /// SECURITY: a place is kept only for the caller's own person or
+    /// company and for a task on a node the caller can view; anything else
+    /// is dropped without a word. A deleted vertex takes its place with it.
+    #[sqlx::test(migrations = "../migrations")]
+    #[allow(clippy::expect_used)]
+    async fn a_place_is_kept_only_for_what_the_caller_may_place(pool: PgPool) {
+        let repo = PgGraphRepo::new(pool.clone());
+        let mine = person(&pool, "a", "Mine").await;
+        let my_co = company(&pool, "a", "My Co").await;
+        let theirs = person(&pool, "b", "Theirs").await;
+        let their_co = company(&pool, "b", "Their Co").await;
+        let shared = project(&pool, "b", "Shared with a").await;
+        share(&pool, shared, "a").await;
+        let hidden = project(&pool, "b", "Hidden from a").await;
+        let seen = raw_task(&pool, "b", shared, "Seen").await;
+        let unseen = raw_task(&pool, "b", hidden, "Unseen").await;
+
+        let batch = [
+            at(VertexKind::Person, mine, 1.0),
+            at(VertexKind::Company, my_co, 2.0),
+            at(VertexKind::Person, theirs, 3.0),
+            at(VertexKind::Company, their_co, 4.0),
+            at(VertexKind::Task, seen, 5.0),
+            at(VertexKind::Task, unseen, 6.0),
+            // A person's id named as a company is no company.
+            at(VertexKind::Company, mine, 7.0),
+            at(VertexKind::Person, Uuid::new_v4(), 8.0),
+        ];
+        repo.save_vertex_positions("a", Some("a"), &batch)
+            .await
+            .expect("save");
+        let mut expected = vec![
+            (VertexKind::Company, my_co, 2.0),
+            (VertexKind::Person, mine, 1.0),
+            (VertexKind::Task, seen, 5.0),
+        ];
+        expected.sort_by_key(|(k, id, _)| (k.as_str(), *id));
+        assert_eq!(kept(&pool, "a").await, expected);
+        assert!(kept(&pool, "b").await.is_empty());
+
+        // A second save moves it; the place is one per vertex.
+        repo.save_vertex_positions("a", Some("a"), &[at(VertexKind::Person, mine, 9.0)])
+            .await
+            .expect("move");
+        assert!(
+            kept(&pool, "a")
+                .await
+                .contains(&(VertexKind::Person, mine, 9.0))
+        );
+        assert_eq!(kept(&pool, "a").await.len(), 3);
+
+        // The keys themselves refuse another account's person.
+        let refused = sqlx::query(
+            "INSERT INTO graph_vertex_positions (owner_id, person_id, x, y) VALUES ('a', $1, 0, 0)",
+        )
+        .bind(theirs)
+        .execute(&pool)
+        .await;
+        assert!(refused.is_err(), "a place for b's person in a's graph");
+
+        // Deleting the vertices takes their places.
+        PgPersonRepo::new(pool.clone())
+            .delete("a", common::id::PersonId(mine))
+            .await
+            .expect("delete person");
+        PgCompanyRepo::new(pool.clone())
+            .delete("a", common::id::CompanyId(my_co))
+            .await
+            .expect("delete company");
+        sqlx::query("DELETE FROM node_tasks WHERE id = $1")
+            .bind(seen)
+            .execute(&pool)
+            .await
+            .expect("delete task");
+        assert!(kept(&pool, "a").await.is_empty());
+    }
+
+    /// The backup carries the kept places (format 22); an older archive
+    /// (`None`) keeps the live ones where their vertex comes back.
+    #[sqlx::test(migrations = "../migrations")]
+    #[allow(clippy::expect_used)]
+    async fn kept_places_come_back_from_a_restore(pool: PgPool) {
+        let repo = PgGraphRepo::new(pool.clone());
+        let ada = person(&pool, "a", "Ada").await;
+        let node = project(&pool, "a", "Project").await;
+        let task = raw_task(&pool, "a", node, "Task").await;
+        repo.save_vertex_positions(
+            "a",
+            Some("a"),
+            &[
+                at(VertexKind::Person, ada, 1.0),
+                at(VertexKind::Task, task, 2.0),
+            ],
+        )
+        .await
+        .expect("save");
+        let before = kept(&pool, "a").await;
+        assert_eq!(before.len(), 2);
+
+        let mut tx = crate::backup::begin_snapshot(&pool).await.expect("begin");
+        let data = crate::backup::read_snapshot(&mut tx).await.expect("read");
+        drop(tx);
+        assert_eq!(data.graph_vertex_positions.as_ref().map(Vec::len), Some(2));
+
+        // Moved after the backup: the archive's place wins.
+        repo.save_vertex_positions("a", Some("a"), &[at(VertexKind::Person, ada, 50.0)])
+            .await
+            .expect("move");
+        let mut tx = pool.begin().await.expect("tx");
+        crate::backup::restore_into(&mut tx, &data)
+            .await
+            .expect("restore");
+        tx.commit().await.expect("commit");
+        assert_eq!(kept(&pool, "a").await, before);
+
+        // An older archive holds none: the live ones stay where their
+        // vertex is back. A place an edited archive gives to another
+        // account's person is left out.
+        repo.save_vertex_positions("a", Some("a"), &[at(VertexKind::Person, ada, 70.0)])
+            .await
+            .expect("move");
+        let mut older = data.clone();
+        older.graph_vertex_positions = None;
+        let mut tx = pool.begin().await.expect("tx");
+        crate::backup::restore_into(&mut tx, &older)
+            .await
+            .expect("restore older");
+        tx.commit().await.expect("commit");
+        assert!(
+            kept(&pool, "a")
+                .await
+                .contains(&(VertexKind::Person, ada, 70.0))
+        );
+        assert_eq!(kept(&pool, "a").await.len(), 2);
+
+        let mut edited = data.clone();
+        if let Some(list) = edited.graph_vertex_positions.as_mut() {
+            for p in list.iter_mut() {
+                p.owner_id = "b".into();
+            }
+        }
+        let mut tx = pool.begin().await.expect("tx");
+        crate::backup::restore_into(&mut tx, &edited)
+            .await
+            .expect("restore edited");
+        tx.commit().await.expect("commit");
+        // b may keep a place for a task (it exists); never for a's person.
+        assert_eq!(kept(&pool, "b").await, vec![(VertexKind::Task, task, 2.0)]);
+        assert!(kept(&pool, "a").await.is_empty());
+    }
+}

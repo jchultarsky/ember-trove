@@ -17,6 +17,14 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **v3.42.0 shipped: S13, the mixed graph** (#390, PR #391; owner decisions of 2026-12-03: the
+  caller's own People and Companies only, no admin bypass; tasks still to
+  do behind the legend's filter, off by default; dragged places kept per
+  account; no mentions). `GraphRepo::list_people`/`list_companies`/
+  `list_tasks`/`list_links`/`save_vertex_positions`, `common::graph`
+  (`drawn_links`, `drawn_positions`, `drawn_vertices`, `shown_links`),
+  `graph_vertices.rs`. Migration 065, backup format 22. The last slice
+  of the ontology rewrite (#204).
 - **v3.41.0 shipped: S12b, the next milestone on a Project's card** (#388, PR #389; developer's
   decisions by the owner's standing word of 2026-12-01: the page sends
   its own `today`, no day means no milestone, shown on active, parked

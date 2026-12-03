@@ -555,7 +555,7 @@ impl EdgeRepo for StubEdgeRepo {
         unimplemented!()
     }
     async fn list_visible(&self, _: Option<&str>) -> Result<Vec<Edge>, EmberTroveError> {
-        unimplemented!()
+        Ok(vec![])
     }
     async fn sync_wikilinks(&self, _: NodeId, _: &[NodeId]) -> Result<(), EmberTroveError> {
         // A converted capture's node links its body (#234); nothing to keep.
@@ -1382,17 +1382,47 @@ impl SearchRepo for StubSearchRepo {
     }
 }
 
-struct StubGraphRepo;
+/// The graph's stub (S13) records whose view each read and write was
+/// made for: `("people", Some("test-sub"))` and the like.
+#[derive(Default)]
+struct StubGraphRepo {
+    asked: std::sync::Mutex<Vec<(&'static str, Option<String>)>>,
+    saved: std::sync::Mutex<Vec<common::graph::VertexPosition>>,
+}
+
+impl StubGraphRepo {
+    fn ask(&self, call: &'static str, who: Option<&str>) {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((call, who.map(str::to_string)));
+    }
+}
+
+const GRAPH_NODE: u128 = 0x6_0001;
+const GRAPH_PERSON: u128 = 0x6_0002;
+const GRAPH_TASK: u128 = 0x6_0003;
+const GRAPH_HIDDEN: u128 = 0x6_0009;
+
 #[async_trait]
 impl GraphRepo for StubGraphRepo {
     async fn list_nodes(
         &self,
-        _: Option<&str>,
+        subject: Option<&str>,
     ) -> Result<Vec<common::graph::GraphNode>, EmberTroveError> {
-        unimplemented!()
+        self.ask("nodes", subject);
+        Ok(vec![common::graph::GraphNode {
+            id: NodeId(Uuid::from_u128(GRAPH_NODE)),
+            title: "Project".into(),
+            node_type: NodeType::Project,
+            status: common::node::NodeStatus::Draft,
+            pinned: false,
+            tags: vec![],
+            preview: None,
+        }])
     }
     async fn list_positions(&self, _: Option<&str>) -> Result<Vec<NodePosition>, EmberTroveError> {
-        unimplemented!()
+        Ok(vec![])
     }
     async fn save_positions(
         &self,
@@ -1400,6 +1430,83 @@ impl GraphRepo for StubGraphRepo {
         _: Option<&str>,
     ) -> Result<(), EmberTroveError> {
         unimplemented!()
+    }
+    async fn list_people(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<common::graph::GraphPerson>, EmberTroveError> {
+        self.ask("people", Some(owner));
+        Ok(vec![common::graph::GraphPerson {
+            id: common::id::PersonId(Uuid::from_u128(GRAPH_PERSON)),
+            name: "Ada".into(),
+        }])
+    }
+    async fn list_companies(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<common::graph::GraphCompany>, EmberTroveError> {
+        self.ask("companies", Some(owner));
+        Ok(vec![])
+    }
+    async fn list_tasks(
+        &self,
+        subject: Option<&str>,
+    ) -> Result<Vec<common::graph::GraphTask>, EmberTroveError> {
+        self.ask("tasks", subject);
+        let task = |id: u128, node: u128| common::graph::GraphTask {
+            id: TaskId(Uuid::from_u128(id)),
+            node_id: NodeId(Uuid::from_u128(node)),
+            title: "Ship".into(),
+            status: common::task::TaskStatus::Open,
+        };
+        // The second is on a node this answer does not draw.
+        Ok(vec![
+            task(GRAPH_TASK, GRAPH_NODE),
+            task(0x6_0004, GRAPH_HIDDEN),
+        ])
+    }
+    async fn list_links(
+        &self,
+        owner: &str,
+        subject: Option<&str>,
+    ) -> Result<Vec<common::graph::GraphLink>, EmberTroveError> {
+        self.ask("links.owner", Some(owner));
+        self.ask("links.nodes", subject);
+        let member = |to: u128| common::graph::GraphLink {
+            kind: common::graph::LinkKind::Member,
+            from: Uuid::from_u128(GRAPH_PERSON),
+            to: Uuid::from_u128(to),
+            label: Some("Lead".into()),
+        };
+        Ok(vec![member(GRAPH_NODE), member(GRAPH_HIDDEN)])
+    }
+    async fn list_vertex_positions(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<common::graph::VertexPosition>, EmberTroveError> {
+        self.ask("kept", Some(owner));
+        let at = |kind, id: u128| common::graph::VertexPosition {
+            kind,
+            id: Uuid::from_u128(id),
+            x: 5.0,
+            y: 6.0,
+        };
+        Ok(vec![
+            at(common::graph::VertexKind::Person, GRAPH_PERSON),
+            // A task that is no longer drawn keeps its row, unanswered.
+            at(common::graph::VertexKind::Task, 0x6_0005),
+        ])
+    }
+    async fn save_vertex_positions(
+        &self,
+        owner: &str,
+        subject: Option<&str>,
+        positions: &[common::graph::VertexPosition],
+    ) -> Result<(), EmberTroveError> {
+        self.ask("save.owner", Some(owner));
+        self.ask("save.tasks", subject);
+        self.saved.lock().unwrap().extend_from_slice(positions);
+        Ok(())
     }
 }
 
@@ -2476,7 +2583,7 @@ fn test_state() -> AppState {
         attachments: Arc::new(StubAttachmentRepo),
         permissions: Arc::new(StubPermissionRepo),
         search: Arc::new(StubSearchRepo),
-        graph: Arc::new(StubGraphRepo),
+        graph: Arc::new(StubGraphRepo::default()),
         backup: Arc::new(StubBackupRepo),
         favorites: Arc::new(StubFavoriteRepo),
         activity: Arc::new(StubActivityRepo),
@@ -11578,4 +11685,114 @@ async fn a_capture_becomes_an_event_under_the_event_routes_own_rules() {
     assert_eq!(body["error"], common::event::WRONG_KIND);
     let (status, _) = capture_call(fake_claims(), convert(None, "two\nlines")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// S13 (#390): People, Companies, their links and the kept places are the
+/// caller's own, read for `claims.sub` even for an admin; tasks and the
+/// nodes of memberships keep the nodes' scope. A link is answered only
+/// when both its ends are, and a kept place only for a drawn vertex.
+#[tokio::test]
+async fn the_graph_draws_the_callers_own_people_and_the_tasks_of_its_nodes() {
+    for (claims, scope) in [(fake_claims(), Some("test-sub")), (admin_claims(), None)] {
+        let sub = claims.sub.clone();
+        let repo = Arc::new(StubGraphRepo::default());
+        let state = AppState {
+            graph: repo.clone(),
+            ..test_state()
+        };
+        let app = || {
+            Router::new()
+                .nest("/graph", crate::routes::graph::router())
+                .layer(axum::Extension(claims.clone()))
+                .with_state(state.clone())
+        };
+        let resp = app()
+            .oneshot(Request::get("/graph").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        let data: common::graph::GraphData = serde_json::from_slice(&body).unwrap();
+
+        let asked = repo.asked.lock().unwrap().clone();
+        for (call, who) in &asked {
+            let expected = match *call {
+                "nodes" | "tasks" | "links.nodes" => scope.map(str::to_string),
+                _ => Some(sub.clone()),
+            };
+            assert_eq!(who, &expected, "{call} was read for {who:?}");
+        }
+        assert_eq!(asked.len(), 7);
+
+        let links: Vec<(common::graph::LinkKind, Uuid, Uuid)> =
+            data.links.iter().map(|l| (l.kind, l.from, l.to)).collect();
+        assert_eq!(
+            links,
+            vec![
+                (
+                    common::graph::LinkKind::Member,
+                    Uuid::from_u128(GRAPH_PERSON),
+                    Uuid::from_u128(GRAPH_NODE)
+                ),
+                (
+                    common::graph::LinkKind::TaskOf,
+                    Uuid::from_u128(GRAPH_TASK),
+                    Uuid::from_u128(GRAPH_NODE)
+                ),
+            ]
+        );
+        assert_eq!(data.links[0].label.as_deref(), Some("Lead"));
+        let kept: Vec<Uuid> = data.vertex_positions.iter().map(|p| p.id).collect();
+        assert_eq!(kept, vec![Uuid::from_u128(GRAPH_PERSON)]);
+
+        // The write is made for the caller, tasks under the nodes' scope.
+        repo.asked.lock().unwrap().clear();
+        let body = serde_json::json!({ "positions": [
+            { "kind": "person", "id": Uuid::from_u128(GRAPH_PERSON), "x": 1.0, "y": 2.0 },
+            { "kind": "task", "id": Uuid::from_u128(GRAPH_TASK), "x": 3.0, "y": 4.0 },
+        ]});
+        let resp = app()
+            .oneshot(
+                Request::put("/graph/vertex-positions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            repo.asked.lock().unwrap().clone(),
+            vec![
+                ("save.owner", Some(sub.clone())),
+                ("save.tasks", scope.map(str::to_string)),
+            ]
+        );
+        assert_eq!(repo.saved.lock().unwrap().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn too_many_kept_places_at_once_are_refused_before_anything_is_written() {
+    let repo = Arc::new(StubGraphRepo::default());
+    let state = AppState {
+        graph: repo.clone(),
+        ..test_state()
+    };
+    let one = serde_json::json!({ "kind": "person", "id": Uuid::from_u128(1), "x": 0.0, "y": 0.0 });
+    let body = serde_json::json!({ "positions": vec![one; 2001] });
+    let resp = Router::new()
+        .nest("/graph", crate::routes::graph::router())
+        .layer(axum::Extension(fake_claims()))
+        .with_state(state)
+        .oneshot(
+            Request::put("/graph/vertex-positions")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(repo.saved.lock().unwrap().is_empty());
 }

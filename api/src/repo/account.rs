@@ -437,7 +437,7 @@ fn demotion_second(at: chrono::DateTime<chrono::Utc>) -> i64 {
 
 /// Per-account settings: table and the column naming the account. Fixed
 /// identifiers only; the subject is always a bind parameter.
-const SETTINGS: [(&str, &str); 7] = [
+const SETTINGS: [(&str, &str); 8] = [
     ("tags", "owner_id"),
     ("node_templates", "created_by"),
     ("search_presets", "owner_id"),
@@ -447,6 +447,10 @@ const SETTINGS: [(&str, &str); 7] = [
     // Focus (#282): the account's own entries, on anyone's projects.
     // Other people's entries on this account's projects go with the nodes.
     ("project_focus", "subject_id"),
+    // Where the account put People, Companies and Tasks in its graph
+    // (S13): a place for a task on someone else's Project would outlive
+    // the account otherwise.
+    ("graph_vertex_positions", "owner_id"),
 ];
 
 /// Archives of removed edges (migrations 033, 034, 041, 042).

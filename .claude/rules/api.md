@@ -429,6 +429,40 @@ cargo check && cargo clippy -- -D warnings
   in the token.
 - Nothing about a merge goes to History or a webhook.
 
+## The mixed graph (S13, #390; ONTOLOGY §6, §12)
+
+- `GET /graph` answers, beside the nodes, the caller's People and
+  Companies (names), the tasks still to do on the nodes drawn, the links
+  and the caller's kept places. The links are the rows that exist
+  (`node_people`, `person_companies`, `node_tasks.node_id`): **nothing is
+  stored as a relation for the graph**. A new kind of link reads a row
+  that already exists, or is a decision.
+- **SECURITY: two scopes in one answer.** People, Companies, the
+  memberships' people, the links to companies and the kept places are
+  read for `&claims.sub` (`owner: &str`), never `subject_scope`: no admin
+  reads another account's registry. Tasks and the nodes of memberships
+  keep the nodes' scope (`subject_scope`, `visible_among_many`), so a
+  task is drawn exactly where its node is. The route test
+  (`the_graph_draws_the_callers_own_people_and_the_tasks_of_its_nodes`)
+  checks every read's scope for an account and an admin.
+- A link is answered only when both its ends are (`common::graph::drawn_links`),
+  and a kept place only for a drawn vertex (`drawn_positions`).
+- **Kept places** are `graph_vertex_positions` (migration 065): one
+  foreign key per kind, each cascading. A person's and a company's key
+  names the row by `(id, owner_id)`, so no writer can keep a place in one
+  account's graph for another's. A task's place is per reader and has no
+  such key: the write joins `visible_to` itself. A write that meets a
+  vertex deleted meanwhile (23503) is asked once more. Each kind is
+  written in id order.
+- The purge deletes them with the account's settings (`SETTINGS`); a
+  place for a task on someone else's Project would outlive it otherwise.
+- **Backup format 22**: `graph_vertex_positions: Option<Vec<BackupVertexPosition>>`.
+  `None` puts the live ones back (read before anything is deleted). Each
+  comes back only where its vertex is there and, for a person or a
+  company, is the place's own account's (`insert_restored_vertex_position_on`).
+- Mentions are not drawn (owner decision, #390): who is named to whom is
+  per reader (S9).
+
 ## Companies (S10a, #368; ONTOLOGY §8)
 
 - A company is a registry entity like a person: `companies` (migration
