@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.42.1] - 2026-12-03
+
 ### Security
 Fixes from the security review of everything since the 2026-11-10 audit
 (v3.17.0 to v3.42.0). Nothing high was found; the access rules of People,
