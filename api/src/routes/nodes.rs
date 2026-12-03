@@ -49,8 +49,11 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list_nodes).post(create_node))
         .route("/titles", get(list_titles))
-        .route("/lookup", get(lookup_titles))
-        .route("/resolve-titles", get(resolve_titles))
+        .route("/lookup", get(lookup_titles).post(lookup_titles_posted))
+        .route(
+            "/resolve-titles",
+            get(resolve_titles).post(resolve_titles_posted),
+        )
         .route("/project-statuses", get(project_statuses))
         .route("/deletion-preview", get(deletion_preview))
         .route("/slug/{slug}", get(get_node_by_slug))
@@ -341,6 +344,25 @@ async fn lookup_titles(
     Extension(claims): Extension<AuthClaims>,
     Query(params): Query<NodeLookupParams>,
 ) -> Result<Json<Vec<NodeLookupHit>>, ApiError> {
+    lookup_for(&state, &claims, params).await
+}
+
+/// `POST /nodes/lookup {q, limit, node_type}` — the same, with the typed
+/// text in the body: a query string reaches the proxy's error log
+/// (2026-12-03). The GET stays for tabs opened before 3.43.
+async fn lookup_titles_posted(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Json(params): Json<NodeLookupParams>,
+) -> Result<Json<Vec<NodeLookupHit>>, ApiError> {
+    lookup_for(&state, &claims, params).await
+}
+
+async fn lookup_for(
+    state: &AppState,
+    claims: &AuthClaims,
+    params: NodeLookupParams,
+) -> Result<Json<Vec<NodeLookupHit>>, ApiError> {
     let q = params.q.trim();
     if q.chars().count() > LOOKUP_MAX_QUERY_CHARS {
         return Err(ApiError::Validation("query too long".to_string()));
@@ -352,7 +374,7 @@ async fn lookup_titles(
     let hits = state
         .nodes
         .lookup_titles(
-            subject_scope(&claims),
+            subject_scope(claims),
             q,
             i64::from(limit),
             params.node_type.as_ref(),
@@ -391,6 +413,30 @@ async fn resolve_titles(
 ) -> Result<Json<std::collections::HashMap<String, NodeId>>, ApiError> {
     let titles: Vec<String> = serde_json::from_str(&params.titles)
         .map_err(|_| ApiError::Validation("titles must be a JSON array of strings".to_string()))?;
+    resolve_for(&state, &claims, titles).await
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ResolveTitlesBody {
+    titles: Vec<String>,
+}
+
+/// `POST /nodes/resolve-titles {"titles": [...]}` — the same, with the
+/// titles in the body: a query string reaches the proxy's error log
+/// (2026-12-03). The GET stays for tabs opened before 3.43.
+async fn resolve_titles_posted(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Json(body): Json<ResolveTitlesBody>,
+) -> Result<Json<std::collections::HashMap<String, NodeId>>, ApiError> {
+    resolve_for(&state, &claims, body.titles).await
+}
+
+async fn resolve_for(
+    state: &AppState,
+    claims: &AuthClaims,
+    titles: Vec<String>,
+) -> Result<Json<std::collections::HashMap<String, NodeId>>, ApiError> {
     if titles.len() > RESOLVE_MAX_TITLES {
         return Err(ApiError::Validation(format!(
             "at most {RESOLVE_MAX_TITLES} titles per request"

@@ -948,6 +948,12 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
 - **ammonia allows attributes by default that `add_tag_attributes` can't
   take back** (`width`/`height` on `img`): remove them with
   `rm_tag_attributes`, and test the rendered output, not the builder.
+- **Typed text goes in a body, never a URL** (2026-12-03): a search,
+  filter or picker posts what was typed (`api::search_nodes`,
+  `search_people`, `fetch_people(Some(q))`, `lookup_nodes`,
+  `fetch_notes_feed`, `dependency_candidates`, `resolve_titles`), and no
+  page puts it in its own address. `typed_text.spec.ts` watches the
+  requests. A new one uses `post_json`.
 - **The service worker never writes** (2026-11-10). Any site can make a
   browser post to an address the worker answers, and the worker's own
   requests carry the session. A share goes to the app as

@@ -218,39 +218,20 @@ pub async fn fetch_node_titles() -> Result<Vec<NodeTitleEntry>, UiError> {
 }
 
 /// Resolve wiki-link titles (already lowercased) to node ids, among nodes
-/// the caller can see: `{ "title": id }`, unmatched titles absent. Sent in
-/// batches that stay well under the server's 100-title cap and nginx's
-/// request-line limit (`GET`, so a node view never spends write budget).
+/// the caller can see: `{ "title": id }`, unmatched titles absent. Posted
+/// in batches under the server's 100-title cap. A body, never a URL: the
+/// titles are words of the text (2026-12-03).
 pub async fn resolve_titles(
     lowered: &[String],
 ) -> Result<std::collections::HashMap<String, NodeId>, UiError> {
     const MAX_TITLES: usize = 50;
-    const MAX_ENCODED: usize = 3_000;
     let mut out = std::collections::HashMap::new();
-    let mut batch: Vec<&String> = Vec::new();
-    let mut encoded_len = 0;
-    let flush = |batch: &mut Vec<&String>| -> Option<String> {
-        if batch.is_empty() {
-            return None;
-        }
-        let json = serde_json::to_string(batch).ok()?;
-        batch.clear();
-        Some(js_sys::encode_uri_component(&json).into())
-    };
-    let mut queries: Vec<String> = Vec::new();
-    for t in lowered {
-        let len = String::from(js_sys::encode_uri_component(t)).len() + 8;
-        if !batch.is_empty() && (batch.len() >= MAX_TITLES || encoded_len + len > MAX_ENCODED) {
-            queries.extend(flush(&mut batch));
-            encoded_len = 0;
-        }
-        batch.push(t);
-        encoded_len += len;
-    }
-    queries.extend(flush(&mut batch));
-    for q in queries {
-        let part: std::collections::HashMap<String, NodeId> =
-            get_json(&format!("/nodes/resolve-titles?titles={q}")).await?;
+    for batch in lowered.chunks(MAX_TITLES) {
+        let part: std::collections::HashMap<String, NodeId> = super::post_json(
+            "/nodes/resolve-titles",
+            &serde_json::json!({ "titles": batch }),
+        )
+        .await?;
         out.extend(part);
     }
     Ok(out)

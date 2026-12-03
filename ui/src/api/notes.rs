@@ -55,27 +55,21 @@ pub async fn fetch_notes_feed(
     sort: NoteSort,
     page: u32,
 ) -> Result<Vec<FeedNote>, UiError> {
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(n) = node_id {
-        parts.push(format!("node_id={}", n.0));
-    }
-    if let Some(f) = from.filter(|s| !s.is_empty()) {
-        parts.push(format!("from={f}"));
-    }
-    if let Some(t) = to.filter(|s| !s.is_empty()) {
-        parts.push(format!("to={t}"));
-    }
-    if let Some(text) = q.filter(|s| !s.trim().is_empty()) {
-        let enc: String = js_sys::encode_uri_component(text).into();
-        parts.push(format!("q={enc}"));
-    }
     let sort_str = match sort {
         NoteSort::Newest => "newest",
         NoteSort::Oldest => "oldest",
         NoteSort::Updated => "updated",
     };
-    parts.push(format!("sort={sort_str}"));
-    parts.push(format!("per_page={FEED_PAGE_SIZE}"));
-    parts.push(format!("page={}", page.max(1)));
-    get_json(&format!("/notes/feed?{}", parts.join("&"))).await
+    // The filter goes in a body, never in a URL: its search text would
+    // reach the proxy's error log and the browser's history (2026-12-03).
+    let body = serde_json::json!({
+        "node_id": node_id.map(|n| n.0.to_string()),
+        "from": from.filter(|s| !s.is_empty()),
+        "to": to.filter(|s| !s.is_empty()),
+        "q": q.filter(|s| !s.trim().is_empty()),
+        "sort": sort_str,
+        "per_page": FEED_PAGE_SIZE,
+        "page": page.max(1),
+    });
+    super::post_json("/notes/feed", &body).await
 }

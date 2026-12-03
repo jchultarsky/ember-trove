@@ -6,6 +6,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+- What a person types into a search no longer goes in a URL. The global
+  search, the People filter and pickers, the node pickers, the notes
+  feed's filter, the task dependency picker and wiki-link resolution now
+  send it in a POST body (`POST /search`, `/people/search`,
+  `/nodes/lookup`, `/notes/feed`, `/tasks/{id}/dependencies/candidates`,
+  `/nodes/resolve-titles`). A query string reached the proxy's error log,
+  the browser's history and the service worker's cache keys. Each POST
+  applies its GET's checks and scope (route tests hold them together);
+  the GETs stay for one release for tabs opened before it. Searches are
+  no longer answered from the offline cache.
+
 ## [3.42.1] - 2026-12-03
 
 ### Security

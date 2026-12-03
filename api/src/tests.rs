@@ -1375,10 +1375,19 @@ struct StubSearchRepo;
 impl SearchRepo for StubSearchRepo {
     async fn search(
         &self,
-        _: &SearchQuery,
-        _: Option<&str>,
+        query: &SearchQuery,
+        subject: Option<&str>,
     ) -> Result<SearchResponse, EmberTroveError> {
-        unimplemented!()
+        SEARCHED
+            .lock()
+            .unwrap()
+            .push((query.q.clone(), subject.map(str::to_string)));
+        Ok(SearchResponse {
+            results: vec![],
+            total: 0,
+            page: 1,
+            per_page: 20,
+        })
     }
 }
 
@@ -1943,10 +1952,14 @@ struct StubPersonRepo;
 impl crate::repo::person::PersonRepo for StubPersonRepo {
     async fn list(
         &self,
-        _: &str,
-        _: Option<&str>,
-        _: i64,
+        owner: &str,
+        q: Option<&str>,
+        limit: i64,
     ) -> Result<Vec<common::person::Person>, EmberTroveError> {
+        PEOPLE_LISTED
+            .lock()
+            .unwrap()
+            .push((owner.to_string(), q.map(str::to_string), limit));
         Ok(vec![])
     }
     async fn get(
@@ -11795,4 +11808,248 @@ async fn too_many_kept_places_at_once_are_refused_before_anything_is_written() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert!(repo.saved.lock().unwrap().is_empty());
+}
+
+// ── Typed text in a body, never a query string (2026-12-03) ──────────────────
+
+/// What the people stub's `list` was asked: `(owner, q, limit)`. Tests run
+/// at once, so each looks for its own search text.
+static PEOPLE_LISTED: std::sync::Mutex<Vec<(String, Option<String>, i64)>> =
+    std::sync::Mutex::new(Vec::new());
+/// What the search stub was asked: `(q, subject)`.
+static SEARCHED: std::sync::Mutex<Vec<(String, Option<String>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn the_admin() -> common::auth::AuthClaims {
+    common::auth::AuthClaims {
+        sub: "the-admin".to_string(),
+        ..admin_claims()
+    }
+}
+
+/// SECURITY: the people search in a body is the GET's: the caller's own
+/// registry for everyone, an admin included, with the same bounds.
+#[tokio::test]
+async fn the_posted_people_search_is_the_callers_own_registry() {
+    let people = || crate::routes::people::router();
+    let (status, body) = post_as(
+        fake_claims(),
+        "/people",
+        people(),
+        "/people/search",
+        serde_json::json!({ "q": "typed-people-1", "limit": 9999 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = post_as(
+        the_admin(),
+        "/people",
+        people(),
+        "/people/search",
+        serde_json::json!({ "q": "typed-people-2" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let asked = PEOPLE_LISTED.lock().unwrap().clone();
+    assert!(
+        asked.contains(&("test-sub".into(), Some("typed-people-1".into()), 500)),
+        "limit clamped: {asked:?}"
+    );
+    assert!(
+        asked.contains(&("the-admin".into(), Some("typed-people-2".into()), 100)),
+        "an admin's own registry, never everyone's: {asked:?}"
+    );
+    let (status, _) = post_as(
+        fake_claims(),
+        "/people",
+        people(),
+        "/people/search",
+        serde_json::json!({ "q": "a".repeat(201) }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// SECURITY: the search in a body keeps the GET's scope: the caller's own
+/// subject, and the admin's "everyone" only for an admin.
+#[tokio::test]
+async fn the_posted_search_keeps_the_callers_scope() {
+    let search = |claims, q: &str| {
+        post_as(
+            claims,
+            "/search",
+            crate::routes::search::router(),
+            "/search",
+            serde_json::json!({ "q": q, "fuzzy": true, "page": 2 }),
+        )
+    };
+    let (status, body) = search(fake_claims(), "typed-search-1").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = search(the_admin(), "typed-search-2").await;
+    assert_eq!(status, StatusCode::OK);
+    let asked = SEARCHED.lock().unwrap().clone();
+    assert!(asked.contains(&("typed-search-1".into(), Some("test-sub".into()))));
+    assert!(asked.contains(&("typed-search-2".into(), None)));
+}
+
+async fn lookup_posted(
+    claims: common::auth::AuthClaims,
+    body: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    let (status, text) = post_as(
+        claims,
+        "/nodes",
+        crate::routes::nodes::router(),
+        "/nodes/lookup",
+        body,
+    )
+    .await;
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn the_posted_node_lookup_is_the_gets() {
+    let (status, json) = lookup_posted(fake_claims(), serde_json::json!({ "q": "Phy" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json[0]["title"], "test-sub|Phy|8");
+    let (_, json) = lookup_posted(
+        fake_claims(),
+        serde_json::json!({ "q": "Phy", "limit": 500 }),
+    )
+    .await;
+    assert_eq!(json[0]["title"], "test-sub|Phy|20", "limit clamped");
+    let (_, json) = lookup_posted(admin_claims(), serde_json::json!({ "q": "Phy" })).await;
+    assert_eq!(json[0]["title"], "<admin>|Phy|8");
+    let (_, json) = lookup_posted(
+        fake_claims(),
+        serde_json::json!({ "q": "Phy", "node_type": "project" }),
+    )
+    .await;
+    assert_eq!(json[0]["node_type"], "project");
+    let (status, _) = lookup_posted(
+        fake_claims(),
+        serde_json::json!({ "q": "Phy", "node_type": "resource" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "not a node kind");
+    let (status, _) =
+        lookup_posted(fake_claims(), serde_json::json!({ "q": "a".repeat(201) })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+async fn resolve_posted(body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let resp = claims_app("/nodes", crate::routes::nodes::router())
+        .oneshot(post_json("/nodes/resolve-titles", body))
+        .await
+        .unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    // A body axum refuses is answered in plain text.
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn the_posted_title_resolution_is_the_gets() {
+    let (status, json) =
+        resolve_posted(serde_json::json!({ "titles": ["Plan", "plan", "  ", "Not Visible"] }))
+            .await;
+    assert_eq!(status, StatusCode::OK);
+    let obj = json.as_object().expect("a map");
+    assert_eq!(obj.len(), 1, "{json}");
+    assert!(obj.contains_key("plan"));
+    let many: Vec<String> = (0..101).map(|i| format!("t{i}")).collect();
+    let (status, _) = resolve_posted(serde_json::json!({ "titles": many })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = resolve_posted(serde_json::json!({ "titles": ["a".repeat(301)] })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = resolve_posted(serde_json::json!({ "titles": "not a list" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, json) = resolve_posted(serde_json::json!({ "titles": [] })).await;
+    assert_eq!((status, json), (StatusCode::OK, serde_json::json!({})));
+}
+
+/// The picker's search in a body: the same order of checks as the GET
+/// (the text, then the task, then edit rights), and never widened.
+#[tokio::test]
+async fn the_posted_dependency_picker_is_the_gets() {
+    let post = |claims, task: u128, q: &str| {
+        dep_request(
+            claims,
+            "POST",
+            format!("{}/candidates", dep_uri(task)),
+            serde_json::json!({ "q": q }),
+        )
+    };
+    assert_eq!(
+        post(fake_claims(), AZ_MY_TASK, "re").await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(admin_claims(), AZ_MY_TASK, "re").await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        dep_request(
+            fake_claims(),
+            "POST",
+            format!("{}/candidates", dep_uri(AZ_MY_TASK)),
+            serde_json::json!({}),
+        )
+        .await
+        .0,
+        StatusCode::OK,
+        "no search text lists the nearest tasks"
+    );
+    assert_eq!(
+        post(fake_claims(), AZ_VIEW_TASK, "re").await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(fake_claims(), AZ_FOREIGN_TASK, "re").await.0,
+        StatusCode::NOT_FOUND
+    );
+    let long = "x".repeat(501);
+    for (task, q) in [
+        (AZ_MY_TASK, long.as_str()),
+        (AZ_MY_TASK, "a\u{0}b"),
+        (AZ_FOREIGN_TASK, "a\u{0}b"),
+        (AZ_MISSING, "a\nb"),
+    ] {
+        assert_eq!(
+            post(fake_claims(), task, q).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{task:#x}"
+        );
+    }
+}
+
+/// The notes feed in a body keeps the GET's scope: the caller's own, and
+/// every owner's only for an admin, whose flags are still their own.
+#[tokio::test]
+async fn the_posted_notes_feed_keeps_the_callers_scope() {
+    let feed = |claims| {
+        post_as(
+            claims,
+            "/notes",
+            crate::routes::notes::note_router(),
+            "/notes/feed",
+            serde_json::json!({ "q": "typed", "sort": "oldest", "page": 1 }),
+        )
+    };
+    let (status, body) = feed(the_admin()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body[0]["body"], "scope=all reader=the-admin admin=true");
+    let (_, body) = feed(fake_claims()).await;
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        body[0]["body"],
+        "scope=test-sub reader=test-sub admin=false"
+    );
 }
