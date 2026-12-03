@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.42.2] - 2026-12-03
+
 ### Security
 - What a person types into a search no longer goes in a URL. The global
   search, the People filter and pickers, the node pickers, the notes
