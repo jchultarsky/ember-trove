@@ -57,6 +57,9 @@ pub fn router() -> Router<AppState> {
         // Before `/{id}`: a literal segment.
         .route("/company-links", get(all_company_links))
         .route("/birthdays", get(birthdays))
+        // The typed search goes in a body: a query string reaches the
+        // proxy's error log and the browser's history (2026-12-03).
+        .route("/search", axum::routing::post(search_people))
         .route(
             "/{id}",
             get(get_person).put(update_person).delete(delete_person),
@@ -95,10 +98,31 @@ fn invalid(e: common::person::PersonError) -> ApiError {
     ApiError::Validation(e.to_string())
 }
 
+/// `GET /people?q=&limit=`. Kept for tabs opened before 3.43, which
+/// still search this way; the app now posts (`POST /people/search`).
 async fn list_people(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
     Query(params): Query<ListParams>,
+) -> Result<Json<Vec<Person>>, ApiError> {
+    people_matching(&state, &claims, params).await
+}
+
+/// `POST /people/search {q, limit}`: the same list, with the typed text
+/// in the body.
+async fn search_people(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Json(params): Json<ListParams>,
+) -> Result<Json<Vec<Person>>, ApiError> {
+    people_matching(&state, &claims, params).await
+}
+
+/// SECURITY: the caller's own registry, no admin bypass.
+async fn people_matching(
+    state: &AppState,
+    claims: &AuthClaims,
+    params: ListParams,
 ) -> Result<Json<Vec<Person>>, ApiError> {
     if params
         .q

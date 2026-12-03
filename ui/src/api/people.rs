@@ -25,11 +25,12 @@ pub async fn fetch_birthdays(
 /// The caller's people; `q` filters on name, company, email and phone.
 pub async fn fetch_people(q: Option<&str>) -> Result<Vec<Person>, UiError> {
     match q.map(str::trim).filter(|q| !q.is_empty()) {
+        // The typed text goes in a body, never in a URL (2026-12-03).
         Some(q) => {
-            get_json(&format!(
-                "/people?limit=500&q={}",
-                js_sys::encode_uri_component(q)
-            ))
+            super::post_json(
+                "/people/search",
+                &serde_json::json!({ "q": q, "limit": 500 }),
+            )
             .await
         }
         None => get_json("/people?limit=500").await,
@@ -38,10 +39,10 @@ pub async fn fetch_people(q: Option<&str>) -> Result<Vec<Person>, UiError> {
 
 /// At most `limit` of the caller's people matching `q` (global search).
 pub async fn search_people(q: &str, limit: u32) -> Result<Vec<Person>, UiError> {
-    get_json(&format!(
-        "/people?limit={limit}&q={}",
-        js_sys::encode_uri_component(q.trim())
-    ))
+    super::post_json(
+        "/people/search",
+        &serde_json::json!({ "q": q.trim(), "limit": limit }),
+    )
     .await
 }
 

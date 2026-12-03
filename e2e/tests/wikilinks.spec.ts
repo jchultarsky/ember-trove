@@ -2,7 +2,7 @@ import { test, expect, createNode, createNote } from './fixtures';
 
 /**
  * Wiki links resolve on demand (#134): a node page asks the server for just
- * the titles its body links (GET /api/nodes/resolve-titles) instead of
+ * the titles its body links (POST /api/nodes/resolve-titles) instead of
  * downloading every node title, and matching is case-insensitive like the
  * server's edge sync. The editor's [[ suggestions and the Notes feed's node
  * filter no longer need the full title list either.

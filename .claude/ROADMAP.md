@@ -17,6 +17,13 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **v3.42.2 shipped: typed text in bodies** (PR #393; from the 2026-12-03 review): the six reads
+  that took typed text in a query string have POST twins, and the app
+  uses them. **Next release:** remove the old GETs (`GET /search`,
+  `/people?q=`, `/nodes/lookup`, `/notes/feed`, `…/candidates`,
+  `/nodes/resolve-titles`); move the e2e fixtures that still call them
+  (`request.get('/api/people?q=…')`, `/api/nodes/lookup?q=…`) first.
+  Still left from the review: chrono's unmaintained notice.
 - **v3.42.1 shipped: fixes from the security review of v3.17.0..v3.42.0**
   (PR #392; no high findings). Restore writes only what the API would
   (attachment keys, members, links, webhook addresses); the service worker

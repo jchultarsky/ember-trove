@@ -3,7 +3,7 @@ use common::{
     search::{CreateSearchPresetRequest, SearchPreset, SearchResponse},
 };
 
-use super::{api_url, delete_empty, get_json, get_request, parse_json, post_json, send_authed};
+use super::{delete_empty, get_json, post_json};
 use crate::error::UiError;
 
 /// Search nodes.
@@ -29,36 +29,29 @@ pub async fn search_nodes(
     page: u32,
     per_page: u32,
 ) -> Result<SearchResponse, UiError> {
-    let encoded_q: String = js_sys::encode_uri_component(q).into();
-    let mut url = format!(
-        "{}?q={encoded_q}&fuzzy={fuzzy}&page={page}&per_page={per_page}",
-        api_url("/search")
-    );
-    if let Some(s) = status {
-        url.push_str(&format!("&status={}", js_sys::encode_uri_component(s)));
-    }
-    if let Some(nt) = node_type {
-        url.push_str(&format!("&node_type={nt}"));
-    }
-    if !tag_ids.is_empty() {
-        let ids_str = tag_ids
+    // The typed text goes in a body, never in a URL: a query string
+    // reaches the proxy's error log and the browser's history (2026-12-03).
+    let tag_ids = (!tag_ids.is_empty()).then(|| {
+        tag_ids
             .iter()
             .map(|id| id.to_string())
             .collect::<Vec<_>>()
-            .join(",");
-        url.push_str(&format!("&tag_ids={ids_str}&tag_op={tag_op}"));
-    }
-    if let Some(s) = sort {
-        url.push_str(&format!("&sort={s}"));
-    }
-    if let Some(d) = updated_after {
-        url.push_str(&format!("&updated_after={d}"));
-    }
-    if let Some(d) = updated_before {
-        url.push_str(&format!("&updated_before={d}"));
-    }
-    let resp = send_authed(|| get_request(&url)).await?;
-    parse_json(resp).await
+            .join(",")
+    });
+    let body = serde_json::json!({
+        "q": q,
+        "fuzzy": fuzzy,
+        "page": page,
+        "per_page": per_page,
+        "status": status,
+        "node_type": node_type,
+        "tag_ids": tag_ids,
+        "tag_op": tag_ids.as_ref().map(|_| tag_op),
+        "sort": sort,
+        "updated_after": updated_after,
+        "updated_before": updated_before,
+    });
+    post_json("/search", &body).await
 }
 
 /// Lightweight wrapper for the node picker — returns up to 8 results for `q`.
@@ -114,9 +107,10 @@ pub async fn lookup_nodes(
     if q.trim().is_empty() {
         return Ok(vec![]);
     }
-    let encoded: String = js_sys::encode_uri_component(q).into();
-    let kind = only_type
-        .map(|k| format!("&node_type={k}"))
-        .unwrap_or_default();
-    get_json(&format!("/nodes/lookup?q={encoded}&limit=8{kind}")).await
+    // In a body, never in a URL (2026-12-03).
+    post_json(
+        "/nodes/lookup",
+        &serde_json::json!({ "q": q, "limit": 8, "node_type": only_type }),
+    )
+    .await
 }

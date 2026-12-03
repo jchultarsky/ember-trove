@@ -54,10 +54,11 @@ pub async fn remove_task_dependencies_not_shown(
 /// What the dependency picker offers for `q` (nothing typed: the nearest
 /// tasks, the same Project's first).
 pub async fn dependency_candidates(task_id: TaskId, q: &str) -> Result<Vec<TaskLink>, UiError> {
-    let encoded: String = js_sys::encode_uri_component(q.trim()).into();
-    get_json(&format!(
-        "/tasks/{task_id}/dependencies/candidates?q={encoded}"
-    ))
+    // In a body, never in a URL (2026-12-03).
+    super::post_json(
+        &format!("/tasks/{task_id}/dependencies/candidates"),
+        &serde_json::json!({ "q": q.trim() }),
+    )
     .await
 }
 
