@@ -47,7 +47,10 @@ pub fn task_router() -> Router<AppState> {
             "/{id}/dependencies",
             get(list_dependencies).post(add_dependency),
         )
-        .route("/{id}/dependencies/candidates", get(dependency_candidates))
+        .route(
+            "/{id}/dependencies/candidates",
+            get(dependency_candidates).post(dependency_candidates_posted),
+        )
         .route(
             "/{id}/dependencies/not-shown",
             delete(remove_dependencies_not_shown),
@@ -512,6 +515,27 @@ async fn dependency_candidates(
     Path(id): Path<Uuid>,
     Query(query): Query<CandidateQuery>,
 ) -> Result<Json<Vec<TaskLink>>, ApiError> {
+    candidates_for(&state, &claims, id, query).await
+}
+
+/// POST /tasks/{id}/dependencies/candidates `{q}` — the same, with the
+/// typed text in the body: a query string reaches the proxy's error log
+/// (2026-12-03). The GET stays for tabs opened before 3.43.
+async fn dependency_candidates_posted(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path(id): Path<Uuid>,
+    Json(query): Json<CandidateQuery>,
+) -> Result<Json<Vec<TaskLink>>, ApiError> {
+    candidates_for(&state, &claims, id, query).await
+}
+
+async fn candidates_for(
+    state: &AppState,
+    claims: &AuthClaims,
+    id: Uuid,
+    query: CandidateQuery,
+) -> Result<Json<Vec<TaskLink>>, ApiError> {
     // From the request alone, before any task is looked up. A control
     // character can't be in a title, and a NUL can't be sent to the
     // database at all (it would answer as a 500).
@@ -525,7 +549,7 @@ async fn dependency_candidates(
         .get(TaskId(id))
         .await
         .map_err(or_missing_row(TASK))?;
-    require_task_editor(&state, &claims, &task).await?;
+    require_task_editor(state, claims, &task).await?;
     let offered = state
         .task_dependencies
         .candidates(task.id, &claims.sub, &query.q)

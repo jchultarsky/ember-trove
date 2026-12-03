@@ -32,7 +32,7 @@ pub fn node_note_router() -> Router<AppState> {
 pub fn note_router() -> Router<AppState> {
     Router::new()
         .route("/", post(create_note_on_node))
-        .route("/feed", get(note_feed))
+        .route("/feed", get(note_feed).post(note_feed_posted))
         .route("/{note_id}", patch(update_note).delete(delete_note))
         .route("/{note_id}/restore", post(restore_note))
 }
@@ -185,13 +185,33 @@ async fn restore_note(
 }
 
 /// GET /notes/feed — notes with node titles, filtered + sorted per query params
-/// (node_id, from, to, q, sort). Admins see all owners' notes.
+/// (node_id, from, to, q, sort). Admins see all owners' notes. Kept for
+/// tabs opened before 3.43; the app now posts.
 async fn note_feed(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
     axum::extract::Query(params): axum::extract::Query<NoteFeedParams>,
 ) -> Result<Json<Vec<FeedNote>>, ApiError> {
-    let owner_id = subject_scope(&claims);
+    feed_for(&state, &claims, params).await
+}
+
+/// POST /notes/feed — the same feed, with the filter (and its typed text)
+/// in the body: a query string reaches the proxy's error log and the
+/// browser's history (2026-12-03).
+async fn note_feed_posted(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Json(params): Json<NoteFeedParams>,
+) -> Result<Json<Vec<FeedNote>>, ApiError> {
+    feed_for(&state, &claims, params).await
+}
+
+async fn feed_for(
+    state: &AppState,
+    claims: &AuthClaims,
+    params: NoteFeedParams,
+) -> Result<Json<Vec<FeedNote>>, ApiError> {
+    let owner_id = subject_scope(claims);
 
     // Bound the feed query (was unbounded — a full-table scan, and the admin
     // path returns every owner's notes). Generous cap avoids truncating a
@@ -212,10 +232,10 @@ async fn note_feed(
         offset: i64::from(params.page.unwrap_or(1).max(1) - 1) * per_page,
     };
 
-    let mut feed = state.notes.feed(owner_id, actor(&claims), &filter).await?;
+    let mut feed = state.notes.feed(owner_id, actor(claims), &filter).await?;
     // The feed is what the caller may read; the names are for the caller
     // in person, an admin included (S9).
-    name_mentions(&state, &claims, feed.iter_mut().map(|f| &mut f.note)).await?;
+    name_mentions(state, claims, feed.iter_mut().map(|f| &mut f.note)).await?;
     Ok(Json(feed))
 }
 
