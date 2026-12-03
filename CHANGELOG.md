@@ -6,6 +6,32 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+Fixes from the security review of everything since the 2026-11-10 audit
+(v3.17.0 to v3.42.0). Nothing high was found; the access rules of People,
+Companies, mentions, events and the graph hold.
+- A restore leaves out an attachment whose storage key is not the one the
+  app makes for it (`<node>/<uuid>/<file name>`), and writes no file to such
+  a key. An edited archive could otherwise have overwritten a backup, served
+  one to a node's viewers, or had it deleted with the attachment. The
+  preview counts them.
+- A restore brings back a node's member only where the person belongs to
+  the node's owner, a link only when it is a web address, and an older
+  archive's webhook address only when the create route would take it
+  (otherwise switched off, as one with no address).
+- The service worker no longer keeps account exports, node exports or
+  attachment files on the device (cache v25 drops the copies kept before).
+- A node's link is shown as a link only when it is a web address.
+- An image in rendered text keeps no `width` or `height`: one huge empty
+  image inside a link made the page one click to the writer's address.
+- The logs no longer quote an archive's values when it fails to parse, and
+  a sign-in token's key id is logged escaped and cut to 64 characters.
+
+### Tooling
+- `pin-project-lite` 0.2.17 (yanked) → 0.2.19. RUSTSEC-2026-0543 (`chrono`
+  unmaintained, no fix) is recorded as reviewed in `.cargo/audit.toml`, not
+  ignored: chrono is a direct dependency.
+
 ## [3.42.0] - 2026-12-03
 
 ### Added

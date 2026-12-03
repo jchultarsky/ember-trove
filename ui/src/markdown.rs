@@ -157,7 +157,13 @@ fn sanitizer_naming(mark: Option<&str>) -> ammonia::Builder<'_> {
         &["wikilink-unresolved", "mention", "mention-unresolved"],
     );
     b.add_tag_attributes("input", &["type", "checked", "disabled"]);
-    b.add_tag_attributes("img", &["src", "alt", "width", "height", "style"]);
+    // No `width` or `height` (security review, 2026-12-03): a co-editor
+    // could make one empty or transparent image thousands of pixels wide and
+    // tall inside a link, and the whole body one click to their page. The
+    // stylesheet caps an image at the column's width.
+    b.add_tag_attributes("img", &["src", "alt", "style"]);
+    // ammonia allows both on `img` by default: take them off.
+    b.rm_tag_attributes("img", &["width", "height"]);
     for &tag in STYLED_ELEMENTS {
         b.add_tag_attributes(tag, &["style"]);
     }
@@ -927,6 +933,18 @@ mod tests {
         assert!(!html.contains("main"), "{html}");
         assert!(!html.contains("<hr"), "{html}");
         assert!(html.contains("<p>Text.</p>"), "{html}");
+    }
+
+    #[test]
+    fn an_image_keeps_no_size_a_writer_gives_it() {
+        // Review of 2026-12-03: a huge transparent image inside a link made
+        // the whole page one click to the writer's address.
+        let html = render_markdown_plain(
+            "<a href=\"https://evil.example/\"><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" width=\"4000\" height=\"4000\" alt=\"x\"></a>",
+        );
+        assert!(html.contains("<img"), "the image itself stays: {html}");
+        assert!(!html.contains("width"), "{html}");
+        assert!(!html.contains("height"), "{html}");
     }
 
     #[test]

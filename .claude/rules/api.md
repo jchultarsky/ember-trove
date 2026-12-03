@@ -998,6 +998,16 @@ cargo check && cargo clippy -- -D warnings
   rule). Don't give either a field again "to be safe": an unknown rule
   word then fails the whole restore
   (`an_older_archive_restores_its_repeating_tasks_as_one_time_tasks`).
+- **A restore writes what the API would** (security review, 2026-12-03):
+  an attachment only with the key the upload route makes
+  (`common::backup::attachment_key_fits`: `<its node>/<uuid>/<name>`;
+  backups share the store), a member only where the person is the node
+  owner's, a node link only when `is_web_url`, an older archive's webhook
+  address only past `routes::webhooks::restorable_address`. A new table
+  that a restore fills applies its create route's rules too.
+- **Never log a serde_json error's message from an archive**: it quotes
+  the value it could not read (`backup::parse_error`: class, line,
+  column).
 - The trash (soft-deleted notes, tasks, captures) is not backed up, on
   purpose.
 - Changing what an archive holds, or where, bumps

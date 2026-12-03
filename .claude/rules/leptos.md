@@ -942,6 +942,12 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   stylesheet has classes that cover the screen. A writer can type the
   named ones, so none of them may place or size anything. A renderer
   that needs a new class adds it there, by name.
+- **The service worker keeps no files** (security review, 2026-12-03):
+  exports and attachment files pass straight through (`isFile` in
+  `sw.js`). A new route that answers a file to save joins it.
+- **ammonia allows attributes by default that `add_tag_attributes` can't
+  take back** (`width`/`height` on `img`): remove them with
+  `rm_tag_attributes`, and test the rendered output, not the builder.
 - **The service worker never writes** (2026-11-10). Any site can make a
   browser post to an address the worker answers, and the worker's own
   requests carry the session. A share goes to the app as
