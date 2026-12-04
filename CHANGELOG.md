@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.42.4] - 2026-12-04
+
 ### Security
 - `chrono` is gone (RUSTSEC-2026-0543: unmaintained). Dates and times
   are `time` 0.3, behind `common::when`: `Timestamp` (always UTC),
