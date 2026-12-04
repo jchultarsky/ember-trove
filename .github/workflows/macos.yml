@@ -1,0 +1,91 @@
+# The macOS (arm64) build of api + common, and the ui crate's host tests.
+#
+# Its own workflow, daily, since 2026-12-04. As a job of CI on every push it
+# was cancelled unstarted whenever two pushes overlapped (a release pushes
+# develop and main together): GitHub's arm64 macOS runners are scarce, a
+# queued job waited about 15 minutes and was cancelled, and a cancelled job
+# turns its run red even with continue-on-error. Here a capacity hiccup is a
+# red run of this workflow only, never of CI or a release, and the next day
+# tries again. Prod is Linux; local development is on macOS and runs the
+# same gates in the pre-commit and pre-push hooks.
+#
+# Scheduled workflows run from the default branch (main), so this checks
+# the released code. Run it on any branch by hand: Actions → macOS → Run
+# workflow. GitHub disables scheduled workflows after 60 days without a
+# commit; re-enable it under Actions if that ever happens.
+name: macOS
+
+on:
+  schedule:
+    - cron: "11 9 * * *" # daily; odd minute to avoid the top-of-hour spike
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  check:
+    name: check (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust (pinned via rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: cargo check (api + common)
+        run: cargo check --workspace --exclude ui
+
+      - name: cargo clippy (api + common)
+        # --all-targets: test code is linted too (it wasn't, and two lints
+        # sat in routes/mod.rs's tests until 2026-10-25, #135).
+        run: cargo clippy --workspace --exclude ui --all-targets -- -D warnings
+
+      - name: cargo test (api + common)
+        run: cargo test --workspace --exclude ui
+
+      # The ui crate's pure-logic unit tests (palette ranking, draft, auth
+      # retry…) build and run on the host. They weren't run anywhere, and two
+      # palette tests sat broken after #111 until 2026-10-24.
+      - name: cargo test (ui, host unit tests)
+        run: cargo test -p ui
+
+      # The service worker's routing (navigation freshness, logout purge)
+      # can't run in the e2e harness (#129); it is plain JS, unit-tested here.
+      - name: service worker unit tests
+        run: node --test ui/public/sw.test.mjs
+
+      # Release tooling: which issues a release closes (release.yml).
+      - name: close-shipped-issues unit tests
+        run: bash scripts/close-shipped-issues.test.sh
+
+      # Release tooling: which semver a release gets (`/release`).
+      - name: next-version unit tests
+        run: bash scripts/next-version.test.sh

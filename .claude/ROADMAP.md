@@ -17,6 +17,7 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **v3.43.1 shipped: the macOS build is its own daily workflow** (PR #398), so GitHub's macOS capacity no longer reddens CI on a release.
 - **v3.43.0 shipped: how many automatic backups are kept is a setting** (PR #397; migration 066).
 - **Automatic backups kept: a setting** (2026-12-04, owner request): Admin → Backup,
   1 to 100 or the default 10; applied by the next automatic backup.
