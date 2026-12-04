@@ -148,6 +148,7 @@ dependencies = [
  "urlencoding",
  "utoipa",
  "uuid",
+ "zeroize",
  "zip",
 ]
 

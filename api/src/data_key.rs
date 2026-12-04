@@ -31,6 +31,7 @@ use aws_lc_rs::{
     rand::{SecureRandom, SystemRandom},
 };
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 /// The environment variable that holds the key.
 pub const VAR: &str = "DATA_KEY";
@@ -88,6 +89,23 @@ impl Place<'_> {
     }
 }
 
+/// The key's bytes from its hex form, decoded straight into a buffer
+/// that is wiped when it is dropped: no copy of the key is left behind
+/// in freed memory once the cipher and the HMAC key hold it (security
+/// review of 2026-12-03). `aws-lc-rs` wipes its own copies.
+fn key_bytes(hex_key: &str) -> Result<Zeroizing<[u8; KEY_LEN]>, DataKeyError> {
+    let hex_key = hex_key.trim();
+    if hex_key.len() != KEY_LEN * 2 {
+        return Err(DataKeyError::Shape);
+    }
+    let mut bytes = Zeroizing::new([0u8; KEY_LEN]);
+    hex::decode_to_slice(hex_key, bytes.as_mut_slice()).map_err(|_| DataKeyError::Shape)?;
+    if bytes.iter().all(|b| *b == bytes[0]) {
+        return Err(DataKeyError::Weak);
+    }
+    Ok(bytes)
+}
+
 /// The key, ready to use. `Debug` shows the fingerprint only.
 pub struct DataKey {
     key: LessSafeKey,
@@ -106,16 +124,13 @@ impl std::fmt::Debug for DataKey {
 impl DataKey {
     /// Read the key from its hex form.
     pub fn from_hex(hex_key: &str) -> Result<Self, DataKeyError> {
-        let hex_key = hex_key.trim();
-        if hex_key.len() != KEY_LEN * 2 {
-            return Err(DataKeyError::Shape);
-        }
-        let bytes = hex::decode(hex_key).map_err(|_| DataKeyError::Shape)?;
-        if bytes.iter().all(|b| Some(b) == bytes.first()) {
-            return Err(DataKeyError::Weak);
-        }
-        let unbound = UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| DataKeyError::Shape)?;
-        let tag = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &bytes), FINGERPRINT_OF);
+        let bytes = key_bytes(hex_key)?;
+        let unbound =
+            UnboundKey::new(&AES_256_GCM, bytes.as_slice()).map_err(|_| DataKeyError::Shape)?;
+        let tag = hmac::sign(
+            &hmac::Key::new(hmac::HMAC_SHA256, bytes.as_slice()),
+            FINGERPRINT_OF,
+        );
         let mut first = [0u8; 4];
         first.copy_from_slice(&tag.as_ref()[..4]);
         Ok(Self {
@@ -126,8 +141,11 @@ impl DataKey {
     }
 
     /// The key from the environment: `None` when it is unset or blank.
+    /// The text read is wiped once it is decoded. (The process's own
+    /// environment still holds it: removing a variable is unsound once
+    /// the runtime's threads are up.)
     pub fn from_env() -> Result<Option<Self>, DataKeyError> {
-        match std::env::var(VAR) {
+        match std::env::var(VAR).map(Zeroizing::new) {
             Ok(v) if !v.trim().is_empty() => Self::from_hex(&v).map(Some),
             _ => Ok(None),
         }
@@ -304,6 +322,15 @@ mod tests {
             DataKey::from_hex(&"ab".repeat(32)).unwrap_err(),
             DataKeyError::Weak
         );
+    }
+
+    #[test]
+    fn the_key_bytes_are_read_into_a_buffer_that_is_wiped_on_drop() {
+        let bytes: Zeroizing<[u8; KEY_LEN]> = key_bytes(&format!("  {KEY_A}\n")).unwrap();
+        let expected: Vec<u8> = (0u8..32).collect();
+        assert_eq!(bytes.as_slice(), expected.as_slice());
+        assert_eq!(key_bytes("abc").unwrap_err(), DataKeyError::Shape);
+        assert_eq!(key_bytes(&"ab".repeat(32)).unwrap_err(), DataKeyError::Weak);
     }
 
     #[test]
