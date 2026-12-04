@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.42.5] - 2026-12-04
+
 ### Security
 - The data key (`DATA_KEY`) is decoded straight into a buffer that is
   wiped once the cipher holds it, and the text read from the
