@@ -7,14 +7,15 @@
 //! `backup create` makes the same backup as the admin's button
 //! (`backup::create_backup`), recorded as made by
 //! `common::backup::AUTOMATIC_ACTOR`, then deletes the automatic backups past
-//! the newest `AUTOMATIC_KEPT`. The release workflow runs it after each
-//! deploy (2026-11-02).
+//! the newest N: the number an admin chose on Admin → Backup, or
+//! `AUTOMATIC_KEPT` (2026-12-04). The release workflow runs it after each
+//! deploy (2026-11-02), and the Daily Backup workflow once a day.
 //!
 //! There is no sign-in: running it takes a shell on the server, which can
 //! already read the database and storage credentials. Nothing new listens on
 //! the network, and no new credential exists.
 
-use common::backup::{AUTOMATIC_ACTOR, AUTOMATIC_KEPT};
+use common::backup::{AUTOMATIC_ACTOR, BackupSettings};
 
 use crate::{backup, state::AppState};
 
@@ -59,15 +60,25 @@ pub async fn run(command: Command, state: &AppState) -> anyhow::Result<()> {
                 job.note_count,
                 job.attachment_count
             );
+            // The admin's choice (Admin → Backup), or the default. A failed
+            // read prunes nothing: guessing could delete backups an admin
+            // chose to keep. The run then fails, and the owner hears of it.
+            let settings = state
+                .backup
+                .automatic_kept()
+                .await
+                .map(BackupSettings::from_stored)
+                .map_err(|e| anyhow::anyhow!("reading the backup settings failed: {e}"))?;
+            let kept = settings.kept();
             let pruned = backup::prune_automatic(
                 state.backup.as_ref(),
                 state.object_store.as_ref(),
                 state.object_deletions.as_ref(),
-                AUTOMATIC_KEPT,
+                kept,
             )
             .await
             .map_err(|e| anyhow::anyhow!("pruning old automatic backups failed: {e}"))?;
-            println!("deleted {pruned} automatic backup(s) past the newest {AUTOMATIC_KEPT}");
+            println!("deleted {pruned} automatic backup(s) past the newest {kept}");
             Ok(())
         }
     }

@@ -618,7 +618,7 @@ change them. They are in backups, and not in search, export or webhooks.
 |--------|------|-------------|
 | GET | `/api/admin/users` | List users |
 | POST | `/api/admin/users` | Create user |
-| DELETE | `/api/admin/users/{id}` | Delete the account **and its data** (answers counts). Earlier backups keep the data until they are deleted: an admin's until removed by hand, automatic ones until they fall out of the newest 10 |
+| DELETE | `/api/admin/users/{id}` | Delete the account **and its data** (answers counts). Earlier backups keep the data until they are deleted: an admin's until removed by hand, automatic ones until they fall out of the newest 10 (or the number an admin chose) |
 | GET | `/api/admin/users/{id}/deletion-preview` | What deleting the account would remove (counts only) |
 | GET | `/api/admin/users/roles` | List available roles |
 | PUT | `/api/admin/users/{id}/roles` | Set roles for a user (not your own admin role) |
@@ -626,6 +626,7 @@ change them. They are in backups, and not in search, export or webhooks.
 | POST | `/api/admin/users/{id}/reactivate` | Lift a suspension |
 | GET / POST | `/api/admin/backups` | List backups, or create one (optional comment) |
 | DELETE | `/api/admin/backups/{id}` | Delete a backup and its archive |
+| GET / PUT | `/api/admin/backups/settings` | How many automatic backups are kept: `{automatic_kept, chosen, default_kept}`; PUT `{automatic_kept: 1..100 \| null}` (null: the default, 10). Applied by the next automatic backup |
 | GET | `/api/admin/backups/{id}/download` | Download a backup's archive |
 | GET | `/api/admin/backups/{id}/preview` | What restoring it would do: counts and warnings, nothing written |
 | POST | `/api/admin/backups/{id}/restore` | Replace the live data with the backup's |
@@ -655,7 +656,10 @@ docker exec deploy-api-1 ember-trove-api backup create --comment "Daily"
     suspended accounts, which a restore never changes.
 - Only the **newest 10 automatic backups** are kept, daily and after-deploy
   together (about ten days); each run deletes older ones (archive and row).
-  Backups an admin makes are never deleted this way.
+  An admin can choose another number, from 1 to 100, under **Admin →
+  Backup → Automatic backups** (or go back to the default). It applies at
+  the next automatic backup, never on save. Backups an admin makes are
+  never deleted this way.
 - The schedule is a GitHub Actions workflow, not the host's crontab: a
   failed backup turns the run red and GitHub emails the maintainer. Run it
   by hand from **Actions → Daily Backup → Run workflow**. (The old nightly

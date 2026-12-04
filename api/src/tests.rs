@@ -1540,6 +1540,12 @@ impl BackupRepo for StubBackupRepo {
     async fn delete(&self, _: Uuid) -> Result<(), EmberTroveError> {
         unimplemented!()
     }
+    async fn automatic_kept(&self) -> Result<Option<i32>, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn set_automatic_kept(&self, _: Option<u16>) -> Result<(), EmberTroveError> {
+        unimplemented!()
+    }
 }
 
 struct StubFavoriteRepo;
@@ -3233,6 +3239,8 @@ async fn backup_routes_registered() {
     assert_route_registered("GET", &format!("/admin/backups/{id}/download")).await;
     assert_route_registered("GET", &format!("/admin/backups/{id}/preview")).await;
     assert_route_registered("POST", &format!("/admin/backups/{id}/restore")).await;
+    assert_route_registered("GET", "/admin/backups/settings").await;
+    assert_route_registered("PUT", "/admin/backups/settings").await;
 }
 
 #[tokio::test]
@@ -3289,6 +3297,129 @@ async fn backup_list_and_restore_reject_non_admin() {
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }
 
+/// The backup settings alone: what an admin chose, if anything.
+struct SettingsBackupRepo(std::sync::Mutex<Option<i32>>);
+
+#[async_trait]
+impl BackupRepo for SettingsBackupRepo {
+    async fn create(
+        &self,
+        _: &str,
+        _: &str,
+        _: i64,
+        _: i32,
+        _: i32,
+        _: i32,
+        _: i32,
+        _: i32,
+        _: i32,
+        _: Option<&str>,
+    ) -> Result<BackupJob, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn list_for_owner(&self, _: &str) -> Result<Vec<BackupJob>, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn list_all(&self) -> Result<Vec<BackupJob>, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn get(&self, _: Uuid) -> Result<BackupJob, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn delete(&self, _: Uuid) -> Result<(), EmberTroveError> {
+        unimplemented!()
+    }
+    async fn automatic_kept(&self) -> Result<Option<i32>, EmberTroveError> {
+        Ok(*self.0.lock().unwrap())
+    }
+    async fn set_automatic_kept(&self, kept: Option<u16>) -> Result<(), EmberTroveError> {
+        *self.0.lock().unwrap() = kept.map(i32::from);
+        Ok(())
+    }
+}
+
+/// Only an admin reads or changes how many automatic backups are kept,
+/// and the store is not touched before the role is checked (the stub
+/// behind a non-admin panics on any call).
+#[tokio::test]
+async fn the_backup_settings_are_an_admins_alone() {
+    let app = claims_app("/admin/backups", crate::routes::backup::router());
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::get("/admin/backups/settings")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let resp = app
+        .oneshot(
+            Request::put("/admin/backups/settings")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"automatic_kept":1}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+/// An admin sees the default until they choose; a number outside 1..=100
+/// is refused and changes nothing; `null` goes back to the default.
+#[tokio::test]
+async fn an_admin_chooses_how_many_automatic_backups_are_kept() {
+    let repo = Arc::new(SettingsBackupRepo(std::sync::Mutex::new(None)));
+    let app = Router::new()
+        .nest("/admin/backups", crate::routes::backup::router())
+        .layer(axum::Extension(admin_claims()))
+        .with_state(AppState {
+            backup: repo.clone(),
+            ..test_state()
+        });
+    let call = |method: &str, body: Option<&str>| {
+        let app = app.clone();
+        let req = Request::builder()
+            .method(method)
+            .uri("/admin/backups/settings")
+            .header("content-type", "application/json")
+            .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+            .unwrap();
+        async move {
+            let resp = app.oneshot(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (
+                status,
+                serde_json::from_slice::<serde_json::Value>(&bytes).ok(),
+            )
+        }
+    };
+    let (status, body) = call("GET", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body.unwrap(),
+        serde_json::json!({ "automatic_kept": 10, "chosen": false, "default_kept": 10 })
+    );
+    let (status, body) = call("PUT", Some(r#"{"automatic_kept":3}"#)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body.unwrap(),
+        serde_json::json!({ "automatic_kept": 3, "chosen": true, "default_kept": 10 })
+    );
+    assert_eq!(*repo.0.lock().unwrap(), Some(3));
+    for bad in ["0", "101"] {
+        let (status, _) = call("PUT", Some(&format!(r#"{{"automatic_kept":{bad}}}"#))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(*repo.0.lock().unwrap(), Some(3), "a refusal stores nothing");
+    }
+    let (status, body) = call("PUT", Some(r#"{"automatic_kept":null}"#)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.unwrap()["chosen"], serde_json::json!(false));
+    assert_eq!(*repo.0.lock().unwrap(), None);
+}
+
 /// One stored backup job (#222 restore-order test).
 struct OneJobBackupRepo(BackupJob);
 
@@ -3319,6 +3450,12 @@ impl BackupRepo for OneJobBackupRepo {
         Ok(self.0.clone())
     }
     async fn delete(&self, _: Uuid) -> Result<(), EmberTroveError> {
+        unimplemented!()
+    }
+    async fn automatic_kept(&self) -> Result<Option<i32>, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn set_automatic_kept(&self, _: Option<u16>) -> Result<(), EmberTroveError> {
         unimplemented!()
     }
 }

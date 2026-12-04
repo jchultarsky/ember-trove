@@ -22557,3 +22557,35 @@ mod graph_vertex_tests {
         );
     }
 }
+
+/// The number of automatic backups kept is one row at most: stored,
+/// replaced, removed. The database refuses a number outside 1..=100 and a
+/// second row, whatever writes them.
+#[sqlx::test(migrations = "../migrations")]
+async fn the_automatic_backups_kept_is_one_row_within_its_range(pool: PgPool) {
+    use super::backup::{BackupRepo, PgBackupRepo};
+    let repo = PgBackupRepo::new(pool.clone());
+    assert_eq!(repo.automatic_kept().await.unwrap(), None);
+    repo.set_automatic_kept(Some(3)).await.unwrap();
+    repo.set_automatic_kept(Some(7)).await.unwrap();
+    assert_eq!(repo.automatic_kept().await.unwrap(), Some(7));
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM backup_settings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+    for bad in [0, 101] {
+        let res = sqlx::query("UPDATE backup_settings SET automatic_kept = $1")
+            .bind(bad)
+            .execute(&pool)
+            .await;
+        assert!(res.is_err(), "{bad} is refused");
+    }
+    let second =
+        sqlx::query("INSERT INTO backup_settings (only_row, automatic_kept) VALUES (false, 5)")
+            .execute(&pool)
+            .await;
+    assert!(second.is_err(), "no second row");
+    repo.set_automatic_kept(None).await.unwrap();
+    assert_eq!(repo.automatic_kept().await.unwrap(), None);
+}

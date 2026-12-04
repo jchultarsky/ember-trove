@@ -6,6 +6,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **How many automatic backups are kept is now a setting** (Admin →
+  Backup → Automatic backups): from 1 to 100, or the default of 10. The
+  daily backup and the one after each release delete the automatic
+  backups past it; an admin's own backups are never deleted that way. A
+  change applies at the next automatic backup, never on save, so a typo
+  deletes nothing at once. If the setting can't be read, the run prunes
+  nothing and fails (a red run and an email), rather than guess.
+  `GET`/`PUT /api/admin/backups/settings`, admin only; migration 066.
+
 ## [3.42.5] - 2026-12-04
 
 ### Security
