@@ -41,7 +41,7 @@ const log = async (request: APIRequestContext, nodeId: string, scope?: string): 
 async function wipe(request: APIRequestContext) {
   for (let round = 0; round < 5; round++) {
     const hits: { id: string; title: string }[] = await (
-      await request.get(`/api/nodes/lookup?q=${encodeURIComponent(PREFIX.trim())}&limit=20`)
+      await request.post('/api/nodes/lookup', { data: { q: PREFIX.trim(), limit: 20 } })
     ).json();
     const mine = hits.filter((n) => n.title.startsWith(PREFIX));
     if (mine.length === 0) break;
