@@ -6,6 +6,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Tooling
+- The macOS build left CI for its own daily workflow (`macos.yml`, also
+  runnable by hand). As a CI job on every push it was cancelled before a
+  runner took it whenever two pushes overlapped (a release pushes
+  `develop` and `main` together), and a cancelled job turns its run red
+  even with `continue-on-error`: three red runs on good releases this
+  week. A capacity hiccup now reddens only that workflow. CI's `check`
+  job is Linux only; its name, a required check, is unchanged.
+
 ## [3.43.0] - 2026-12-04
 
 ### Added
