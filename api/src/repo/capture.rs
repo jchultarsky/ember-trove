@@ -7,7 +7,7 @@
 //! the admin-run backup, reads across owners.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     capture::{Capture, CaptureColor},
@@ -42,7 +42,7 @@ pub trait CaptureRepo: Send + Sync {
     async fn delete(&self, id: CaptureId, owner: &str) -> Result<(), EmberTroveError>;
     async fn restore(&self, id: CaptureId, owner: &str) -> Result<Capture, EmberTroveError>;
     /// Hard-delete tombstones older than `cutoff`. Returns rows purged.
-    async fn purge_deleted_before(&self, cutoff: DateTime<Utc>) -> Result<u64, EmberTroveError>;
+    async fn purge_deleted_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError>;
     /// Every live capture of every owner: the admin-run backup only.
     async fn list_all(&self) -> Result<Vec<Capture>, EmberTroveError>;
     /// Turn the owner's live capture into exactly one destination (§9.1)
@@ -109,8 +109,8 @@ struct Row {
     owner_id: String,
     body: String,
     color: String,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl From<Row> for Capture {
@@ -236,7 +236,7 @@ impl CaptureRepo for PgCaptureRepo {
         row.map(Capture::from).ok_or_else(not_found)
     }
 
-    async fn purge_deleted_before(&self, cutoff: DateTime<Utc>) -> Result<u64, EmberTroveError> {
+    async fn purge_deleted_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError> {
         let done =
             sqlx::query("DELETE FROM captures WHERE deleted_at IS NOT NULL AND deleted_at < $1")
                 .bind(cutoff)

@@ -21,7 +21,7 @@
 //! Everything here is pure, so the rules are unit-tested once and shared by
 //! the API and the UI.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use crate::when::{Date, Timestamp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -49,7 +49,7 @@ pub struct FocusItem {
     pub why_now: Option<String>,
     /// When the project entered Focus. A changed why-line or a new order
     /// leaves it alone.
-    pub added_at: DateTime<Utc>,
+    pub added_at: Timestamp,
 }
 
 /// A Focus entry with its dashboard card, as `GET /focus` returns it.
@@ -207,13 +207,13 @@ pub fn over_soft_limit(entries: usize) -> bool {
 /// morning, not "today" until 24 hours have passed. Never negative: a
 /// clock that runs behind the server's reads as today.
 #[must_use]
-pub fn days_in_focus(added: NaiveDate, today: NaiveDate) -> i64 {
-    (today - added).num_days().max(0)
+pub fn days_in_focus(added: Date, today: Date) -> i64 {
+    (today - added).whole_days().max(0)
 }
 
 /// The card's age line: "In focus today", then "In focus 6d".
 #[must_use]
-pub fn in_focus_label(added: NaiveDate, today: NaiveDate) -> String {
+pub fn in_focus_label(added: Date, today: Date) -> String {
     match days_in_focus(added, today) {
         0 => "In focus today".to_string(),
         days => format!("In focus {days}d"),
@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn the_age_counts_calendar_days_and_never_goes_negative() {
-        let day = |d: u32| NaiveDate::from_ymd_opt(2026, 11, d).expect("a date");
+        let day = |d: u32| crate::when::ymd(2026, 11, d).expect("a date");
         assert_eq!(days_in_focus(day(11), day(11)), 0);
         // Added last night: one day by the calendar, whatever the hours.
         assert_eq!(days_in_focus(day(11), day(12)), 1);
@@ -393,10 +393,10 @@ mod tests {
 
     #[test]
     fn the_age_line_says_today_then_days() {
-        let day = |d: u32| NaiveDate::from_ymd_opt(2026, 11, d).expect("a date");
+        let day = |d: u32| crate::when::ymd(2026, 11, d).expect("a date");
         assert_eq!(in_focus_label(day(11), day(11)), "In focus today");
         assert_eq!(in_focus_label(day(10), day(11)), "In focus 1d");
-        let long_ago = NaiveDate::from_ymd_opt(2026, 10, 2).expect("a date");
+        let long_ago = crate::when::ymd(2026, 10, 2).expect("a date");
         assert_eq!(in_focus_label(long_ago, day(11)), "In focus 40d");
     }
 

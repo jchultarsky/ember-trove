@@ -39,6 +39,7 @@
 //!   2 withholds it. A text that holds only the old id never tells
 //!   anyone but the person's owner what their id is now.
 
+use common::when::Timestamp;
 use std::collections::HashMap;
 
 use async_trait::async_trait;
@@ -335,7 +336,7 @@ pub(crate) async fn sync_note_on(
 pub(crate) async fn aliases_all_on(
     conn: &mut PgConnection,
 ) -> Result<Vec<common::mention::BackupAlias>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, (Uuid, Uuid, chrono::DateTime<chrono::Utc>)>(
+    let rows = sqlx::query_as::<_, (Uuid, Uuid, Timestamp)>(
         "SELECT old_id, person_id, merged_at FROM person_aliases ORDER BY merged_at, old_id",
     )
     .fetch_all(&mut *conn)

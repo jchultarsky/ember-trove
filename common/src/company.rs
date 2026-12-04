@@ -18,7 +18,7 @@
 //! relationship-to-me labels, a parent company, a logo, links to people
 //! and account numbers come later.
 
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -93,8 +93,8 @@ pub struct Company {
     /// Free Markdown: the narrative (§8.1).
     #[serde(default)]
     pub body: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// A company as the list shows it: enough for a card, and no contact
@@ -115,7 +115,7 @@ pub struct CompanySummary {
     pub website: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 /// Another of the caller's own companies, by name: who else is at a
@@ -180,7 +180,7 @@ pub struct CompanyInput {
 pub struct CompanyUpdate {
     #[serde(flatten)]
     pub company: CompanyInput,
-    pub expected_updated_at: DateTime<Utc>,
+    pub expected_updated_at: Timestamp,
 }
 
 /// The body of `POST /companies/same-domain`: a website as typed, and the
@@ -860,8 +860,8 @@ mod tests {
                 link("Bad", "javascript:alert(1)"),
             ],
             body: None,
-            created_at: DateTime::<Utc>::UNIX_EPOCH,
-            updated_at: DateTime::<Utc>::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
+            updated_at: Timestamp::UNIX_EPOCH,
         };
         let out = c.restorable();
         assert_eq!(out.website, None);
@@ -894,7 +894,7 @@ mod tests {
             industry: None,
             website: None,
             description: None,
-            updated_at: DateTime::<Utc>::UNIX_EPOCH,
+            updated_at: Timestamp::UNIX_EPOCH,
         })
         .expect("json");
         let mut keys: Vec<_> = json.as_object().expect("object").keys().cloned().collect();
@@ -923,7 +923,7 @@ mod tests {
             industry: None,
             website: None,
             description: None,
-            updated_at: DateTime::<Utc>::UNIX_EPOCH,
+            updated_at: Timestamp::UNIX_EPOCH,
         }
     }
 

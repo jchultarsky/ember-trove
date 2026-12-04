@@ -267,6 +267,7 @@ pub fn change_details(entry: &ActivityEntry) -> Vec<DetailBlock> {
 mod tests {
     use super::*;
     use common::id::NodeId;
+    use common::when::Timestamp;
 
     fn entry(action: ActivityAction, metadata: serde_json::Value) -> ActivityEntry {
         ActivityEntry {
@@ -275,7 +276,7 @@ mod tests {
             subject_id: "sub".to_string(),
             action,
             metadata,
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
         }
     }
 

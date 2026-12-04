@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     id::WebhookId,
@@ -52,8 +52,8 @@ struct WebhookRow {
     secret: Option<String>,
     events: Vec<String>,
     is_active: bool,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl WebhookRow {
@@ -97,8 +97,8 @@ pub(crate) async fn list_all_for_backup<'e, E: sqlx::PgExecutor<'e>>(
         had_secret: bool,
         events: Vec<String>,
         is_active: bool,
-        created_at: DateTime<Utc>,
-        updated_at: DateTime<Utc>,
+        created_at: Timestamp,
+        updated_at: Timestamp,
     }
     let rows = sqlx::query_as::<_, Row>(
         "SELECT id, owner_id, (secret IS NOT NULL) AS had_secret, events, is_active, \

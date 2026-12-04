@@ -4,7 +4,7 @@
 //! company and the page filters it, and the domain check posts the website
 //! in its body. A query string reaches logs.
 
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     company::{
         Company, CompanyInput, CompanyRef, CompanySummary, CompanyUpdate, SameDomainQuery,
@@ -36,7 +36,7 @@ pub async fn create_company(input: &CompanyInput) -> Result<Company, UiError> {
 pub async fn update_company(
     id: CompanyId,
     input: &CompanyInput,
-    based_on: DateTime<Utc>,
+    based_on: Timestamp,
 ) -> Result<Company, UiError> {
     put_json(
         &format!("/companies/{id}"),

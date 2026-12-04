@@ -1,3 +1,4 @@
+use common::when::Date;
 use common::{
     id::{NodeId, TaskId},
     task::{
@@ -102,13 +103,11 @@ pub async fn reorder_tasks(entries: &[(TaskId, i32)]) -> Result<(), UiError> {
 /// The dashboard's cards. `today` is the reader's own day (S12b): a
 /// card's next milestone is read from it, and the server never guesses
 /// one. A date, not typed text, so it may ride in the query string.
-pub async fn fetch_project_dashboard(
-    today: chrono::NaiveDate,
-) -> Result<Vec<ProjectDashboardEntry>, UiError> {
+pub async fn fetch_project_dashboard(today: Date) -> Result<Vec<ProjectDashboardEntry>, UiError> {
     get_json(&format!("/dashboard/projects?today={today}")).await
 }
 
-pub async fn fetch_my_day(date: chrono::NaiveDate) -> Result<Vec<MyDayTask>, UiError> {
+pub async fn fetch_my_day(date: Date) -> Result<Vec<MyDayTask>, UiError> {
     get_json(&format!("/my-day?date={date}")).await
 }
 

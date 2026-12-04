@@ -9,7 +9,6 @@
 //! Nothing typed here travels in a query string: the list is filtered in
 //! the page (`CompanySummary::matches`), and the domain check posts.
 
-use chrono::{DateTime, Utc};
 use common::company::{
     Company, CompanyInput, CompanyRef, CompanySummary, KeyLink, ViewedCompany, domain_key,
     normalize,
@@ -18,6 +17,7 @@ use common::form_draft::{CompanyForm, CompanyFormDraft, FormRecovery};
 use common::id::CompanyId;
 use common::node_link::{is_web_url, with_web_scheme};
 use common::person::ContactPoint;
+use common::when::Timestamp;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_params_map};
 
@@ -314,7 +314,7 @@ pub fn CompanyEditor(
     ready: Option<Signal<bool>>,
     /// Editing: the company's `updated_at` as the page read it.
     #[prop(optional, into)]
-    based_on: Option<Signal<Option<DateTime<Utc>>>>,
+    based_on: Option<Signal<Option<Timestamp>>>,
 ) -> impl IntoView {
     let draft = CompanyDraft::new();
     let baseline = StoredValue::new(CompanyInput::default());
@@ -325,7 +325,7 @@ pub fn CompanyEditor(
     // Save is pressed. Read at Save, it is the page's newest version, and
     // a form filled before a refetch landed would pass the check and
     // write its older values back (review of S10a's page).
-    let read_at = StoredValue::new(None::<DateTime<Utc>>);
+    let read_at = StoredValue::new(None::<Timestamp>);
     let stamp = move || {
         read_at.try_set_value(based_on.and_then(|v| v.try_get_untracked().flatten()));
     };
@@ -1385,7 +1385,7 @@ mod tests {
             industry: Some("Logistics".into()),
             website: Some("https://www.acme.example/x".into()),
             description: None,
-            updated_at: DateTime::<Utc>::UNIX_EPOCH,
+            updated_at: Timestamp::UNIX_EPOCH,
         };
         assert_eq!(card_subtitle(&c), "Logistics \u{b7} acme.example");
         c.industry = None;

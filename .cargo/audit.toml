@@ -24,15 +24,8 @@ ignore = [
   # advisory RUSTSEC-2026-0253 was fixed by upgrading, not ignored:
   # aws-sdk-s3 1.138 → 1.152 moved `lru` 0.16.4 → 0.18.5.
 
-  # NOTE (2026-12-03 security review): RUSTSEC-2026-0543 — `chrono` 0.4.45
-  #   marked unmaintained (no fixed version). Deliberately NOT ignored: chrono
-  #   is a DIRECT dependency (api, common, and sqlx's postgres types), so an
-  #   ignore would break the transitive-only rule above, and the warning
-  #   should stay in every `cargo audit` until it is dealt with. It is not a
-  #   vulnerability, and CI passes (warnings are allowed). The way out is a
-  #   move to `jiff` or `time`, which sqlx 0.8 supports; it touches every
-  #   date in the API, the archive format and the UI, so it is its own
-  #   change. Reviewed again each release.
+  # RUSTSEC-2026-0543 (`chrono` unmaintained, 2026-12-03) is gone, not
+  #   ignored: chrono was replaced by `time` 0.3 (common::when), 2026-12-04.
 
   # ── Unmaintained, no alternative ────────────────────────────────────────────
   #   2026-10-22 (re-reviewed; first added 2026-05-29): RUSTSEC-2024-0436 —

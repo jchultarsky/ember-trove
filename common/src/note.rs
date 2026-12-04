@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -24,16 +24,16 @@ pub struct Note {
     pub color: String,
     /// When the note was written: its place in the chronology (§9.2).
     /// Never moved, by an edit or by anything else.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the row was last written, for any reason (an edit, a colour,
     /// a trip through the trash). Nothing a person reads: "edited" is
     /// [`Self::edited_at`].
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     /// When the note's words were last changed, if they ever were (S6d;
     /// §9.2: "the note shows that it was edited"). Only a change to the
     /// text sets it: not a colour, not a delete and restore.
     #[serde(default)]
-    pub edited_at: Option<DateTime<Utc>>,
+    pub edited_at: Option<Timestamp>,
 }
 
 /// A note as one reader may act on it (S6d): the note, and whether this
@@ -100,11 +100,8 @@ pub struct FeedNote {
 /// test holds the two together; restoring an older archive applies it
 /// here ([`restored_edited_at`]).
 #[must_use]
-pub fn legacy_edited_at(
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
-) -> Option<DateTime<Utc>> {
-    ((updated_at - created_at).num_seconds() > 2).then_some(updated_at)
+pub fn legacy_edited_at(created_at: Timestamp, updated_at: Timestamp) -> Option<Timestamp> {
+    ((updated_at - created_at).whole_seconds() > 2).then_some(updated_at)
 }
 
 /// A restored note's `edited_at`, from what its archive says:
@@ -114,10 +111,10 @@ pub fn legacy_edited_at(
 /// - a date: that date.
 #[must_use]
 pub fn restored_edited_at(
-    archived: Option<Option<DateTime<Utc>>>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
-) -> Option<DateTime<Utc>> {
+    archived: Option<Option<Timestamp>>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+) -> Option<Timestamp> {
     match archived {
         Some(known) => known,
         None => legacy_edited_at(created_at, updated_at),
@@ -343,13 +340,10 @@ fn strip_lone_emphasis(text: &str) -> String {
 #[cfg(test)]
 mod edited_tests {
     use super::*;
-    use chrono::{Duration, TimeZone};
+    use crate::when::Duration;
 
-    fn at(secs: i64, millis: i64) -> DateTime<Utc> {
-        let base = Utc
-            .with_ymd_and_hms(2026, 3, 1, 9, 0, 0)
-            .single()
-            .expect("a date");
+    fn at(secs: i64, millis: i64) -> Timestamp {
+        let base = Timestamp::utc(2026, 3, 1, 9, 0, 0).expect("a date");
         base + Duration::seconds(secs) + Duration::milliseconds(millis)
     }
 

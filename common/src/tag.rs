@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -11,7 +11,7 @@ pub struct Tag {
     pub owner_id: String,
     pub name: String,
     pub color: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Validate)]

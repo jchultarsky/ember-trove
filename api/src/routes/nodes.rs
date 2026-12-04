@@ -6,6 +6,8 @@ use axum::{
     routing::{delete, get, post},
 };
 use bytes::Bytes;
+#[allow(unused_imports)]
+use common::when::{Duration, Strf, Timestamp};
 use common::{
     activity::{ActivityAction, ActivityEntry},
     attachment::Attachment,
@@ -664,14 +666,10 @@ async fn snapshot_body(
 /// Whether an `Edited` activity entry should be logged, or coalesced into
 /// `latest`, the node's last *Edited* entry (same subject, still inside the
 /// coalescing window).
-fn edit_activity_needed(
-    latest: Option<&ActivityEntry>,
-    subject: &str,
-    now: chrono::DateTime<chrono::Utc>,
-) -> bool {
+fn edit_activity_needed(latest: Option<&ActivityEntry>, subject: &str, now: Timestamp) -> bool {
     let Some(e) = latest else { return true };
     e.subject_id != subject
-        || now - e.created_at >= chrono::TimeDelta::minutes(EDIT_ACTIVITY_COALESCE_MINUTES)
+        || now - e.created_at >= Duration::minutes(EDIT_ACTIVITY_COALESCE_MINUTES)
 }
 
 /// History starts at creation (#208): a node created with a project status
@@ -762,7 +760,7 @@ async fn update_node(
             .latest_of(node.id, ActivityAction::Edited)
             .await
         {
-            Ok(latest) => edit_activity_needed(latest.as_ref(), &claims.sub, chrono::Utc::now()),
+            Ok(latest) => edit_activity_needed(latest.as_ref(), &claims.sub, Timestamp::now()),
             Err(e) => {
                 tracing::warn!("latest activity lookup failed (non-fatal): {e}");
                 true
@@ -1566,8 +1564,8 @@ async fn export_node(
             let front_matter = format!(
                 "---\ntitle: \"{}\"\ntype: {node_type}\nstatus: {status}\ntags: {tags_yaml}\ncreated_at: {}\nupdated_at: {}\n---\n\n",
                 node.title.replace('"', "\\\""),
-                node.created_at.format("%Y-%m-%dT%H:%M:%SZ"),
-                node.updated_at.format("%Y-%m-%dT%H:%M:%SZ"),
+                node.created_at.strf("%Y-%m-%dT%H:%M:%SZ"),
+                node.updated_at.strf("%Y-%m-%dT%H:%M:%SZ"),
             );
             let md = format!("{}{}", front_matter, node.body.as_deref().unwrap_or(""));
             let name = export_filename(&node.slug, node.updated_at, "md");
@@ -1764,14 +1762,14 @@ async fn duplicate_node(
 /// bulk ZIP's per-entry names and is already URL-safe; the `updated_at` stamp
 /// keeps successive exports of an edited node from colliding as
 /// `Project (1).md`, `Project (2).md`, … and says which version each file is.
-fn export_filename(slug: &str, updated_at: chrono::DateTime<chrono::Utc>, ext: &str) -> String {
+fn export_filename(slug: &str, updated_at: Timestamp, ext: &str) -> String {
     let stem: String = sanitize_filename(slug).chars().take(120).collect();
     let stem = if stem == "upload" {
         "node".to_string()
     } else {
         stem
     };
-    format!("{stem}-{}.{ext}", updated_at.format("%Y%m%dT%H%M"))
+    format!("{stem}-{}.{ext}", updated_at.strf("%Y%m%dT%H%M"))
 }
 
 /// Strip characters that could inject HTTP headers or break Content-Disposition.
@@ -1793,9 +1791,9 @@ fn sanitize_filename(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{TimeDelta, Utc};
     use common::id::ActivityId;
     use common::node::NodeType;
+    use common::when::Duration;
 
     fn create(node_type: NodeType, body: &str, given: Option<&str>) -> CreateNodeRequest {
         CreateNodeRequest {
@@ -1865,8 +1863,8 @@ mod tests {
             project_state_at: None,
             tags: vec![],
             pinned: false,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
             edge_count: 0,
         };
         assert_eq!(
@@ -1911,7 +1909,7 @@ mod tests {
             subject_id: subject.to_string(),
             action,
             metadata: json!({}),
-            created_at: Utc::now() - TimeDelta::minutes(age_minutes),
+            created_at: Timestamp::now() - Duration::minutes(age_minutes),
         }
     }
 
@@ -1948,7 +1946,7 @@ mod tests {
                     node_id,
                     body: body.clone(),
                     created_by: "someone".to_string(),
-                    created_at: Utc::now(),
+                    created_at: Timestamp::now(),
                 })
                 .collect())
         }
@@ -1976,9 +1974,7 @@ mod tests {
 
     #[test]
     fn export_filename_uses_slug_and_updated_stamp() {
-        let at = chrono::DateTime::parse_from_rfc3339("2026-10-23T19:37:12Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let at = Timestamp::parse("2026-10-23T19:37:12Z").unwrap();
         assert_eq!(
             export_filename("project-plan", at, "md"),
             "project-plan-20261023T1937.md"
@@ -1991,7 +1987,7 @@ mod tests {
 
     #[test]
     fn export_filename_strips_header_breaking_chars_and_falls_back() {
-        let at = Utc::now();
+        let at = Timestamp::now();
         // Defense in depth: slugs are already URL-safe, but nothing that can
         // break Content-Disposition (quotes, CR/LF) may reach the header.
         let name = export_filename("a\"b\r\nc", at, "md");
@@ -2042,7 +2038,7 @@ mod tests {
         };
         assert!(is_history_only(&clear), "clearing is a status change too");
         let precondition = UpdateNodeRequest {
-            expected_updated_at: Some(chrono::Utc::now()),
+            expected_updated_at: Some(Timestamp::now()),
             ..chip.clone()
         };
         assert!(
@@ -2087,24 +2083,24 @@ mod tests {
 
     #[test]
     fn edit_log_needed_when_no_prior_activity() {
-        assert!(edit_activity_needed(None, "sub-a", Utc::now()));
+        assert!(edit_activity_needed(None, "sub-a", Timestamp::now()));
     }
 
     #[test]
     fn edit_log_coalesced_within_window_same_subject() {
         let e = entry(ActivityAction::Edited, "sub-a", 5);
-        assert!(!edit_activity_needed(Some(&e), "sub-a", Utc::now()));
+        assert!(!edit_activity_needed(Some(&e), "sub-a", Timestamp::now()));
     }
 
     #[test]
     fn edit_log_needed_after_window_elapsed() {
         let e = entry(ActivityAction::Edited, "sub-a", 20);
-        assert!(edit_activity_needed(Some(&e), "sub-a", Utc::now()));
+        assert!(edit_activity_needed(Some(&e), "sub-a", Timestamp::now()));
     }
 
     #[test]
     fn edit_log_needed_for_different_subject() {
         let e = entry(ActivityAction::Edited, "sub-b", 5);
-        assert!(edit_activity_needed(Some(&e), "sub-a", Utc::now()));
+        assert!(edit_activity_needed(Some(&e), "sub-a", Timestamp::now()));
     }
 }

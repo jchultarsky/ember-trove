@@ -19,6 +19,7 @@
 //! written, and finds each again by position once the wiki links are
 //! written as HTML. It never scans the rewritten text.)
 
+use crate::when::Timestamp;
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
@@ -487,7 +488,7 @@ pub struct BackupMention {
 pub struct BackupAlias {
     pub old_id: PersonId,
     pub person_id: PersonId,
-    pub merged_at: chrono::DateTime<chrono::Utc>,
+    pub merged_at: Timestamp,
 }
 
 #[cfg(test)]

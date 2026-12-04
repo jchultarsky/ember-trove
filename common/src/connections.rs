@@ -276,7 +276,7 @@ mod tests {
     use super::*;
     use crate::node::NodeStatus;
     use crate::project_state::ProjectState;
-    use chrono::{DateTime, Utc};
+    use crate::when::Timestamp;
     use uuid::Uuid;
 
     fn id(n: u128) -> NodeId {
@@ -318,7 +318,7 @@ mod tests {
             target_title: target_title.to_string(),
             edge_type,
             label: None,
-            created_at: DateTime::<Utc>::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
             source_node,
             target_node,
             may_remove: false,

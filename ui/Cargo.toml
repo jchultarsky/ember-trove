@@ -72,7 +72,8 @@ web-sys = { version = "0.3", features = [
     "NodeList", # modal focus trap (query_selector_all)
 ] }
 js-sys = "0.3"
-chrono = { workspace = true, features = ["wasmbind"] }
+# `wasm-bindgen`: the clock is `Date.now()` in a browser.
+time = { workspace = true, features = ["wasm-bindgen"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 ammonia = "4"
 # uuid needs its `js` feature to use crypto.getRandomValues on WASM

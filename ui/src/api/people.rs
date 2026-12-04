@@ -1,5 +1,6 @@
 //! People and memberships (#147).
 
+use common::when::{Date, Timestamp};
 use common::{
     id::{MembershipId, NodeId, PersonId},
     person::{
@@ -16,8 +17,8 @@ use crate::error::UiError;
 /// The caller's own people whose birthday falls between two days, both
 /// included (S11b). Days only: nothing typed is in the address.
 pub async fn fetch_birthdays(
-    from: chrono::NaiveDate,
-    to: chrono::NaiveDate,
+    from: Date,
+    to: Date,
 ) -> Result<Vec<common::birthday::BirthdayOn>, UiError> {
     get_json(&format!("/people/birthdays?from={from}&to={to}")).await
 }
@@ -83,13 +84,13 @@ pub async fn create_person(input: &PersonInput) -> Result<SavePerson, UiError> {
 /// edited from (S8c). `None` sends no version, as before.
 fn save_body(
     input: &PersonInput,
-    based_on: Option<chrono::DateTime<chrono::Utc>>,
+    based_on: Option<Timestamp>,
 ) -> Result<serde_json::Value, UiError> {
     let mut body = serde_json::to_value(input).map_err(|e| UiError::Parse(e.to_string()))?;
     if let (Some(at), Some(fields)) = (based_on, body.as_object_mut()) {
         fields.insert(
             "expected_updated_at".to_string(),
-            serde_json::Value::String(at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)),
+            serde_json::Value::String(at.rfc3339()),
         );
     }
     Ok(body)
@@ -104,7 +105,7 @@ fn save_body(
 pub async fn update_person(
     id: PersonId,
     input: &PersonInput,
-    based_on: Option<chrono::DateTime<chrono::Utc>>,
+    based_on: Option<Timestamp>,
 ) -> Result<SavePerson, UiError> {
     let url = api_url(&format!("/people/{id}"));
     let body = save_body(input, based_on)?;

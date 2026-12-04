@@ -18,7 +18,7 @@
 //! "company not found".
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     company_account::{
@@ -60,7 +60,7 @@ pub struct AccountRow {
     pub id: CompanyAccountId,
     pub label: String,
     pub key_fingerprint: i32,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 #[async_trait]
@@ -140,7 +140,7 @@ struct Row {
     id: Uuid,
     label: String,
     key_fingerprint: i32,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 impl From<Row> for AccountRow {
@@ -187,8 +187,8 @@ pub(crate) async fn list_all_on(
         label: String,
         number: Vec<u8>,
         key_fingerprint: i32,
-        created_at: DateTime<Utc>,
-        updated_at: DateTime<Utc>,
+        created_at: Timestamp,
+        updated_at: Timestamp,
     }
     let rows = sqlx::query_as::<_, Full>(
         "SELECT id, company_id, owner_id, label, number, key_fingerprint, created_at, updated_at \

@@ -7,9 +7,9 @@
 //! the echo and warning reach assistive tech through `aria-describedby`
 //! instead. Logic lives in `common::task::{due_hint, warn_past_due}`.
 
+use common::when::Date;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use chrono::NaiveDate;
 use common::task::{due_hint, warn_past_due};
 use leptos::prelude::*;
 
@@ -35,7 +35,7 @@ pub fn DueDateField(
     /// The task's saved due date (`None` for a new task). The past-date
     /// warning only fires when the date differs from this.
     #[prop(default = None)]
-    original: Option<NaiveDate>,
+    original: Option<Date>,
     /// Input classes; defaults to [`DUE_INPUT_CLASS`].
     #[prop(optional)]
     input_class: Option<&'static str>,
@@ -48,7 +48,7 @@ pub fn DueDateField(
     let warn_id = format!("due-warn-{id}");
     let described_by = format!("{hint_id} {warn_id}");
     let today = local_today();
-    let parsed = move || value.get().trim().parse::<NaiveDate>().ok();
+    let parsed = move || common::when::parse_date(value.get().trim());
 
     view! {
         <span class=wrapper_class.unwrap_or(WRAPPER_CLASS) data-testid="due-date-field">

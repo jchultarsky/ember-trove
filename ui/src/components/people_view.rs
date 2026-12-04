@@ -13,6 +13,7 @@ use common::person::{
     primary,
 };
 use common::person_carry::{CarriedField, CarryReport, TakenPerson, people_named};
+use common::when::Timestamp;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_params_map};
 
@@ -462,7 +463,7 @@ pub fn PersonEditor(
     /// (S8c). It goes with the save, and the API refuses one made from a
     /// version that is no longer the person's.
     #[prop(optional, into)]
-    based_on: Option<Signal<Option<chrono::DateTime<chrono::Utc>>>>,
+    based_on: Option<Signal<Option<Timestamp>>>,
     /// Editing a saved person: runs once they have been merged with
     /// someone the refusal's notice named (S8c), with the person kept.
     #[prop(optional, into)]
@@ -485,7 +486,7 @@ pub fn PersonEditor(
     // a form put back while the page was still reading the person again
     // (an Undo right after a merge) passed the check and wrote its older
     // values over the change.
-    let read_at = StoredValue::new(None::<chrono::DateTime<chrono::Utc>>);
+    let read_at = StoredValue::new(None::<Timestamp>);
     let stamp = move || {
         read_at.try_set_value(based_on.and_then(|v| v.try_get_untracked().flatten()));
     };

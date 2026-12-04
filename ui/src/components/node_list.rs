@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use common::when::Strf;
 use std::collections::HashSet;
 
 use common::{
@@ -602,7 +604,7 @@ fn NodeCards(
                 let id      = node.id;
                 let nt      = node.node_type.as_str().to_string();
                 let st      = node.status.as_str().to_string();
-                let updated = node.updated_at.format("%b %d, %Y").to_string();
+                let updated = node.updated_at.strf("%b %d, %Y").to_string();
                 let tags    = node.tags.clone();
                 // Snapshot of currently-applied tags for this card (used in picker state).
                 let node_tags_stored = StoredValue::new(node.tags.clone());

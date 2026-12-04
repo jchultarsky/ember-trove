@@ -37,7 +37,7 @@
 //! other in a ring.
 
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use common::when::{Date, TimeOfDay, Timestamp};
 use common::{
     EmberTroveError,
     event::{
@@ -111,12 +111,8 @@ pub trait EventRepo: Send + Sync {
     /// events on no node, and the events on nodes they own or were
     /// given. Never another account's private events, and not widened
     /// for an admin.
-    async fn list(
-        &self,
-        subject: &str,
-        from: NaiveDate,
-        to: NaiveDate,
-    ) -> Result<EventList, EmberTroveError>;
+    async fn list(&self, subject: &str, from: Date, to: Date)
+    -> Result<EventList, EmberTroveError>;
     /// A node's events, for a reader the route has let view the node.
     /// The newest [`LIST_LIMIT`] by day when there are more. `edits_all`
     /// is an admin: every event of the node is theirs to change.
@@ -137,7 +133,7 @@ pub trait EventRepo: Send + Sync {
     async fn next_milestones(
         &self,
         nodes: &[NodeId],
-        from: NaiveDate,
+        from: Date,
     ) -> Result<Vec<(NodeId, NextMilestone)>, EmberTroveError>;
     /// Store a new event, made by `owner`. The route has checked the
     /// node. NotFound when the node went meanwhile.
@@ -150,7 +146,7 @@ pub trait EventRepo: Send + Sync {
         id: EventId,
         seen: Seen<'_>,
         input: &EventInput,
-        expected: DateTime<Utc>,
+        expected: Timestamp,
     ) -> Result<Event, EmberTroveError>;
     /// Delete an event if it is still as the rights check saw it.
     /// NotFound otherwise.
@@ -224,7 +220,7 @@ async fn people_on(
 pub(crate) async fn list_all_people_on(
     conn: &mut PgConnection,
 ) -> Result<Vec<EventPersonRecord>, EmberTroveError> {
-    let rows: Vec<(Uuid, Uuid, String, DateTime<Utc>)> = sqlx::query_as(
+    let rows: Vec<(Uuid, Uuid, String, Timestamp)> = sqlx::query_as(
         "SELECT event_id, person_id, owner_id, created_at FROM event_people          ORDER BY created_at, event_id, person_id",
     )
     .fetch_all(conn)
@@ -299,12 +295,12 @@ struct Row {
     owner_id: String,
     node_id: Option<Uuid>,
     title: String,
-    on_day: NaiveDate,
-    at_time: Option<NaiveTime>,
+    on_day: Date,
+    at_time: Option<TimeOfDay>,
     label: Option<String>,
     body: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl From<Row> for Event {
@@ -495,8 +491,8 @@ impl EventRepo for PgEventRepo {
     async fn list(
         &self,
         subject: &str,
-        from: NaiveDate,
-        to: NaiveDate,
+        from: Date,
+        to: Date,
     ) -> Result<EventList, EmberTroveError> {
         // SECURITY: the subject is a person. A private event is matched
         // by its owner; one on a node by `owned_or_granted`, which has
@@ -594,13 +590,13 @@ impl EventRepo for PgEventRepo {
     async fn next_milestones(
         &self,
         nodes: &[NodeId],
-        from: NaiveDate,
+        from: Date,
     ) -> Result<Vec<(NodeId, NextMilestone)>, EmberTroveError> {
         if nodes.is_empty() {
             return Ok(Vec::new());
         }
         let ids: Vec<Uuid> = nodes.iter().map(|n| n.0).collect();
-        let rows: Vec<(Uuid, String, NaiveDate, Option<NaiveTime>)> = sqlx::query_as(&format!(
+        let rows: Vec<(Uuid, String, Date, Option<TimeOfDay>)> = sqlx::query_as(&format!(
             "SELECT DISTINCT ON (e.node_id) e.node_id, e.title, e.on_day, e.at_time \
              FROM events e \
              WHERE e.node_id = ANY($1) AND e.on_day >= $2 AND {milestone} \
@@ -641,7 +637,7 @@ impl EventRepo for PgEventRepo {
         id: EventId,
         seen: Seen<'_>,
         input: &EventInput,
-        expected: DateTime<Utc>,
+        expected: Timestamp,
     ) -> Result<Event, EmberTroveError> {
         let mut tx = self.pool.begin().await.map_err(internal("update event"))?;
         // The node first, then the event: the order the account purge

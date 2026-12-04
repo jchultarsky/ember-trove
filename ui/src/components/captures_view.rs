@@ -28,6 +28,7 @@
 //!   `d`              delete it (Undo in the toast)
 //!   `Escape`         drop the focus ring
 
+use common::when::Timestamp;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -382,7 +383,7 @@ fn CaptureRow(
     });
     let is_focused = move || keys.focused.get() == Some(id);
     let when = crate::components::format_helpers::format_timestamp(&capture.created_at);
-    let age = CaptureAge::between(capture.created_at, chrono::Utc::now());
+    let age = CaptureAge::between(capture.created_at, Timestamp::now());
     let age_title = format!("{} \u{00b7} {when}", age.describe());
 
     // ✕ and Escape: the reworded text and the picked paper both go.
