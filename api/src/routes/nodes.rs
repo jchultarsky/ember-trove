@@ -49,11 +49,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list_nodes).post(create_node))
         .route("/titles", get(list_titles))
-        .route("/lookup", get(lookup_titles).post(lookup_titles_posted))
-        .route(
-            "/resolve-titles",
-            get(resolve_titles).post(resolve_titles_posted),
-        )
+        .route("/lookup", post(lookup_titles))
+        .route("/resolve-titles", post(resolve_titles))
         .route("/project-statuses", get(project_statuses))
         .route("/deletion-preview", get(deletion_preview))
         .route("/slug/{slug}", get(get_node_by_slug))
@@ -331,26 +328,17 @@ async fn list_titles(
 
 // ── Title lookup (node pickers) ──────────────────────────────────────────────
 
-/// Upper bounds for `GET /nodes/lookup`: a picker shows a handful of rows,
+/// Upper bounds for `POST /nodes/lookup`: a picker shows a handful of rows,
 /// and the query is a title fragment, not a document.
 const LOOKUP_DEFAULT_LIMIT: u32 = 8;
 const LOOKUP_MAX_LIMIT: u32 = 20;
 const LOOKUP_MAX_QUERY_CHARS: usize = 200;
 
-/// `GET /nodes/lookup?q=&limit=&node_type=` — title matches for the node pickers.
-/// Same visibility as `/nodes/titles` (own + shared; admins everything).
+/// `POST /nodes/lookup {q, limit, node_type}` — title matches for the node
+/// pickers. Same visibility as `/nodes/titles` (own + shared; admins
+/// everything). The typed text is in the body: a query string reaches the
+/// proxy's error log (2026-12-03).
 async fn lookup_titles(
-    State(state): State<AppState>,
-    Extension(claims): Extension<AuthClaims>,
-    Query(params): Query<NodeLookupParams>,
-) -> Result<Json<Vec<NodeLookupHit>>, ApiError> {
-    lookup_for(&state, &claims, params).await
-}
-
-/// `POST /nodes/lookup {q, limit, node_type}` — the same, with the typed
-/// text in the body: a query string reaches the proxy's error log
-/// (2026-12-03). The GET stays for tabs opened before 3.43.
-async fn lookup_titles_posted(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
     Json(params): Json<NodeLookupParams>,
@@ -391,40 +379,21 @@ const RESOLVE_MAX_TITLES: usize = 100;
 const RESOLVE_MAX_TITLE_CHARS: usize = 300;
 
 #[derive(Debug, serde::Deserialize)]
-struct ResolveTitlesParams {
-    /// A JSON array of titles. A GET (reads aren't write-rate-limited) with
-    /// one parameter avoids splitting titles that contain commas.
-    titles: String,
+struct ResolveTitlesBody {
+    titles: Vec<String>,
 }
 
-/// `GET /nodes/resolve-titles?titles=["A","b"]` → `{ "a": id, "b": id }`
+/// `POST /nodes/resolve-titles {"titles": ["A","b"]}` → `{ "a": id, "b": id }`
 /// (keys lowercased; unmatched titles absent). Lets a node page resolve
 /// just the `[[links]]` its body contains instead of downloading every
-/// title (#134).
+/// title (#134). The titles are in the body: a query string reaches the
+/// proxy's error log (2026-12-03).
 ///
 /// SECURITY: resolves among nodes visible to the CALLER only (their own
 /// first, then ones shared with them) via `find_ids_by_titles`, the same
 /// rule as wiki-link edge sync since v2.31.1 — never another owner's
 /// private node. Bounded: ≤100 titles of ≤300 chars.
 async fn resolve_titles(
-    State(state): State<AppState>,
-    Extension(claims): Extension<AuthClaims>,
-    Query(params): Query<ResolveTitlesParams>,
-) -> Result<Json<std::collections::HashMap<String, NodeId>>, ApiError> {
-    let titles: Vec<String> = serde_json::from_str(&params.titles)
-        .map_err(|_| ApiError::Validation("titles must be a JSON array of strings".to_string()))?;
-    resolve_for(&state, &claims, titles).await
-}
-
-#[derive(Debug, serde::Deserialize)]
-struct ResolveTitlesBody {
-    titles: Vec<String>,
-}
-
-/// `POST /nodes/resolve-titles {"titles": [...]}` — the same, with the
-/// titles in the body: a query string reaches the proxy's error log
-/// (2026-12-03). The GET stays for tabs opened before 3.43.
-async fn resolve_titles_posted(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
     Json(body): Json<ResolveTitlesBody>,

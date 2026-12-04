@@ -129,7 +129,7 @@ test('a loop, a task with itself and a repeat are refused, and the picker offers
   // already waits for, not what would make a loop, not a finished task.
   const offered = async (task: string) =>
     (
-      (await (await request.get(`${deps(task)}/candidates?q=${stamp}`)).json()) as Link[]
+      (await (await request.post(`${deps(task)}/candidates`, { data: { q: String(stamp) } })).json()) as Link[]
     ).map((l) => l.id);
   expect(await offered(c.id)).toEqual([]);
   expect(await offered(a.id)).toEqual([c.id]);
@@ -157,10 +157,10 @@ test('a task the caller cannot see reads like one that does not exist', async ({
   // Reading and changing the hidden task itself: missing, too.
   expect((await request.get(deps(hidden.id))).status()).toBe(404);
   expect((await waitFor(request, hidden.id, task.id)).status()).toBe(404);
-  expect((await request.get(`${deps(hidden.id)}/candidates`)).status()).toBe(404);
+  expect((await request.post(`${deps(hidden.id)}/candidates`, { data: { q: '' } })).status()).toBe(404);
   // It is never offered.
   const offered: Link[] = await (
-    await request.get(`${deps(task.id)}/candidates?q=${stamp}`)
+    await request.post(`${deps(task.id)}/candidates`, { data: { q: String(stamp) } })
   ).json();
   expect(offered).toEqual([]);
 

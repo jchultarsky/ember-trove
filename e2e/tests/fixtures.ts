@@ -150,7 +150,7 @@ export async function tasksOf(request: APIRequestContext, nodeId: string) {
 export async function deleteNodesByPrefix(request: APIRequestContext, prefix: string) {
   for (let round = 0; round < 5; round++) {
     const hits: { id: string; title: string }[] = await (
-      await request.get(`/api/nodes/lookup?q=${encodeURIComponent(prefix.trim())}&limit=20`)
+      await request.post('/api/nodes/lookup', { data: { q: prefix.trim(), limit: 20 } })
     ).json();
     const mine = hits.filter((n) => n.title.startsWith(prefix));
     if (mine.length === 0) break;

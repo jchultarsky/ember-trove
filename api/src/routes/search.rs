@@ -1,4 +1,4 @@
-use axum::{Extension, Json, Router, extract::State, routing::get};
+use axum::{Extension, Json, Router, extract::State, routing::post};
 use common::{
     auth::AuthClaims,
     search::{SearchQuery, SearchResponse},
@@ -8,23 +8,14 @@ use crate::{auth::permissions::subject_scope, error::ApiError, state::AppState};
 
 pub fn router() -> Router<AppState> {
     // POST carries the typed text in a body: a query string reaches the
-    // proxy's error log and the browser's history (2026-12-03). The GET
-    // stays for tabs opened before 3.43.
-    Router::new().route("/", get(search).post(search_posted))
-}
-
-async fn search_posted(
-    State(state): State<AppState>,
-    Extension(claims): Extension<AuthClaims>,
-    Json(query): Json<SearchQuery>,
-) -> Result<Json<SearchResponse>, ApiError> {
-    run(&state, &claims, &query).await
+    // proxy's error log and the browser's history (2026-12-03).
+    Router::new().route("/", post(search))
 }
 
 async fn search(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
-    axum::extract::Query(query): axum::extract::Query<SearchQuery>,
+    Json(query): Json<SearchQuery>,
 ) -> Result<Json<SearchResponse>, ApiError> {
     run(&state, &claims, &query).await
 }
