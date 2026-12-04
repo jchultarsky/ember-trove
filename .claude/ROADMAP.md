@@ -19,6 +19,7 @@ Keep it current as part of each change (see `POLICY.md` §10).
   `.claude/rules/leptos.md`.
 - **Automatic backups kept: a setting** (2026-12-04, owner request): Admin → Backup,
   1 to 100 or the default 10; applied by the next automatic backup.
+- **v3.42.5 shipped: the data key is wiped from memory once the cipher holds it** (PR #396).
 - **v3.42.4 shipped: chrono replaced by `time`** (PR #395). The 2026-12-03 review list is done.
 - **chrono replaced by `time`** (RUSTSEC-2026-0543): `common::when` holds `Timestamp`,
   `TimeOfDay` and the date helpers; the wire format is chrono's, held by its tests.

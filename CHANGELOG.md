@@ -16,6 +16,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   nothing and fails (a red run and an email), rather than guess.
   `GET`/`PUT /api/admin/backups/settings`, admin only; migration 066.
 
+## [3.42.5] - 2026-12-04
+
+### Security
+- The data key (`DATA_KEY`) is decoded straight into a buffer that is
+  wiped once the cipher holds it, and the text read from the
+  environment is wiped too, so no copy of the key is left in freed
+  memory (from the 2026-12-03 security review). `zeroize`, already in
+  the tree, is now a direct dependency.
+
 ## [3.42.4] - 2026-12-04
 
 ### Security
