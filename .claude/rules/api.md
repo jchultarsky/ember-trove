@@ -1317,8 +1317,18 @@ cargo check && cargo clippy -- -D warnings
   refused). It needs a shell on the server, never a sign-in: don't add an
   HTTP route or token for it.
 - It records `common::backup::AUTOMATIC_ACTOR` as `created_by`, and then
-  `backup::prune_automatic` keeps the newest `AUTOMATIC_KEPT` (10)
-  automatic backups. An admin's backups are never pruned. Deleting a backup
+  `backup::prune_automatic` keeps the newest N automatic backups: the
+  number an admin chose (`backup_settings`, migration 066; 1 to 100), or
+  `AUTOMATIC_KEPT` (10). An admin's backups are never pruned.
+  - **The number is read by the command, and only there.** Saving it
+    (`PUT /admin/backups/settings`, admin only) deletes nothing: a typo
+    must not cost backups on the spot. A failed read of it prunes
+    nothing and fails the run: a guess could delete backups an admin
+    chose to keep. A stored value out of range reads as no choice
+    (`BackupSettings::from_stored`).
+  - It is the installation's setting, not account data: not in an
+    archive, not changed by a restore, not in the purge.
+- Deleting a backup
   goes through `backup::delete_backup` (archive, then row), shared with the
   Delete route.
 - It runs through `deploy/app-backup.sh` (public-log-safe output, full
