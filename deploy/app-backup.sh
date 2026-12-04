@@ -5,7 +5,8 @@
 #
 # Runs the API's own command (`ember-trove-api backup create`) inside the
 # running container: the same backup as Admin → Backup → Create, listed with
-# an Automatic badge, newest 10 automatic backups kept. Called over SSH by
+# an Automatic badge, newest 10 automatic backups kept (or the number chosen
+# on Admin → Backup). Called over SSH by
 # the release workflow after each deploy and by the Daily Backup workflow.
 #
 # Callers' logs can be public (the repo is public), so this prints only the

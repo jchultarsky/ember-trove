@@ -36,6 +36,13 @@ pub trait BackupRepo: Send + Sync {
 
     /// Delete a backup job record.
     async fn delete(&self, id: Uuid) -> Result<(), EmberTroveError>;
+
+    /// The number of automatic backups an admin chose to keep, as stored
+    /// (`None`: no choice). Read through `BackupSettings::from_stored`.
+    async fn automatic_kept(&self) -> Result<Option<i32>, EmberTroveError>;
+
+    /// Store the choice, or remove it (`None`: back to the default).
+    async fn set_automatic_kept(&self, kept: Option<u16>) -> Result<(), EmberTroveError>;
 }
 
 // ── PgBackupRepo ───────────────────────────────────────────────────────────────
@@ -198,5 +205,35 @@ impl BackupRepo for PgBackupRepo {
             )));
         }
         Ok(())
+    }
+
+    async fn automatic_kept(&self) -> Result<Option<i32>, EmberTroveError> {
+        sqlx::query_scalar("SELECT automatic_kept FROM backup_settings")
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| EmberTroveError::Internal(format!("read backup settings: {e}")))
+    }
+
+    async fn set_automatic_kept(&self, kept: Option<u16>) -> Result<(), EmberTroveError> {
+        let result = match kept {
+            Some(n) => {
+                sqlx::query(
+                    "INSERT INTO backup_settings (automatic_kept) VALUES ($1)
+                     ON CONFLICT (only_row)
+                     DO UPDATE SET automatic_kept = EXCLUDED.automatic_kept, updated_at = now()",
+                )
+                .bind(i32::from(n))
+                .execute(&self.pool)
+                .await
+            }
+            None => {
+                sqlx::query("DELETE FROM backup_settings")
+                    .execute(&self.pool)
+                    .await
+            }
+        };
+        result
+            .map(|_| ())
+            .map_err(|e| EmberTroveError::Internal(format!("write backup settings: {e}")))
     }
 }

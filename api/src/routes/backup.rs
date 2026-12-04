@@ -34,6 +34,7 @@ use crate::{auth::permissions::require_admin, backup as svc, error::ApiError, st
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list_backups).post(create_backup_handler))
+        .route("/settings", get(get_settings).put(put_settings))
         .route("/{id}", delete(delete_backup_handler))
         .route("/{id}/download", get(download_backup_handler))
         .route("/{id}/preview", get(preview_restore_handler))
@@ -51,6 +52,43 @@ async fn list_backups(
     // the whole system, not just the backups they personally created.
     let jobs = state.backup.list_all().await.map_err(ApiError::from)?;
     Ok(Json(jobs))
+}
+
+/// How many automatic backups are kept (an admin's own are never counted).
+async fn get_settings(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+) -> Result<Json<common::backup::BackupSettings>, ApiError> {
+    require_admin(&claims)?;
+    let stored = state
+        .backup
+        .automatic_kept()
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(common::backup::BackupSettings::from_stored(stored)))
+}
+
+/// Choose how many automatic backups are kept, or go back to the default
+/// (`null`). Nothing is deleted here: the next automatic backup applies
+/// the number (`ember-trove-api backup create`).
+async fn put_settings(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Json(input): Json<common::backup::BackupSettingsInput>,
+) -> Result<Json<common::backup::BackupSettings>, ApiError> {
+    require_admin(&claims)?;
+    let kept = input.checked().map_err(ApiError::Validation)?;
+    state
+        .backup
+        .set_automatic_kept(kept)
+        .await
+        .map_err(ApiError::from)?;
+    let stored = state
+        .backup
+        .automatic_kept()
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(common::backup::BackupSettings::from_stored(stored)))
 }
 
 async fn create_backup_handler(

@@ -217,7 +217,8 @@ jobs:
       # An app backup after every deploy, in the format the new version
       # restores (2026-11-02). deploy/app-backup.sh runs the API's own
       # command, as the admin's Backup button would, and keeps the newest 10
-      # automatic backups (an admin's are never deleted). The Daily Backup
+      # automatic backups, or the number chosen on Admin → Backup (an
+      # admin's are never deleted). The Daily Backup
       # workflow calls the same script. Its own step, so a failed backup
       # shows as such and not as a failed deploy.
       #

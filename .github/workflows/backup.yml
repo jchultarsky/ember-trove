@@ -8,7 +8,8 @@
 #
 # deploy/app-backup.sh (on the host, updated by each deploy) makes the same
 # backup as Admin → Backup → Create and keeps the newest 10 automatic
-# backups, the after-deploy ones included: about ten days of history. This
+# backups (or the number chosen on Admin → Backup), the after-deploy ones
+# included: about ten days of history at the default. This
 # log is public, so the script echoes only the backup id and counts.
 #
 # GitHub disables scheduled workflows after 60 days without a commit to the

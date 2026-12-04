@@ -500,6 +500,75 @@ pub const AUTOMATIC_ACTOR: &str = "automatic";
 /// removes it, so the automatic ones must not pile up.
 pub const AUTOMATIC_KEPT: usize = 10;
 
+/// The fewest automatic backups an admin may choose to keep: at least the
+/// newest one always stays.
+pub const AUTOMATIC_KEPT_MIN: u16 = 1;
+/// The most: a bound on disk use, not a quota (an admin's own backups are
+/// never counted or deleted).
+pub const AUTOMATIC_KEPT_MAX: u16 = 100;
+
+/// How many automatic backups this installation keeps (Admin → Backup).
+/// Optional: until an admin chooses, it is [`AUTOMATIC_KEPT`]. The choice
+/// is applied by the next automatic backup, never at the moment it is
+/// saved, so a slip of the keyboard deletes nothing on the spot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct BackupSettings {
+    /// The number kept: the admin's choice, or the default.
+    pub automatic_kept: u16,
+    /// Whether an admin chose it (`false`: the default is in force).
+    pub chosen: bool,
+    /// The default, so the page can say what "not chosen" means.
+    pub default_kept: u16,
+}
+
+/// A change to [`BackupSettings`]: a number, or `null` to go back to the
+/// default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct BackupSettingsInput {
+    pub automatic_kept: Option<u16>,
+}
+
+/// The default as a `u16`. `AUTOMATIC_KEPT` is 10: the cast can't truncate.
+#[allow(clippy::cast_possible_truncation)]
+const DEFAULT_KEPT: u16 = AUTOMATIC_KEPT as u16;
+
+impl BackupSettings {
+    /// The settings from what is stored: `None` (no choice) or the stored
+    /// number. A stored number outside the range (only a hand-edited
+    /// database holds one) reads as no choice, so a bad row never deletes
+    /// more than the default would.
+    #[must_use]
+    pub fn from_stored(stored: Option<i32>) -> Self {
+        let chosen = stored
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|n| (AUTOMATIC_KEPT_MIN..=AUTOMATIC_KEPT_MAX).contains(n));
+        Self {
+            automatic_kept: chosen.unwrap_or(DEFAULT_KEPT),
+            chosen: chosen.is_some(),
+            default_kept: DEFAULT_KEPT,
+        }
+    }
+
+    /// How many to keep, as the pruning reads it.
+    #[must_use]
+    pub fn kept(&self) -> usize {
+        usize::from(self.automatic_kept)
+    }
+}
+
+impl BackupSettingsInput {
+    /// The number to store (`None`: back to the default), or why not. The
+    /// message names the range, never anything else.
+    pub fn checked(&self) -> Result<Option<u16>, String> {
+        match self.automatic_kept {
+            Some(n) if !(AUTOMATIC_KEPT_MIN..=AUTOMATIC_KEPT_MAX).contains(&n) => Err(format!(
+                "keep between {AUTOMATIC_KEPT_MIN} and {AUTOMATIC_KEPT_MAX} automatic backups"
+            )),
+            other => Ok(other),
+        }
+    }
+}
+
 impl BackupJob {
     /// Made by the server, not by an admin.
     pub fn is_automatic(&self) -> bool {
@@ -1565,6 +1634,32 @@ mod tests {
         let jobs: Vec<BackupJob> = (0..10).map(|m| job(AUTOMATIC_ACTOR, m)).collect();
         assert!(automatic_to_prune(&jobs, AUTOMATIC_KEPT).is_empty());
         assert!(automatic_to_prune(&[], AUTOMATIC_KEPT).is_empty());
+    }
+
+    #[test]
+    fn the_number_kept_is_the_admins_choice_within_its_range_or_the_default() {
+        let none = BackupSettings::from_stored(None);
+        assert_eq!((none.automatic_kept, none.chosen), (10, false));
+        assert_eq!(none.kept(), AUTOMATIC_KEPT);
+        let three = BackupSettings::from_stored(Some(3));
+        assert_eq!(
+            (three.kept(), three.chosen, three.default_kept),
+            (3, true, 10)
+        );
+        // A row no route could write reads as no choice: never fewer kept.
+        for bad in [0, -1, 101, i32::MAX, i32::MIN] {
+            assert_eq!(BackupSettings::from_stored(Some(bad)), none, "{bad}");
+        }
+        let input = |n| BackupSettingsInput { automatic_kept: n };
+        assert_eq!(input(None).checked(), Ok(None));
+        assert_eq!(input(Some(1)).checked(), Ok(Some(1)));
+        assert_eq!(input(Some(100)).checked(), Ok(Some(100)));
+        for bad in [0, 101, u16::MAX] {
+            assert_eq!(
+                input(Some(bad)).checked(),
+                Err("keep between 1 and 100 automatic backups".to_string())
+            );
+        }
     }
 
     #[test]
