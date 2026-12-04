@@ -17,6 +17,7 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **v3.43.0 shipped: how many automatic backups are kept is a setting** (PR #397; migration 066).
 - **Automatic backups kept: a setting** (2026-12-04, owner request): Admin → Backup,
   1 to 100 or the default 10; applied by the next automatic backup.
 - **v3.42.5 shipped: the data key is wiped from memory once the cipher holds it** (PR #396).
