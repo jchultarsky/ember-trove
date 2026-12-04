@@ -6,6 +6,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Tooling
+- CI's macOS job runs on pushes to `develop` only, not `main`. A release
+  pushes both at once; the two macOS jobs queued together, one was
+  cancelled before a runner took it, and a cancelled job turns the run
+  red even with `continue-on-error`. Main's tree after a release is
+  develop's, so nothing goes unchecked.
+
 ## [3.42.5] - 2026-12-04
 
 ### Security
