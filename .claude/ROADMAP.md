@@ -19,6 +19,9 @@ Keep it current as part of each change (see `POLICY.md` §10).
   `.claude/rules/leptos.md`.
 - **chrono replaced by `time`** (RUSTSEC-2026-0543): `common::when` holds `Timestamp`,
   `TimeOfDay` and the date helpers; the wire format is chrono's, held by its tests.
+- **Old typed-text GETs removed** (2026-12-04): the six searches are
+  POST only; `GET /people` refuses a `q`. The e2e fixtures post too.
+- **v3.42.3 shipped: the GET forms of the six searches are gone** (PR #394): typed text is read from a POST body only.
 - **v3.42.2 shipped: typed text in bodies** (PR #393; from the 2026-12-03 review): the six reads
   that took typed text in a query string have POST twins, and the app
   uses them. **Next release:** remove the old GETs (`GET /search`,

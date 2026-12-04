@@ -32,7 +32,7 @@ pub fn node_note_router() -> Router<AppState> {
 pub fn note_router() -> Router<AppState> {
     Router::new()
         .route("/", post(create_note_on_node))
-        .route("/feed", get(note_feed).post(note_feed_posted))
+        .route("/feed", post(note_feed))
         .route("/{note_id}", patch(update_note).delete(delete_note))
         .route("/{note_id}/restore", post(restore_note))
 }
@@ -184,21 +184,11 @@ async fn restore_note(
     Ok(Json(saved(&state, &claims, note).await?))
 }
 
-/// GET /notes/feed — notes with node titles, filtered + sorted per query params
-/// (node_id, from, to, q, sort). Admins see all owners' notes. Kept for
-/// tabs opened before 3.43; the app now posts.
+/// POST /notes/feed — notes with node titles, filtered and sorted
+/// (node_id, from, to, q, sort). Admins see all owners' notes. The filter
+/// (and its typed text) is in the body: a query string reaches the
+/// proxy's error log and the browser's history (2026-12-03).
 async fn note_feed(
-    State(state): State<AppState>,
-    Extension(claims): Extension<AuthClaims>,
-    axum::extract::Query(params): axum::extract::Query<NoteFeedParams>,
-) -> Result<Json<Vec<FeedNote>>, ApiError> {
-    feed_for(&state, &claims, params).await
-}
-
-/// POST /notes/feed — the same feed, with the filter (and its typed text)
-/// in the body: a query string reaches the proxy's error log and the
-/// browser's history (2026-12-03).
-async fn note_feed_posted(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
     Json(params): Json<NoteFeedParams>,

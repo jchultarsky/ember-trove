@@ -16,6 +16,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   unaffected. `time` holds years -9999 to 9999 only: a request with a
   date beyond that is now refused as malformed instead of stored.
 
+## [3.42.3] - 2026-12-04
+
+### Security
+- The old GET forms of the six searches are gone: `GET /search`,
+  `/nodes/lookup`, `/nodes/resolve-titles`, `/notes/feed` and
+  `…/dependencies/candidates` answer 405, and `GET /people` refuses a `q`
+  (422) rather than answer a stale tab's search with everyone. Nothing
+  reads typed text from a query string any more. The app has used the
+  POSTs since 3.42.2; a tab still open from before then is told to reload.
+
 ## [3.42.2] - 2026-12-03
 
 ### Security

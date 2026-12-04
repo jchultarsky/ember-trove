@@ -12,7 +12,7 @@ type Member = { id: string; person_id: string; display_name: string; role: strin
 const OTHER_SUBJECT = 'e2e-other-user';
 
 async function wipePeople(request: APIRequestContext, stamp: string) {
-  const people: Person[] = await (await request.get(`/api/people?q=${encodeURIComponent(stamp)}`)).json();
+  const people: Person[] = await (await request.post('/api/people/search', { data: { q: String(stamp), limit: 100 } })).json();
   for (const p of people) await request.delete(`/api/people/${p.id}`);
 }
 
@@ -67,7 +67,7 @@ test('the registry: one editor for new and edit, and an address is one person’
     await expect(address).toHaveAttribute('aria-invalid', 'false');
     await address.fill(email);
     await expect(address).toHaveAttribute('aria-invalid', 'true');
-    const made: Person[] = await (await request.get(`/api/people?q=${stamp}`)).json();
+    const made: Person[] = await (await request.post('/api/people/search', { data: { q: String(stamp), limit: 100 } })).json();
     expect(made.map((p) => p.display_name)).toEqual([originalName]);
     // The old override is ignored, whatever the address's case.
     const forced = await request.post('/api/people?confirm=true', {
@@ -171,7 +171,7 @@ test('the registry: one editor for new and edit, and an address is one person’
     await expect(page).toHaveURL(new RegExp(`/people/${original.id}$`));
     await expect(editor(page)).toHaveCount(0);
     await expect(page.getByTestId('person-card').getByRole('heading', { name: originalName })).toBeVisible();
-    const mine: Person[] = await (await request.get(`/api/people?q=${encodeURIComponent(own)}`)).json();
+    const mine: Person[] = await (await request.post('/api/people/search', { data: { q: own, limit: 100 } })).json();
     expect(mine[0].emails.map((e) => e.value)).toEqual([own]);
     // What was typed was not lost by opening them: back on the first
     // person the dialog reopens with it (#170), and Discard ends it.
@@ -604,7 +604,7 @@ test('contact labels suggest common values; a custom label saves as typed (#183)
     await dlg.getByRole('button', { name: 'Save' }).click();
     await expect(dlg).toHaveCount(0);
     const [saved]: { phones: { label: string }[]; emails: { label: string }[] }[] =
-      await (await request.get(`/api/people?q=${encodeURIComponent(stamp)}`)).json();
+      await (await request.post('/api/people/search', { data: { q: String(stamp), limit: 100 } })).json();
     expect(saved.phones.map((p) => p.label)).toEqual(['office']);
     expect(saved.emails.map((e) => e.label)).toEqual(['Work']);
   } finally {

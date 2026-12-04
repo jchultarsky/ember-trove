@@ -2917,7 +2917,7 @@ async fn tags_list_route_registered() {
 }
 #[tokio::test]
 async fn search_route_registered() {
-    assert_route_registered("GET", "/search").await;
+    assert_route_registered("POST", "/search").await;
 }
 #[tokio::test]
 async fn graph_route_registered() {
@@ -4318,20 +4318,13 @@ async fn the_note_reads_ask_as_the_caller() {
         sub: "the-admin".to_string(),
         ..admin_claims()
     };
-    let (status, body) = get(admin.clone(), notes_of(AZ_FOREIGN_NODE)).await;
+    let (status, body) = get(admin, notes_of(AZ_FOREIGN_NODE)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body[0]["body"], "reader=the-admin admin=true");
 
     // The feed: an admin's list has no owner scope, and its flags are
     // still read for the admin's own subject, never for "nobody".
-    let (status, body) = get(admin, "/notes/feed".to_string()).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body[0]["body"], "scope=all reader=the-admin admin=true");
-    let (_, body) = get(fake_claims(), "/notes/feed".to_string()).await;
-    assert_eq!(
-        body[0]["body"],
-        "scope=test-sub reader=test-sub admin=false"
-    );
+    // The feed: `the_posted_notes_feed_keeps_the_callers_scope`.
 }
 
 /// SECURITY: a tag is its owner's. Attaching someone else's by id and
@@ -4578,10 +4571,10 @@ async fn a_foreign_thing_reads_exactly_like_a_missing_one() {
         (
             "/tasks",
             tasks::task_router,
-            "GET",
+            "POST",
             format!("/tasks/{}/dependencies/candidates", id(AZ_FOREIGN_TASK)),
             format!("/tasks/{}/dependencies/candidates", id(AZ_MISSING)),
-            none(),
+            serde_json::json!({ "q": "" }),
         ),
         (
             "/tasks",
@@ -4762,9 +4755,9 @@ async fn a_viewer_is_still_told_no_rather_than_not_found() {
         (
             "/tasks",
             tasks::task_router,
-            "GET",
+            "POST",
             format!("/tasks/{}/dependencies/candidates", id(AZ_VIEW_TASK)),
-            none(),
+            serde_json::json!({ "q": "" }),
         ),
         (
             "/nodes",
@@ -4830,62 +4823,6 @@ async fn standalone_permission_delete_applies_the_same_checks() {
     // Canonical-owner backstop (the standalone route used to skip it).
     assert_eq!(delete(AZ_PERM_CREATOR).await, StatusCode::FORBIDDEN);
     assert_eq!(delete(AZ_PERM_GUEST).await, StatusCode::NO_CONTENT);
-}
-
-// ── GET /nodes/lookup (node pickers, #126 follow-up) ─────────────────────────
-
-async fn lookup(claims: common::auth::AuthClaims, query: &str) -> (StatusCode, serde_json::Value) {
-    let resp = Router::new()
-        .nest("/nodes", crate::routes::nodes::router())
-        .layer(axum::Extension(claims))
-        .with_state(test_state())
-        .oneshot(
-            Request::get(format!("/nodes/lookup?{query}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let status = resp.status();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    (
-        status,
-        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
-    )
-}
-
-#[tokio::test]
-async fn node_lookup_scopes_to_the_caller_and_clamps_the_limit() {
-    let (status, json) = lookup(fake_claims(), "q=Phy").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        json[0]["title"], "test-sub|Phy|8",
-        "caller's scope, default 8"
-    );
-    let (_, json) = lookup(fake_claims(), "q=Phy&limit=500").await;
-    assert_eq!(json[0]["title"], "test-sub|Phy|20", "limit clamped");
-    let (_, json) = lookup(admin_claims(), "q=Phy").await;
-    assert_eq!(json[0]["title"], "<admin>|Phy|8", "admin: every node");
-}
-
-#[tokio::test]
-async fn node_lookup_passes_a_kind_and_rejects_an_unknown_one() {
-    // #216: the task pickers ask for Projects only.
-    let (status, json) = lookup(fake_claims(), "q=Phy&node_type=project").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(json[0]["node_type"], "project");
-    let (status, _) = lookup(fake_claims(), "q=Phy&node_type=nonsense").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "not a node kind");
-    // #222: Resource merged into Reference; the API no longer knows it.
-    let (status, _) = lookup(fake_claims(), "q=Phy&node_type=resource").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "resource is retired");
-}
-
-#[tokio::test]
-async fn node_lookup_rejects_an_oversized_query() {
-    let long = "a".repeat(201);
-    let (status, _) = lookup(fake_claims(), &format!("q={long}")).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 // ── POST /edges duplicate (#129) ─────────────────────────────────────────────
@@ -5648,59 +5585,6 @@ async fn e2e_subject_header_is_ignored_without_the_bypass_feature() {
     // detail "OIDC not configured" is logged, never sent).
     assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body_json(resp).await["error"], "internal error");
-}
-
-// ── GET /nodes/resolve-titles (#134) ─────────────────────────────────────────
-
-async fn resolve(query: &str) -> (StatusCode, serde_json::Value) {
-    let resp = claims_app("/nodes", crate::routes::nodes::router())
-        .oneshot(
-            Request::get(format!("/nodes/resolve-titles?titles={query}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let status = resp.status();
-    (status, body_json(resp).await)
-}
-
-fn enc(json: &str) -> String {
-    json.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
-#[tokio::test]
-async fn resolve_titles_lowercases_dedupes_and_omits_the_unmatched() {
-    let (status, json) = resolve(&enc(r#"["Plan","plan","  ","Not Visible"]"#)).await;
-    assert_eq!(status, StatusCode::OK);
-    let obj = json.as_object().expect("a map");
-    assert_eq!(obj.len(), 1, "{json}");
-    assert!(obj.contains_key("plan"));
-}
-
-#[tokio::test]
-async fn resolve_titles_validates_its_input() {
-    let (status, _) = resolve(&enc("not json")).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let many = format!(
-        "[{}]",
-        (0..101)
-            .map(|i| format!("\"t{i}\""))
-            .collect::<Vec<_>>()
-            .join(",")
-    );
-    let (status, _) = resolve(&enc(&many)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let long = format!("[\"{}\"]", "a".repeat(301));
-    let (status, _) = resolve(&enc(&long)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let (status, json) = resolve(&enc("[]")).await;
-    assert_eq!((status, json), (StatusCode::OK, serde_json::json!({})));
 }
 
 // ── Project status (#143) ─────────────────────────────────────────────────────
@@ -7731,54 +7615,6 @@ async fn a_nodes_task_list_is_read_for_its_reader() {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_all_seen_as(expected);
-    }
-}
-
-/// `GET …/dependencies/candidates`: for editors of the task, and bound to
-/// the person even for an admin (the stub asserts the subject).
-#[tokio::test]
-async fn the_dependency_picker_is_for_editors_and_is_never_widened() {
-    let candidates = |task: u128, q: &str| format!("{}/candidates?q={q}", dep_uri(task));
-    let get = |claims, uri| dep_request(claims, "GET", uri, serde_json::json!({}));
-    assert_eq!(
-        get(fake_claims(), candidates(AZ_MY_TASK, "re")).await.0,
-        StatusCode::OK
-    );
-    assert_eq!(
-        get(fake_claims(), format!("{}/candidates", dep_uri(AZ_MY_TASK)))
-            .await
-            .0,
-        StatusCode::OK,
-        "no search text lists the nearest tasks"
-    );
-    assert_eq!(
-        get(admin_claims(), candidates(AZ_MY_TASK, "re")).await.0,
-        StatusCode::OK
-    );
-    assert_eq!(
-        get(fake_claims(), candidates(AZ_VIEW_TASK, "re")).await.0,
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        get(fake_claims(), candidates(AZ_FOREIGN_TASK, "re"))
-            .await
-            .0,
-        StatusCode::NOT_FOUND
-    );
-    // Refused from the request alone: too long, or a control character
-    // (a NUL can't be sent to the database, and answered as a 500).
-    let long = "x".repeat(501);
-    for (task, q) in [
-        (AZ_MY_TASK, long.as_str()),
-        (AZ_MY_TASK, "a%00b"),
-        (AZ_FOREIGN_TASK, "a%00b"),
-        (AZ_MISSING, "a%0Ab"),
-    ] {
-        assert_eq!(
-            get(fake_claims(), candidates(task, q)).await.0,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{task:#x}"
-        );
     }
 }
 
@@ -12037,4 +11873,60 @@ async fn the_posted_notes_feed_keeps_the_callers_scope() {
         body[0]["body"],
         "scope=test-sub reader=test-sub admin=false"
     );
+}
+
+/// The old GETs are gone (2026-12-04): a search, lookup or filter is a
+/// POST. A GET answers 405 and never reaches a repo, and `GET /people`
+/// refuses a `q` rather than answering everyone to a stale tab's search.
+#[tokio::test]
+async fn no_typed_text_is_read_from_a_query_string() {
+    let gone = [
+        (
+            "/search",
+            crate::routes::search::router(),
+            "/search?q=x".to_string(),
+        ),
+        (
+            "/nodes",
+            crate::routes::nodes::router(),
+            "/nodes/lookup?q=x".to_string(),
+        ),
+        (
+            "/nodes",
+            crate::routes::nodes::router(),
+            "/nodes/resolve-titles?titles=%5B%22x%22%5D".to_string(),
+        ),
+        (
+            "/notes",
+            crate::routes::notes::note_router(),
+            "/notes/feed?q=x".to_string(),
+        ),
+        (
+            "/tasks",
+            crate::routes::tasks::task_router(),
+            format!(
+                "/tasks/{}/dependencies/candidates?q=x",
+                Uuid::from_u128(AZ_MY_TASK)
+            ),
+        ),
+    ];
+    for (mount, router, uri) in gone {
+        let resp = claims_app(mount, router)
+            .oneshot(Request::get(&uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED, "{uri}");
+    }
+    let (status, _) = people_call("GET", "/people?q=typed-in-a-url", serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        !PEOPLE_LISTED
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, q, _)| q.as_deref() == Some("typed-in-a-url")),
+        "refused before the repo"
+    );
+    let (status, _) = people_call("GET", "/people?limit=5", serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK, "the plain list stays");
 }

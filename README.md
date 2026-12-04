@@ -368,9 +368,9 @@ All routes are nested under `/api`.
 | GET | `/api/nodes/{id}` | Get node by UUID. Also `blocked_by`: how many of its own `depends_on` links lead to a node that is not met (a Project not complete, an Article not Published, an archived Reference), among those the caller can see. And `links_not_shown`: how many of its links lead to a node that neither the caller nor the node's owner can see (0 unless the caller may edit the node) |
 | GET | `/api/nodes/slug/{slug}` | Get node by slug |
 | GET | `/api/nodes/titles` | Every title the caller can see (id, title, slug). For full enumerations only; pickers use `lookup` |
-| GET | `/api/nodes/resolve-titles?titles=[…]` | Resolve wiki-link titles (a JSON array, ≤100) to node ids among nodes the caller can see; keys lowercased |
+| POST | `/api/nodes/resolve-titles` | Body `{titles: […]}`: resolve wiki-link titles (≤100) to node ids among nodes the caller can see; keys lowercased |
 | GET | `/api/nodes/project-statuses` | The caller's own project statuses with counts, most used first (status picker suggestions; owner-only) |
-| GET | `/api/nodes/lookup?q=&limit=&node_type=` | Title lookup for the node pickers: titles containing `q`, exact > prefix > other; own + shared nodes (admins: all); `limit` 1–20, default 8; optional `node_type` keeps one kind (the task pickers ask for `project`) |
+| POST | `/api/nodes/lookup` | Body `{q, limit?, node_type?}`: title lookup for the node pickers: titles containing `q`, exact > prefix > other; own + shared nodes (admins: all); `limit` 1–20, default 8; optional `node_type` keeps one kind (the task pickers ask for `project`) |
 | PUT | `/api/nodes/{id}` | Update node (snapshots version on save). Optional `expected_updated_at`: apply only if the node is still at that version, else **412** and nothing is written (the editor sends it, #161) |
 | DELETE | `/api/nodes/{id}` | Delete node, with its tasks, notes and files (children it contains are kept) |
 | GET | `/api/nodes/deletion-preview?ids=a,b` | What deleting these nodes would destroy: counts of tasks, notes and files, and how many are other accounts'. Only nodes the caller may delete are counted (at most 100 ids). Also `still_used_by`, a warning: how many `references` links from nodes still in use (not archived, not a closed Project) point at them, counting only nodes the caller can see |
@@ -421,7 +421,8 @@ details.
 | GET | `/api/people/company-links` | Every link of the caller's (`person_id`, `company`, `title`) |
 | GET | `/api/people/{id}/companies` | The companies a person is linked to, with their title at each |
 | PUT / DELETE | `/api/people/{id}/companies/{company_id}` | Link them (body `{ title? }`), or set the link's title; unlink. At most 20 companies a person. A person or company of another account is a **404** |
-| GET | `/api/people?q=` | The caller's people; `q` searches name, company (the line, or a linked company's name), email and phone |
+| GET | `/api/people?limit=` | The caller's people (a `q` here is **422**: search with the POST) |
+| POST | `/api/people/search` | Body `{q, limit?}`: the caller's people whose name, company (the line, or a linked company's name), email or phone matches `q` |
 | POST | `/api/people` | Create. An email address that another of the caller's people already lists refuses it: **409** with `matches` (those people: id, name, their spelling of the address). The same address twice on one person is **422**. "The same address" ignores the spaces around it and ASCII case. `?confirm=true` no longer saves anyway. `birthday` is `{ month, day, year? }` or `null`; one that is no day is **422**. A PUT that leaves the key out keeps the stored birthday |
 | GET / PUT / DELETE | `/api/people/{id}` | Read, replace or delete one of the caller's people (deleting removes their memberships). PUT takes an optional `expected_updated_at` (the person's `updated_at` as read): if the person has changed since, **412** and nothing is written. PUT answers the same **409** for an address *added* that another of the caller's people lists; one the person already had never refuses it |
 | GET | `/api/people/{id}/usages` | "Used in": the nodes a person appears on, with their role |
@@ -458,11 +459,7 @@ details.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/search?q=…` | Full-text + fuzzy search across nodes, notes, and tasks |
-| GET | `/api/search?q=…&status=published` | Filter by node status |
-| GET | `/api/search?q=…&tag_ids={uuid,uuid}` | Filter by tags (OR mode) |
-| GET | `/api/search?q=…&tag_ids={uuid,uuid}&and_mode=true` | Filter by tags (AND mode) |
-| GET | `/api/search?q=…&fuzzy=true` | Force fuzzy (trigram) matching |
+| POST | `/api/search` | Body `{q, fuzzy?, node_type?, status?, tag_ids? ("uuid,uuid"), tag_op? ("or"/"and"), sort?, updated_after?, updated_before?, page?, per_page?}`: full-text + fuzzy search across nodes, notes, and tasks. Typed text is never taken in a query string |
 
 ### Search Presets
 
@@ -531,6 +528,7 @@ The caller's own Focus: private to each account, with no admin bypass.
 | POST | `/api/nodes/{id}/notes` | Append a note |
 | PATCH | `/api/notes/{id}` | Edit a note: its author only, while they may still edit its node. The note's date never moves; `edited_at` is set when the words change |
 | DELETE | `/api/notes/{id}` | Delete a note (soft delete — restorable for 30 days) |
+| POST | `/api/notes/feed` | Body `{node_id?, from?, to?, q?, sort?, page?, per_page?}`: the notes feed, filtered and sorted |
 | POST | `/api/notes/{id}/restore` | Un-delete a note (backs the UI's undo toast) |
 | POST | `/api/notes` | A note on the node named in the body (`node_id` required; every note has a node) |
 | GET | `/api/notes/feed` | Global notes feed (all accessible nodes, newest first; `sort=updated` is most recently edited first) |

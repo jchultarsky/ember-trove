@@ -34,7 +34,7 @@ const token = (p: Person, label = p.display_name) => `@[${label}](person:${p.id}
 
 async function wipe(...identities: APIRequestContext[]) {
   for (const who of identities) {
-    const people: Person[] = await (await who.get(`/api/people?q=${MARK}`)).json();
+    const people: Person[] = await (await who.post('/api/people/search', { data: { q: MARK, limit: 100 } })).json();
     for (const p of people) await who.delete(`/api/people/${p.id}`);
     await deleteNodesByPrefix(who, NODE);
   }
@@ -444,7 +444,8 @@ test('someone the node is shared with sees the name and nothing else', async ({
     expect((await notes.json())[0].mentions).toEqual([
       { person_id: ada.id, display_name: ada.display_name, mine: false },
     ]);
-    const feed = await otherRequest.get('/api/notes/feed');
+    const feed = await otherRequest.post('/api/notes/feed', { data: {} });
+    expect(feed.ok()).toBeTruthy();
     for (const answer of [JSON.stringify(body), await notes.text(), await feed.text()]) {
       for (const secret of ['example.com', '4242', 'Secret Co', 'private mention9x']) {
         expect(answer, secret).not.toContain(secret);

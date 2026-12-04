@@ -379,7 +379,7 @@ test.describe('the mixed graph', () => {
   type Named = { id: string; display_name?: string; name?: string; title?: string };
 
   async function wipe(who: APIRequestContext) {
-    const people: Named[] = await (await who.get(`/api/people?q=${encodeURIComponent(MARK)}&limit=500`)).json();
+    const people: Named[] = await (await who.post('/api/people/search', { data: { q: MARK, limit: 500 } })).json();
     for (const p of people) await who.delete(`/api/people/${p.id}`);
     const companies: Named[] = await (await who.get('/api/companies')).json();
     for (const c of companies.filter((c) => c.name?.includes(MARK))) await who.delete(`/api/companies/${c.id}`);

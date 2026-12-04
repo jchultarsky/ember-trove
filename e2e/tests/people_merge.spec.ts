@@ -37,7 +37,7 @@ const token = (p: Person) => `@[${p.display_name}](person:${p.id})`;
 
 async function wipe(...identities: APIRequestContext[]) {
   for (const who of identities) {
-    const people: Person[] = await (await who.get(`/api/people?q=${MARK}`)).json();
+    const people: Person[] = await (await who.post('/api/people/search', { data: { q: MARK, limit: 100 } })).json();
     for (const p of people) await who.delete(`/api/people/${p.id}`);
     await deleteNodesByPrefix(who, NODE);
   }
@@ -286,7 +286,7 @@ test('Data health: people who share an address are merged from the report', asyn
   // The report is served with these three as such a group, read from the
   // registry on every load; the fix runs against the real API.
   await page.route('**/api/data-health', async (route) => {
-    const left: Person[] = await (await request.get(`/api/people?q=${stamp}`)).json();
+    const left: Person[] = await (await request.post('/api/people/search', { data: { q: String(stamp), limit: 100 } })).json();
     const ref = (p: Person) => ({ kind: 'person', id: p.id, label: p.display_name });
     const items = left.length < 2 ? [] : [{ subject: ref(left.find((p) => p.id === ada.id) ?? left[0]),
       related: left.filter((p) => p.id !== ada.id).map(ref), more: 0 }];
