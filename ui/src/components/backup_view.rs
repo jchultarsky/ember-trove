@@ -138,6 +138,8 @@ pub fn BackupView() -> impl IntoView {
                 })}
             </div>
 
+            <crate::components::backup_settings::AutomaticBackups />
+
             // ── Restore preview wizard ────────────────────────────────────────
             {move || restore_preview_job.get().map(|job_id| {
                 view! {
