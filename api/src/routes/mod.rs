@@ -30,7 +30,8 @@ pub mod webhooks;
 
 use axum::http::{Method, StatusCode, header};
 use axum::{Json, Router, extract::State, middleware, routing::get};
-use chrono::Utc;
+use common::when::Timestamp;
+
 use serde_json::{Value, json};
 use std::time::Duration;
 use tower_governor::{
@@ -281,7 +282,7 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
         "status": if db_status == "ok" { "ok" } else { "degraded" },
         "service": "ember-trove-api",
         "version": env!("CARGO_PKG_VERSION"),
-        "timestamp": Utc::now().to_rfc3339(),
+        "timestamp": Timestamp::now().rfc3339(),
         "database": db_status
     }))
 }

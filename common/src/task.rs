@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDate, Utc};
+use crate::when::{Date, Strf, Timestamp};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -115,17 +115,17 @@ pub struct Task {
     pub status: TaskStatus,
     pub priority: TaskPriority,
     /// Non-null when this task is in the user's My Day for that date.
-    pub focus_date: Option<NaiveDate>,
-    pub due_date: Option<NaiveDate>,
+    pub focus_date: Option<Date>,
+    pub due_date: Option<Date>,
     /// Manual ordering within My Day (0 = default, higher = later in list).
     pub sort_order: i32,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     /// When the task became Done (§9.3); cleared when it is reopened.
     /// `None` for every other state, and for a task completed before S5a:
     /// that date was never recorded, and is not made up.
     #[serde(default)]
-    pub completed_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<Timestamp>,
 }
 
 /// Past its due date and still to do. Done and Cancelled are never
@@ -133,14 +133,14 @@ pub struct Task {
 /// written three times in the UI, and one copy read the status only once,
 /// so its badge stayed red after the task was ticked).
 #[must_use]
-pub fn is_overdue(status: &TaskStatus, due: Option<NaiveDate>, today: NaiveDate) -> bool {
+pub fn is_overdue(status: &TaskStatus, due: Option<Date>, today: Date) -> bool {
     !status.is_terminal() && due.is_some_and(|d| d < today)
 }
 
 impl Task {
     /// See [`is_overdue`].
     #[must_use]
-    pub fn is_overdue(&self, today: NaiveDate) -> bool {
+    pub fn is_overdue(&self, today: Date) -> bool {
         is_overdue(&self.status, self.due_date, today)
     }
 
@@ -168,7 +168,7 @@ impl Task {
     /// Project is parked or closed (S6a). A task its person put in today's
     /// list stays there whatever its state or its project's.
     #[must_use]
-    pub fn in_my_day(&self, today: NaiveDate, project: Option<ProjectState>) -> bool {
+    pub fn in_my_day(&self, today: Date, project: Option<ProjectState>) -> bool {
         match self.focus_date {
             Some(d) if d == today => true,
             Some(d) if d < today => self.asks_for_attention(project),
@@ -182,7 +182,7 @@ impl Task {
     /// the fact), but is not put in front of its person as something to do
     /// now.
     #[must_use]
-    pub fn in_overdue_zone(&self, today: NaiveDate, project: Option<ProjectState>) -> bool {
+    pub fn in_overdue_zone(&self, today: Date, project: Option<ProjectState>) -> bool {
         self.asks_for_attention(project) && self.is_overdue(today)
     }
 }
@@ -245,13 +245,13 @@ impl std::ops::Deref for ListedTask {
 impl MyDayTask {
     /// [`Task::in_my_day`], with this task's own project.
     #[must_use]
-    pub fn in_my_day(&self, today: NaiveDate) -> bool {
+    pub fn in_my_day(&self, today: Date) -> bool {
         self.task.in_my_day(today, self.project_state)
     }
 
     /// [`Task::in_overdue_zone`], with this task's own project.
     #[must_use]
-    pub fn in_overdue_zone(&self, today: NaiveDate) -> bool {
+    pub fn in_overdue_zone(&self, today: Date) -> bool {
         self.task.in_overdue_zone(today, self.project_state)
     }
 }
@@ -304,7 +304,7 @@ pub struct TaskSummary {
     pub title: String,
     pub status: TaskStatus,
     pub priority: TaskPriority,
-    pub due_date: Option<NaiveDate>,
+    pub due_date: Option<Date>,
 }
 
 /// One row in the Project Dashboard — a project node plus its task counts.
@@ -325,7 +325,7 @@ pub struct ProjectDashboardEntry {
     /// When that state was last declared, if anyone has
     /// (`Node::project_state_at`): "Parked since Nov 13".
     #[serde(default)]
-    pub project_state_at: Option<DateTime<Utc>>,
+    pub project_state_at: Option<Timestamp>,
     /// Up to 10 tasks still to do: open ones first, then waiting ones, each
     /// by priority then due date.
     pub open_tasks: Vec<TaskSummary>,
@@ -334,7 +334,7 @@ pub struct ProjectDashboardEntry {
     /// Most recent activity across the project's own metadata and its tasks.
     /// Equals `MAX(node.updated_at, MAX(tasks.updated_at))`; used to sort
     /// the dashboard so currently-active projects rise to the top.
-    pub last_activity_at: DateTime<Utc>,
+    pub last_activity_at: Timestamp,
     /// `true` when the user has pinned this project — pinned projects sort
     /// above non-pinned within their group on the dashboard (v2.9.0).
     #[serde(default)]
@@ -411,9 +411,9 @@ pub struct CreateTaskRequest {
     #[garde(skip)]
     pub priority: Option<TaskPriority>,
     #[garde(skip)]
-    pub focus_date: Option<NaiveDate>,
+    pub focus_date: Option<Date>,
     #[garde(skip)]
-    pub due_date: Option<NaiveDate>,
+    pub due_date: Option<Date>,
 }
 
 /// Every field is optional; `Default` is the no-op PATCH, so callers write
@@ -436,7 +436,7 @@ pub struct UpdateTaskRequest {
         deserialize_with = "deser_double_opt"
     )]
     #[garde(skip)]
-    pub focus_date: Option<Option<NaiveDate>>,
+    pub focus_date: Option<Option<Date>>,
     /// `None` = leave unchanged · `Some(None)` = clear · `Some(Some(d))` = set to date
     #[serde(
         default,
@@ -444,7 +444,7 @@ pub struct UpdateTaskRequest {
         deserialize_with = "deser_double_opt"
     )]
     #[garde(skip)]
-    pub due_date: Option<Option<NaiveDate>>,
+    pub due_date: Option<Option<Date>>,
     /// `None` = leave unchanged · `Some(Some(id))` = move to that Project.
     /// `Some(None)` (an explicit null) asked to take the task off its
     /// node; it is refused since S5c (`a_move_not_a_detach`). It stays
@@ -493,8 +493,8 @@ impl DoneToggle {
 /// Project, required for the same reason as in [`Task::in_my_day`].
 pub fn done_toggle(
     current: &TaskStatus,
-    focus_date: Option<NaiveDate>,
-    today: NaiveDate,
+    focus_date: Option<Date>,
+    today: Date,
     project: Option<ProjectState>,
 ) -> DoneToggle {
     let next = current.toggled();
@@ -533,15 +533,13 @@ pub struct DueHint {
 }
 
 /// Build the [`DueHint`] for `due`, relative to the viewer's local `today`.
-pub fn due_hint(due: NaiveDate, today: NaiveDate) -> DueHint {
-    use chrono::Datelike;
-
+pub fn due_hint(due: Date, today: Date) -> DueHint {
     let date = if due.year() == today.year() {
-        due.format("%a, %b %-d").to_string()
+        due.strf("%a, %b %-d").to_string()
     } else {
-        due.format("%a, %b %-d, %Y").to_string()
+        due.strf("%a, %b %-d, %Y").to_string()
     };
-    let days = (due - today).num_days();
+    let days = (due - today).whole_days();
     let n = days.unsigned_abs();
     let span = |count: u64, unit: &str| {
         let plural = if count == 1 { "" } else { "s" };
@@ -571,11 +569,7 @@ pub fn due_hint(due: NaiveDate, today: NaiveDate) -> DueHint {
 /// date was changed (or newly set) to a day before `today`: editing just the
 /// title of an already-overdue task must not nag. A warning, never a block —
 /// back-dating is legitimate.
-pub fn warn_past_due(
-    new: Option<NaiveDate>,
-    original: Option<NaiveDate>,
-    today: NaiveDate,
-) -> bool {
+pub fn warn_past_due(new: Option<Date>, original: Option<Date>, today: Date) -> bool {
     new.is_some_and(|d| d < today && Some(d) != original)
 }
 
@@ -639,7 +633,7 @@ pub fn task_edit_request(
         title: Some(title.to_string()),
         status,
         priority: Some(TaskPriority::parse(priority).unwrap_or(TaskPriority::Medium)),
-        due_date: Some(due.trim().parse::<NaiveDate>().ok()),
+        due_date: Some(crate::when::parse_date(due.trim())),
         ..Default::default()
     })
 }
@@ -660,10 +654,10 @@ pub struct ReorderTasksRequest {
 #[cfg(test)]
 mod overdue_tests {
     use super::{TaskStatus, is_overdue};
-    use chrono::NaiveDate;
+    use crate::when::Date;
 
-    fn day(d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(2026, 11, d).expect("date")
+    fn day(d: u32) -> Date {
+        crate::when::ymd(2026, 11, d).expect("date")
     }
 
     #[test]
@@ -784,7 +778,7 @@ mod tests {
         assert!(serde_json::from_str::<TaskStatus>(r#""started""#).is_err());
     }
 
-    fn task_in(status: TaskStatus, focus: Option<NaiveDate>, due: Option<NaiveDate>) -> Task {
+    fn task_in(status: TaskStatus, focus: Option<Date>, due: Option<Date>) -> Task {
         Task {
             id: TaskId(uuid::Uuid::from_u128(1)),
             node_id: NodeId(uuid::Uuid::from_u128(2)),
@@ -795,8 +789,8 @@ mod tests {
             focus_date: focus,
             due_date: due,
             sort_order: 0,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
             completed_at: None,
         }
     }
@@ -907,7 +901,7 @@ mod tests {
             "owner_id": "alice",
             "title": "t", "status": "open", "priority": "medium",
             "focus_date": null, "due_date": null, "recurrence": null, "sort_order": 0,
-            "created_at": Utc::now(), "updated_at": Utc::now(), "node_title": null,
+            "created_at": Timestamp::now(), "updated_at": Timestamp::now(), "node_title": null,
         }))
         .expect("an older feed row");
         assert_eq!(old.project_state, None);
@@ -972,8 +966,8 @@ mod tests {
         assert_eq!(TaskStatus::Cancelled.toggled(), TaskStatus::Open);
     }
 
-    fn day(d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(2026, 3, d).unwrap()
+    fn day(d: u32) -> Date {
+        crate::when::ymd(2026, 3, d).unwrap()
     }
 
     #[test]
@@ -1047,8 +1041,8 @@ mod tests {
         }
     }
 
-    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    fn date(y: i32, m: u32, d: u32) -> Date {
+        crate::when::ymd(y, m, d).unwrap()
     }
 
     #[test]
@@ -1165,7 +1159,7 @@ mod tests {
 
     #[test]
     fn completing_a_task_sends_its_state_and_nothing_about_a_next_one() {
-        let today = NaiveDate::from_ymd_opt(2026, 11, 15).expect("date");
+        let today = crate::when::ymd(2026, 11, 15).expect("date");
         let keys = |req: &UpdateTaskRequest| -> Vec<String> {
             let written = serde_json::to_value(req).expect("json");
             let mut keys: Vec<String> = written
@@ -1182,7 +1176,7 @@ mod tests {
         assert_eq!(keys(&done.request), ["status"]);
         assert_eq!(keys(&done.revert), ["status"]);
         // Carried over from an earlier day: the stamp, and still no more.
-        let earlier = NaiveDate::from_ymd_opt(2026, 11, 14).expect("date");
+        let earlier = crate::when::ymd(2026, 11, 14).expect("date");
         let carried = done_toggle(&TaskStatus::Open, Some(earlier), today, None);
         assert_eq!(keys(&carried.request), ["focus_date", "status"]);
         assert_eq!(keys(&carried.revert), ["focus_date", "status"]);
@@ -1194,7 +1188,7 @@ mod tests {
         assert_eq!(r.status, None, "an unchanged state is not sent");
         assert_eq!(r.title.as_deref(), Some("Ship it"));
         assert_eq!(r.priority, Some(TaskPriority::High));
-        assert_eq!(r.due_date, Some(NaiveDate::from_ymd_opt(2026, 11, 3)));
+        assert_eq!(r.due_date, Some(crate::when::ymd(2026, 11, 3)));
         // Nothing else rides along: the task's day and node are not the
         // editor's to send.
         assert_eq!(r.focus_date, None);

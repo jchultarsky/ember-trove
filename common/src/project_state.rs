@@ -14,7 +14,7 @@
 //! suggests a state is never acted on; Data health lists it
 //! ([`label_disagrees`]) and its person decides.
 
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -207,9 +207,9 @@ pub fn label_disagrees(label: Option<&str>, state: ProjectState) -> Option<Proje
 pub fn restored(
     kind: &NodeType,
     archived: Option<ProjectState>,
-    archived_at: Option<DateTime<Utc>>,
+    archived_at: Option<Timestamp>,
     label: Option<&str>,
-) -> (Option<ProjectState>, Option<DateTime<Utc>>) {
+) -> (Option<ProjectState>, Option<Timestamp>) {
     if !allows(kind, Capability::ProjectStatus) {
         return (None, None);
     }
@@ -352,9 +352,7 @@ mod tests {
 
     #[test]
     fn a_restored_project_keeps_its_state_or_reads_it_from_the_label() {
-        let when = DateTime::parse_from_rfc3339("2026-11-13T10:00:00Z")
-            .expect("a time")
-            .with_timezone(&Utc);
+        let when = Timestamp::parse("2026-11-13T10:00:00Z").expect("a time");
         let project = NodeType::Project;
         // Format 10 on: as archived, label or not.
         assert_eq!(
@@ -380,7 +378,7 @@ mod tests {
 
     #[test]
     fn nothing_but_a_project_is_restored_with_a_state() {
-        let when = Utc::now();
+        let when = Timestamp::now();
         for kind in [NodeType::Article, NodeType::Area, NodeType::Reference] {
             assert_eq!(
                 restored(&kind, Some(Complete), Some(when), Some("Done")),

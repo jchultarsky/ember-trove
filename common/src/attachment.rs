@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -12,5 +12,5 @@ pub struct Attachment {
     pub content_type: String,
     pub size_bytes: i64,
     pub s3_key: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }

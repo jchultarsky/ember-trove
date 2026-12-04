@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDate, Utc};
+use common::when::{Date, Timestamp};
 use common::{
     EmberTroveError,
     id::{NodeId, TaskId},
@@ -52,7 +52,7 @@ pub trait TaskRepo: Send + Sync {
     async fn restore(&self, id: TaskId) -> Result<Task, EmberTroveError>;
 
     /// Hard-delete tombstones older than `cutoff`. Returns rows purged.
-    async fn purge_deleted_before(&self, cutoff: DateTime<Utc>) -> Result<u64, EmberTroveError>;
+    async fn purge_deleted_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError>;
 
     /// Tasks the caller has marked for focus on `date` (My Day), with node titles.
     ///
@@ -65,7 +65,7 @@ pub trait TaskRepo: Send + Sync {
         &self,
         owner_id: &str,
         viewer: Option<&str>,
-        date: NaiveDate,
+        date: Date,
     ) -> Result<Vec<MyDayTask>, EmberTroveError>;
 
     /// Tasks with a due_date in [from, to] inclusive, ordered by due_date then priority.
@@ -74,8 +74,8 @@ pub trait TaskRepo: Send + Sync {
         &self,
         owner_id: &str,
         viewer: Option<&str>,
-        from: NaiveDate,
-        to: NaiveDate,
+        from: Date,
+        to: Date,
     ) -> Result<Vec<MyDayTask>, EmberTroveError>;
 
     /// Aggregated task counts per project node for the dashboard.
@@ -99,7 +99,7 @@ pub trait TaskRepo: Send + Sync {
     async fn max_task_updated_for_nodes(
         &self,
         node_ids: &[NodeId],
-    ) -> Result<Vec<(NodeId, DateTime<Utc>)>, EmberTroveError>;
+    ) -> Result<Vec<(NodeId, Timestamp)>, EmberTroveError>;
 
     /// All tasks owned by `owner_id` — used for backup.
     async fn list_all_for_owner(&self, owner_id: &str) -> Result<Vec<Task>, EmberTroveError>;
@@ -152,12 +152,12 @@ struct TaskRow {
     title: String,
     status: String,
     priority: String,
-    focus_date: Option<NaiveDate>,
-    due_date: Option<NaiveDate>,
+    focus_date: Option<Date>,
+    due_date: Option<Date>,
     sort_order: i32,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
-    completed_at: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+    completed_at: Option<Timestamp>,
 }
 
 fn parse_status(s: &str) -> Result<TaskStatus, EmberTroveError> {
@@ -294,12 +294,12 @@ struct MyDayRow {
     title: String,
     status: String,
     priority: String,
-    focus_date: Option<NaiveDate>,
-    due_date: Option<NaiveDate>,
+    focus_date: Option<Date>,
+    due_date: Option<Date>,
     sort_order: i32,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
-    completed_at: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+    completed_at: Option<Timestamp>,
     node_title: Option<String>,
     project_state: Option<String>,
     blocked_by: i32,
@@ -581,7 +581,7 @@ impl TaskRepo for PgTaskRepo {
         row.into_task()
     }
 
-    async fn purge_deleted_before(&self, cutoff: DateTime<Utc>) -> Result<u64, EmberTroveError> {
+    async fn purge_deleted_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError> {
         let result =
             sqlx::query("DELETE FROM node_tasks WHERE deleted_at IS NOT NULL AND deleted_at < $1")
                 .bind(cutoff)
@@ -595,7 +595,7 @@ impl TaskRepo for PgTaskRepo {
         &self,
         owner_id: &str,
         viewer: Option<&str>,
-        date: NaiveDate,
+        date: Date,
     ) -> Result<Vec<MyDayTask>, EmberTroveError> {
         let rows = sqlx::query_as::<_, MyDayRow>(&format!(
             r#"
@@ -641,8 +641,8 @@ impl TaskRepo for PgTaskRepo {
         &self,
         owner_id: &str,
         viewer: Option<&str>,
-        from: NaiveDate,
-        to: NaiveDate,
+        from: Date,
+        to: Date,
     ) -> Result<Vec<MyDayTask>, EmberTroveError> {
         let rows = sqlx::query_as::<_, MyDayRow>(&format!(
             r#"
@@ -783,7 +783,7 @@ impl TaskRepo for PgTaskRepo {
             title: String,
             status: String,
             priority: String,
-            due_date: Option<NaiveDate>,
+            due_date: Option<Date>,
             // Window-function rank: filtered in the SQL `WHERE rn <= $n`, so sqlx
             // must map the column, but Rust never reads it after deserialization.
             #[allow(dead_code)]
@@ -859,7 +859,7 @@ impl TaskRepo for PgTaskRepo {
     async fn max_task_updated_for_nodes(
         &self,
         node_ids: &[NodeId],
-    ) -> Result<Vec<(NodeId, DateTime<Utc>)>, EmberTroveError> {
+    ) -> Result<Vec<(NodeId, Timestamp)>, EmberTroveError> {
         if node_ids.is_empty() {
             return Ok(vec![]);
         }
@@ -869,7 +869,7 @@ impl TaskRepo for PgTaskRepo {
         #[derive(sqlx::FromRow)]
         struct MaxRow {
             node_id: Uuid,
-            max_updated: DateTime<Utc>,
+            max_updated: Timestamp,
         }
 
         let rows = sqlx::query_as::<_, MaxRow>(

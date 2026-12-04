@@ -7,7 +7,7 @@
 //! parameter, and no field of a company is ever logged.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     company::{
@@ -41,7 +41,7 @@ pub trait CompanyRepo: Send + Sync {
         owner: &str,
         id: CompanyId,
         input: &CompanyInput,
-        expected: DateTime<Utc>,
+        expected: Timestamp,
     ) -> Result<Company, EmberTroveError>;
     /// Deletes it and its links. Each person linked to it who has no
     /// company line gets its name back as one (S10b). `AlreadyExists`
@@ -87,8 +87,8 @@ struct CompanyRow {
     time_zone: Option<String>,
     key_links: Json<Vec<KeyLink>>,
     body: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl From<CompanyRow> for Company {
@@ -211,7 +211,7 @@ impl CompanyRepo for PgCompanyRepo {
             industry: Option<String>,
             website: Option<String>,
             description: Option<String>,
-            updated_at: DateTime<Utc>,
+            updated_at: Timestamp,
         }
         let rows = sqlx::query_as::<_, Row>(
             "SELECT id, name, legal_name, alternate_names, industry, website, description, \
@@ -290,7 +290,7 @@ impl CompanyRepo for PgCompanyRepo {
         owner: &str,
         id: CompanyId,
         c: &CompanyInput,
-        expected: DateTime<Utc>,
+        expected: Timestamp,
     ) -> Result<Company, EmberTroveError> {
         // The version is checked in the statement that writes, so no save
         // can slip in between a check and the write: of two saves made

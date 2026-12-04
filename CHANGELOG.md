@@ -6,6 +6,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+- `chrono` is gone (RUSTSEC-2026-0543: unmaintained). Dates and times
+  are `time` 0.3, behind `common::when`: `Timestamp` (always UTC),
+  `TimeOfDay`, and `time::Date`. Nothing on the wire changes: a
+  timestamp is still written as chrono wrote it (`…T…Z`, with 0, 3, 6
+  or 9 digits of fraction), a time of day as `HH:MM:SS`, and both read
+  what chrono read (`HH:MM` included). Backups and older tabs are
+  unaffected. `time` holds years -9999 to 9999 only: a request with a
+  date beyond that is now refused as malformed instead of stored.
+
 ## [3.42.3] - 2026-12-04
 
 ### Security

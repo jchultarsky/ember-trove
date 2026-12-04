@@ -955,13 +955,13 @@ pub fn HistoryPanel(
                                 each=visible
                                 key=|item| match item {
                                     HistoryItem::Note(note) => {
-                                        format!("{}@{}", item.key(), note.updated_at.timestamp_micros())
+                                        format!("{}@{}", item.key(), note.updated_at.unix_micros())
                                     }
                                     HistoryItem::Change(_) => item.key(),
                                     HistoryItem::Event(occurred) => format!(
                                         "{}@{}",
                                         item.key(),
-                                        occurred.event.event.updated_at.timestamp_micros()
+                                        occurred.event.event.updated_at.unix_micros()
                                     ),
                                 }
                                 children=move |item| match item {

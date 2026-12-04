@@ -5,6 +5,8 @@
 //! Restore is a two-step wizard: preview → confirm.
 
 use common::backup::{BackupJob, BackupPreview};
+#[allow(unused_imports)]
+use common::when::Strf;
 use leptos::prelude::*;
 
 use crate::components::page_header::PageHeader;
@@ -300,7 +302,7 @@ fn BackupRow(
     previewing: RwSignal<bool>,
 ) -> impl IntoView {
     let job_id = job.id;
-    let ts = job.created_at.format("%b %-d, %Y %H:%M UTC").to_string();
+    let ts = job.created_at.strf("%b %-d, %Y %H:%M UTC").to_string();
     let size_display = if job.size_bytes < 1024 {
         format!("{} B", job.size_bytes)
     } else if job.size_bytes < 1024 * 1024 {

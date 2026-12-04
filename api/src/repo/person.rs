@@ -7,7 +7,7 @@
 //! Every value is a bind parameter.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::{Date, Timestamp};
 use common::{
     EmberTroveError,
     birthday::{Birthday, BirthdayOn},
@@ -53,7 +53,7 @@ pub trait PersonRepo: Send + Sync {
         owner: &str,
         id: PersonId,
         input: &PersonInput,
-        expected: Option<DateTime<Utc>>,
+        expected: Option<Timestamp>,
     ) -> Result<Person, EmberTroveError>;
     /// What merging `gone` into `kept` would do (S8c): nothing is
     /// written. NotFound unless `owner` owns both.
@@ -128,8 +128,8 @@ pub trait PersonRepo: Send + Sync {
     async fn birthdays(
         &self,
         owner: &str,
-        from: chrono::NaiveDate,
-        to: chrono::NaiveDate,
+        from: Date,
+        to: Date,
     ) -> Result<Vec<BirthdayOn>, EmberTroveError>;
     /// Everything, for a full (admin) backup.
     async fn list_all(&self) -> Result<(Vec<Person>, Vec<MembershipRecord>), EmberTroveError>;
@@ -160,8 +160,8 @@ struct PersonRow {
     birth_month: Option<i16>,
     birth_day: Option<i16>,
     birth_year: Option<i16>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 /// A birthday as its three columns hold it (migration 064). `None` unless
@@ -261,7 +261,7 @@ pub(crate) async fn list_all_on(
         person_id: Uuid,
         role: Option<String>,
         note: Option<String>,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     }
     let people = sqlx::query_as::<_, PersonRow>(&format!(
         "SELECT {PERSON_COLS} FROM people ORDER BY created_at, id"
@@ -375,7 +375,7 @@ impl PersonRepo for PgPersonRepo {
         owner: &str,
         id: PersonId,
         p: &PersonInput,
-        expected: Option<DateTime<Utc>>,
+        expected: Option<Timestamp>,
     ) -> Result<Person, EmberTroveError> {
         // The row is held first, by a statement of its own. A save that
         // meets a merge under way waits here, and the write below then
@@ -605,8 +605,8 @@ impl PersonRepo for PgPersonRepo {
     async fn birthdays(
         &self,
         owner: &str,
-        from: chrono::NaiveDate,
-        to: chrono::NaiveDate,
+        from: Date,
+        to: Date,
     ) -> Result<Vec<BirthdayOn>, EmberTroveError> {
         let rows: Vec<(Uuid, String, Option<i16>, Option<i16>, Option<i16>)> = sqlx::query_as(
             "SELECT id, display_name, birth_month, birth_day, birth_year FROM people \
@@ -638,7 +638,7 @@ impl PersonRepo for PgPersonRepo {
             m_node_id: Uuid,
             m_role: Option<String>,
             m_note: Option<String>,
-            m_created_at: DateTime<Utc>,
+            m_created_at: Timestamp,
             #[sqlx(flatten)]
             person: PersonRow,
         }

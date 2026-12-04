@@ -10,7 +10,6 @@
 //! and due date use the task form's own fields (`PriorityPicker`,
 //! `DueDateField`), so both ways of making a task look and behave alike.
 
-use chrono::NaiveDate;
 use common::{
     capture::{ConvertCaptureRequest, Converted, TITLE_MAX_LEN, split_title},
     id::{CaptureId, NodeId},
@@ -115,12 +114,12 @@ pub fn ConvertCaptureDialog(
             Dest::Task => ConvertCaptureRequest::Task {
                 node_id: project.get()?.0,
                 title: task_title.get(),
-                due_date: due.get().trim().parse::<NaiveDate>().ok(),
+                due_date: common::when::parse_date(due.get().trim()),
                 priority: Some(parse_priority(&priority.get())),
             },
             Dest::Event => ConvertCaptureRequest::Event {
                 title: event_title.get(),
-                on_day: event_day.get().trim().parse::<NaiveDate>().ok()?,
+                on_day: common::when::parse_date(event_day.get().trim())?,
                 at_time: common::event::parse_time_field(&event_time.get()).ok()?,
                 label: None,
                 body: Some(event_notes.get()),

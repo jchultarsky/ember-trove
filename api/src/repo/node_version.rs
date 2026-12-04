@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     id::{NodeId, NodeVersionId},
@@ -36,7 +36,7 @@ struct NodeVersionRow {
     node_id: Uuid,
     body: String,
     created_by: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl NodeVersionRow {

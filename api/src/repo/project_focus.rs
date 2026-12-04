@@ -15,7 +15,7 @@
 //! the row stays, and nothing here deletes on a read.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     backup::BackupFocus,
@@ -113,7 +113,7 @@ impl PgFocusRepo {
 struct ItemRow {
     node_id: Uuid,
     why_now: Option<String>,
-    added_at: DateTime<Utc>,
+    added_at: Timestamp,
 }
 
 impl From<ItemRow> for FocusItem {
@@ -131,7 +131,7 @@ struct ListedRow {
     #[sqlx(flatten)]
     node: NodeRow,
     why_now: Option<String>,
-    added_at: DateTime<Utc>,
+    added_at: Timestamp,
 }
 
 #[derive(sqlx::FromRow)]
@@ -140,7 +140,7 @@ struct BackupRow {
     node_id: Uuid,
     position: i32,
     why_now: Option<String>,
-    added_at: DateTime<Utc>,
+    added_at: Timestamp,
 }
 
 fn db(what: &'static str) -> impl Fn(sqlx::Error) -> EmberTroveError {

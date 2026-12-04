@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::{Date, Timestamp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -297,7 +297,7 @@ pub struct BackupFocus {
     pub position: i32,
     #[serde(default)]
     pub why_now: Option<String>,
-    pub added_at: DateTime<Utc>,
+    pub added_at: Timestamp,
 }
 
 /// A webhook as an archive holds it. SECURITY: there is no `secret` field,
@@ -322,8 +322,8 @@ pub struct BackupWebhook {
     /// The webhook signed its payloads. Its secret is not in the archive.
     #[serde(default)]
     pub had_secret: bool,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// The address a webhook is restored with when the archive holds none and
@@ -361,8 +361,8 @@ pub struct BackupNote {
     pub body: String,
     #[serde(default = "default_color")]
     pub color: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     /// When the note's words were last changed (format 11). Three cases,
     /// so a double option: absent in an archive from before the field,
     /// null for a note that was never edited, or the date. Read through
@@ -373,13 +373,13 @@ pub struct BackupNote {
         deserialize_with = "crate::task::deser_double_opt",
         skip_serializing_if = "Option::is_none"
     )]
-    pub edited_at: Option<Option<DateTime<Utc>>>,
+    pub edited_at: Option<Option<Timestamp>>,
 }
 
 impl BackupNote {
     /// The `edited_at` to restore (`note::restored_edited_at`).
     #[must_use]
-    pub fn restored_edited_at(&self) -> Option<DateTime<Utc>> {
+    pub fn restored_edited_at(&self) -> Option<Timestamp> {
         crate::note::restored_edited_at(self.edited_at, self.created_at, self.updated_at)
     }
 }
@@ -419,14 +419,14 @@ pub struct BackupTask {
     pub title: String,
     pub status: TaskStatus,
     pub priority: TaskPriority,
-    pub focus_date: Option<chrono::NaiveDate>,
-    pub due_date: Option<chrono::NaiveDate>,
+    pub focus_date: Option<Date>,
+    pub due_date: Option<Date>,
     pub sort_order: i32,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     /// Format 9 (S5a). An older archive has none, and none is made up.
     #[serde(default)]
-    pub completed_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<Timestamp>,
 }
 
 impl BackupTask {
@@ -435,7 +435,7 @@ impl BackupTask {
     /// (migration 050), and one such row in a hand-edited archive must not
     /// fail the whole restore.
     #[must_use]
-    pub fn restorable_completed_at(&self) -> Option<DateTime<Utc>> {
+    pub fn restorable_completed_at(&self) -> Option<Timestamp> {
         self.completed_at
             .filter(|_| self.status == TaskStatus::Done)
     }
@@ -465,7 +465,7 @@ impl From<Task> for BackupTask {
 pub struct BackupManifest {
     /// Monotonically increasing format version; see [`SCHEMA_VERSION`].
     pub schema_version: u32,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub created_by: String,
     pub entity_counts: EntityCounts,
 }
@@ -475,7 +475,7 @@ pub struct BackupManifest {
 pub struct BackupJob {
     pub id: Uuid,
     pub created_by: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub size_bytes: i64,
     pub s3_key: String,
     pub node_count: i32,
@@ -809,7 +809,7 @@ impl BackupData {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct BackupPreview {
     pub job_id: Uuid,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub entity_counts: EntityCounts,
     /// Human-readable warnings the user should acknowledge before restoring.
     pub warnings: Vec<String>,
@@ -818,6 +818,7 @@ pub struct BackupPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::when::Duration;
 
     fn attachment_keyed(node: Uuid, key: &str) -> Attachment {
         Attachment {
@@ -827,7 +828,7 @@ mod tests {
             content_type: "image/png".into(),
             size_bytes: 1,
             s3_key: key.into(),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         }
     }
 
@@ -882,9 +883,7 @@ mod tests {
             );
             serde_json::from_str::<BackupNote>(&json).expect("a note")
         };
-        let updated = "2026-01-01T00:10:00Z"
-            .parse::<DateTime<Utc>>()
-            .expect("date");
+        let updated = "2026-01-01T00:10:00Z".parse::<Timestamp>().expect("date");
         // Absent (formats 3 to 10): the legacy rule, here "edited".
         let old = note("");
         assert_eq!(old.edited_at, None);
@@ -895,9 +894,7 @@ mod tests {
         assert_eq!(never.restored_edited_at(), None);
         // A date: kept.
         let edited = note(r#", "edited_at": "2026-01-01T00:05:00Z""#);
-        let at = "2026-01-01T00:05:00Z"
-            .parse::<DateTime<Utc>>()
-            .expect("date");
+        let at = "2026-01-01T00:05:00Z".parse::<Timestamp>().expect("date");
         assert_eq!(edited.restored_edited_at(), Some(at));
 
         // What this release writes always says which: null is written.
@@ -1123,7 +1120,7 @@ mod tests {
             ]
         }))
         .expect("an archive");
-        let when: DateTime<Utc> = when.parse().expect("a time");
+        let when: Timestamp = when.parse().expect("a time");
         assert_eq!(
             data.restorable_aliases(),
             [BackupAlias {
@@ -1168,7 +1165,7 @@ mod tests {
         let link = crate::task_dependency::TaskDependency {
             task_id: crate::id::TaskId(uuid::Uuid::from_u128(1)),
             depends_on_id: crate::id::TaskId(uuid::Uuid::from_u128(2)),
-            created_at: DateTime::<Utc>::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
         };
         let data = BackupData {
             task_dependencies: vec![link.clone()],
@@ -1246,7 +1243,7 @@ mod tests {
         }
 
         // A restore keeps a completion date on a done task only.
-        let at = Utc::now();
+        let at = Timestamp::now();
         let task = BackupTask::from(live_task());
         for (status, kept) in [
             (TaskStatus::Done, Some(at)),
@@ -1328,7 +1325,7 @@ mod tests {
             content_type: "image/png".into(),
             size_bytes: size,
             s3_key: format!("{node}/{}/{name}", Uuid::new_v4()),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         }
     }
 
@@ -1417,8 +1414,8 @@ mod tests {
             events: vec!["node.created".into()],
             is_active,
             had_secret,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
         }
     }
 
@@ -1539,7 +1536,7 @@ mod tests {
         BackupJob {
             id: Uuid::new_v4(),
             created_by: created_by.into(),
-            created_at: Utc::now() - chrono::Duration::minutes(minutes_ago),
+            created_at: Timestamp::now() - Duration::minutes(minutes_ago),
             size_bytes: 1,
             s3_key: "backups/x.tar.gz".into(),
             node_count: 0,

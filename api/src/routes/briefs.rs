@@ -17,7 +17,7 @@ use axum::{
     http::StatusCode,
     routing::get,
 };
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     auth::AuthClaims,
     brief::{BriefInput, ProjectBrief, normalize},
@@ -79,7 +79,7 @@ async fn save_brief(
 struct DeleteParams {
     /// The version being removed. Required once there is a Brief: a
     /// missing or older one is a 412, as for a save.
-    expected_updated_at: Option<DateTime<Utc>>,
+    expected_updated_at: Option<Timestamp>,
 }
 
 /// Remove the Brief. Its words stay in History. Allowed on any kind, so a

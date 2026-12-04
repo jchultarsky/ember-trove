@@ -763,9 +763,10 @@ fn ChooseOther(
 mod tests {
     use super::*;
     use common::person::ContactPoint;
+    use common::when::Timestamp;
 
     fn person(position: Option<&str>, company: Option<&str>, email: Option<&str>) -> Person {
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         Person {
             id: PersonId(uuid::Uuid::nil()),
             owner_id: "me".into(),

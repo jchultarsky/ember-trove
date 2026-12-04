@@ -1,9 +1,10 @@
-use chrono::{Datelike, NaiveDate, Weekday};
 use common::birthday::BirthdayOn;
 use common::calendar::{Compose, DayItem, event_opens, event_words, on_day, two_months};
 use common::event::{EventInput, ListedEvent, normalize, parse_time_field};
 use common::node::NodeType;
 use common::task::{CreateTaskRequest, MyDayTask};
+#[allow(unused_imports)]
+use common::when::{Date, Strf, Weekday};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -33,22 +34,22 @@ fn prev_month(year: i32, month: u32) -> (i32, u32) {
 
 fn days_in_month(year: i32, month: u32) -> u32 {
     let (ny, nm) = next_month(year, month);
-    NaiveDate::from_ymd_opt(ny, nm, 1)
-        .and_then(|d| d.pred_opt())
-        .map(|d| d.day())
+    common::when::ymd(ny, nm, 1)
+        .and_then(|d| d.previous_day())
+        .map(|d| u32::from(d.day()))
         .unwrap_or(30)
 }
 
 fn first_weekday(year: i32, month: u32) -> usize {
-    NaiveDate::from_ymd_opt(year, month, 1)
+    common::when::ymd(year, month, 1)
         .map(|d| match d.weekday() {
-            Weekday::Mon => 0,
-            Weekday::Tue => 1,
-            Weekday::Wed => 2,
-            Weekday::Thu => 3,
-            Weekday::Fri => 4,
-            Weekday::Sat => 5,
-            Weekday::Sun => 6,
+            Weekday::Monday => 0,
+            Weekday::Tuesday => 1,
+            Weekday::Wednesday => 2,
+            Weekday::Thursday => 3,
+            Weekday::Friday => 4,
+            Weekday::Saturday => 5,
+            Weekday::Sunday => 6,
         })
         .unwrap_or(0)
 }
@@ -108,7 +109,7 @@ fn on_a_control(ev: &web_sys::MouseEvent) -> bool {
 /// Puts the keyboard back on a day's cell when its composer closes: the
 /// composer goes with what had the focus, and the next key would
 /// otherwise go to the page's shortcuts.
-fn focus_day(date: NaiveDate) {
+fn focus_day(date: Date) {
     let cell = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| {
@@ -142,8 +143,8 @@ fn sentence(rule: &str) -> String {
 ///   own.
 #[component]
 fn DayComposer(
-    date: NaiveDate,
-    composing: RwSignal<Option<NaiveDate>>,
+    date: Date,
+    composing: RwSignal<Option<Date>>,
     refresh: RwSignal<u32>,
 ) -> impl IntoView {
     let kind = RwSignal::new(Compose::Task.as_str().to_string());
@@ -217,18 +218,15 @@ fn DayComposer(
                         due_date: Some(date),
                     };
                     crate::api::create_task(node_id, &req).await.map(|_| {
-                        format!(
-                            "Task added to {name} \u{2014} due {}",
-                            date.format("%b %-d")
-                        )
+                        format!("Task added to {name} \u{2014} due {}", date.strf("%b %-d"))
                     })
                 }
                 (Compose::Event, _, Some(input)) => crate::api::create_event(&input)
                     .await
-                    .map(|_| format!("Event added for {}", date.format("%a %-d %b"))),
+                    .map(|_| format!("Event added for {}", date.strf("%a %-d %b"))),
                 _ => crate::api::create_capture(&common::capture::dated(date, &typed))
                     .await
-                    .map(|_| format!("Added to Captures, dated {}", date.format("%a %-d %b"))),
+                    .map(|_| format!("Added to Captures, dated {}", date.strf("%a %-d %b"))),
             };
             // The page may be gone by now.
             busy.try_set(false);
@@ -260,7 +258,7 @@ fn DayComposer(
         <div class="mb-2 p-3 rounded-lg border border-amber-400 bg-white dark:bg-stone-900 space-y-2"
             data-testid="calendar-composer"
             role="group"
-            aria-label=format!("Add to {}", date.format("%A, %B %-d"))
+            aria-label=format!("Add to {}", date.strf("%A, %B %-d"))
             on:keydown=move |ev: web_sys::KeyboardEvent| {
                 if ev.key() == "Escape" {
                     // The composer's own: it must not reach the page.
@@ -272,7 +270,7 @@ fn DayComposer(
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-sm font-semibold text-stone-700 dark:text-stone-300"
                     data-testid="composer-day">
-                    {date.format("%a %-d %b").to_string()}
+                    {date.strf("%a %-d %b").to_string()}
                 </span>
                 <ComposeKindPicker value=kind />
             </div>
@@ -346,19 +344,19 @@ fn MonthGrid(
     /// The whole view's events and birthdays: a day takes its own.
     events: StoredValue<Vec<ListedEvent>>,
     birthdays: StoredValue<Vec<BirthdayOn>>,
-    today: NaiveDate,
+    today: Date,
     /// The day whose composer is open (shared by both month grids so only
     /// one is open at a time).
-    composing: RwSignal<Option<NaiveDate>>,
+    composing: RwSignal<Option<Date>>,
     refresh: RwSignal<u32>,
 ) -> impl IntoView {
     let navigate = StoredValue::new(use_navigate());
     let days = days_in_month(year, month);
     let offset = first_weekday(year, month);
-    let in_this_month = move |d: NaiveDate| d.year() == year && d.month() == month;
+    let in_this_month = move |d: Date| d.year() == year && u32::from(u8::from(d.month())) == month;
     // Only a change of day: setting the day it already has would build the
     // composer again and drop what was typed in it.
-    let open_composer = move |date: NaiveDate| {
+    let open_composer = move |date: Date| {
         if composing.get_untracked() != Some(date) {
             composing.set(Some(date));
         }
@@ -395,7 +393,7 @@ fn MonthGrid(
                 }).collect_view()}
 
                 {(1..=days).map(|day| {
-                    let date = NaiveDate::from_ymd_opt(year, month, day)
+                    let date = common::when::ymd(year, month, day)
                         .unwrap_or(today);
                     let is_today = date == today;
                     // Birthdays, then events by time, then tasks due
@@ -432,7 +430,7 @@ fn MonthGrid(
                             // inside is left alone.
                             tabindex="0"
                             role="button"
-                            aria-label=format!("Add a task, an event or a capture for {}", date.format("%A, %B %-d"))
+                            aria-label=format!("Add a task, an event or a capture for {}", date.strf("%A, %B %-d"))
                             on:keydown=move |ev: web_sys::KeyboardEvent| {
                                 let on_cell = ev.target() == ev.current_target();
                                 if on_cell && (ev.key() == "Enter" || ev.key() == " ") {
@@ -537,9 +535,9 @@ pub fn CalendarView() -> impl IntoView {
 
     let today = crate::components::format_helpers::local_today();
     let year_sig = RwSignal::new(today.year());
-    let month_sig = RwSignal::new(today.month());
+    let month_sig = RwSignal::new(u32::from(u8::from(today.month())));
     // The day whose composer is open, shared by both month grids.
-    let composing: RwSignal<Option<NaiveDate>> = RwSignal::new(None);
+    let composing: RwSignal<Option<Date>> = RwSignal::new(None);
 
     // Derived signals for the second month
     let year2 = Memo::new(move |_| {
@@ -635,7 +633,7 @@ pub fn CalendarView() -> impl IntoView {
                         title="Jump to today"
                         on:click=move |_| {
                             year_sig.set(today.year());
-                            month_sig.set(today.month());
+                            month_sig.set(u32::from(u8::from(today.month())));
                         }
                     >
                         <span class="material-symbols-outlined" style="font-size: 18px;" aria-hidden="true">"today"</span>                    </button>

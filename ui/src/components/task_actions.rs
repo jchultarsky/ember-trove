@@ -11,9 +11,10 @@
 //! two of which guarded against a double-click) and the row ☀ action
 //! ([`toggle_my_day`], two former copies).
 
+#[allow(unused_imports)]
+use common::when::{Date, Strf};
 use std::sync::Arc;
 
-use chrono::NaiveDate;
 use common::id::TaskId;
 use common::task::{Task, TaskStatus, UpdateTaskRequest, done_toggle, task_edit_request};
 use leptos::prelude::*;
@@ -37,7 +38,7 @@ pub struct RowSignals {
 #[derive(Clone, Copy)]
 pub struct TaskCtx {
     /// The viewer's local date (`format_helpers::local_today`).
-    pub today: NaiveDate,
+    pub today: Date,
     /// Bumped after every successful write so the list refetches.
     pub refresh: RwSignal<u32>,
     pub toast_state: Option<ToastState>,
@@ -52,7 +53,7 @@ pub struct TaskCtx {
 pub fn toggle_done(
     task_id: TaskId,
     status: TaskStatus,
-    focus_date: Option<NaiveDate>,
+    focus_date: Option<Date>,
     // The state of the task's Project (S6a): a task of a parked or closed
     // project was not carried into Today, so completing it stamps nothing.
     project: Option<common::project_state::ProjectState>,
@@ -385,7 +386,7 @@ impl TaskEditDraft {
             task.title.clone(),
             task.priority.as_str().to_string(),
             task.due_date
-                .map(|d| d.format("%Y-%m-%d").to_string())
+                .map(|d| d.strf("%Y-%m-%d").to_string())
                 .unwrap_or_default(),
         ]
     }

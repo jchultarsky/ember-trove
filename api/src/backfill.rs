@@ -6,6 +6,7 @@
 
 use common::brief::{StatusSection, status_section};
 use common::project_status::split_from_body;
+use common::when::Timestamp;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -140,7 +141,7 @@ pub async fn status_into_brief(pool: &PgPool) -> Result<StatusIntoBrief, sqlx::E
         id: Uuid,
         owner_id: String,
         body: String,
-        updated_at: chrono::DateTime<chrono::Utc>,
+        updated_at: Timestamp,
     }
 
     let mut done = StatusIntoBrief::default();

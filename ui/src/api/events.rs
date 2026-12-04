@@ -4,7 +4,7 @@
 //! No call here puts typed text in a query string: a list is asked for by
 //! days, and everything a person wrote travels in a body.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use common::when::{Date, Timestamp};
 use common::{
     event::{EventInput, EventList, EventUpdate, ListedEvent},
     id::{EventId, NodeId},
@@ -15,7 +15,7 @@ use crate::error::UiError;
 
 /// The caller's calendar between two days, both included: their own
 /// events on no node and those on nodes they can see.
-pub async fn fetch_events(from: NaiveDate, to: NaiveDate) -> Result<EventList, UiError> {
+pub async fn fetch_events(from: Date, to: Date) -> Result<EventList, UiError> {
     get_json(&format!("/events?from={from}&to={to}")).await
 }
 
@@ -34,7 +34,7 @@ pub async fn create_event(input: &EventInput) -> Result<ListedEvent, UiError> {
 pub async fn update_event(
     id: EventId,
     input: &EventInput,
-    based_on: DateTime<Utc>,
+    based_on: Timestamp,
 ) -> Result<ListedEvent, UiError> {
     put_json(
         &format!("/events/{id}"),

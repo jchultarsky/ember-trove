@@ -24,7 +24,7 @@
 //! a home its reader can't see got (owner decision, 2026-10-31).
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     id::{NodeId, TaskId},
@@ -233,7 +233,7 @@ pub(crate) fn as_count(n: i32) -> u32 {
 pub(crate) async fn list_all_on<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
 ) -> Result<Vec<TaskDependency>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, (Uuid, Uuid, DateTime<Utc>)>(
+    let rows = sqlx::query_as::<_, (Uuid, Uuid, Timestamp)>(
         r#"
         SELECT d.task_id, d.depends_on_id, d.created_at
         FROM task_dependencies d

@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     activity::ActivityAction,
@@ -287,10 +287,10 @@ pub(super) struct NodeRow {
     status: String,
     project_status: Option<String>,
     project_state: Option<String>,
-    project_state_at: Option<DateTime<Utc>>,
+    project_state_at: Option<Timestamp>,
     pinned: bool,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
     /// Edge count: populated by list() via LEFT JOIN; defaults to 0 for single-row fetches.
     #[sqlx(default)]
     edge_count: i64,
@@ -519,7 +519,7 @@ struct Subtree {
     master: common::cascade::NodeIn,
     /// The master's kind: a state is a Project's.
     master_kind: NodeType,
-    master_declared_at: Option<DateTime<Utc>>,
+    master_declared_at: Option<Timestamp>,
     nodes: Vec<common::cascade::NodeIn>,
     edges: Vec<(NodeId, NodeId)>,
     tasks: Vec<common::cascade::TaskIn>,
@@ -563,7 +563,7 @@ struct SubtreeRow {
     node_type: String,
     title: String,
     project_state: Option<String>,
-    project_state_at: Option<DateTime<Utc>>,
+    project_state_at: Option<Timestamp>,
     editable: bool,
     viewable: bool,
 }
@@ -988,7 +988,7 @@ struct NodeTagRow {
     owner_id: String,
     name: String,
     color: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// How many links each of `node_ids` has whose other end `subject` can see

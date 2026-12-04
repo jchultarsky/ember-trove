@@ -438,8 +438,8 @@ pub fn fingerprint(
     let mut left_out: Vec<String> = third_party.iter().map(|a| format!("x:{a}")).collect();
     left_out.sort();
     let mut lines = vec![
-        format!("kept:{}:{}", kept.id, kept.updated_at.timestamp_micros()),
-        format!("gone:{}:{}", gone.id, gone.updated_at.timestamp_micros()),
+        format!("kept:{}:{}", kept.id, kept.updated_at.unix_micros()),
+        format!("gone:{}:{}", gone.id, gone.updated_at.unix_micros()),
     ];
     lines.extend(rows);
     lines.extend(left_out);
@@ -450,11 +450,11 @@ pub fn fingerprint(
 mod tests {
     use super::*;
     use crate::person::{ContactPoint, MAX_CONTACT_POINTS};
-    use chrono::{DateTime, TimeZone, Utc};
+    use crate::when::Timestamp;
     use uuid::Uuid;
 
-    fn at(seconds: i64) -> DateTime<Utc> {
-        Utc.timestamp_opt(seconds, 0).single().unwrap()
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_unix_seconds(seconds).unwrap()
     }
 
     fn point(value: &str, label: &str, preferred: bool) -> ContactPoint {

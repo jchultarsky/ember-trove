@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -54,7 +54,7 @@ pub struct Permission {
     pub subject_id: String,
     pub role: PermissionRole,
     pub granted_by: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Validate)]
@@ -132,7 +132,7 @@ mod tests {
             subject_id: subject.to_string(),
             role,
             granted_by: "someone".to_string(),
-            created_at: chrono::DateTime::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
         };
         assert!(!holds_editor("me", &[]));
         assert!(!holds_editor("me", &[grant("me", PermissionRole::Viewer)]));

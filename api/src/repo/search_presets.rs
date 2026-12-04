@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     id::SearchPresetId,
@@ -36,7 +36,7 @@ struct PresetRow {
     published_only: bool,
     tag_ids: String,
     tag_op: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl PresetRow {

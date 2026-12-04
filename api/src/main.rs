@@ -17,6 +17,7 @@ mod webhook_dispatch;
 #[cfg(test)]
 mod tests;
 
+use common::when::{Duration, Timestamp};
 use std::{net::SocketAddr, sync::Arc};
 
 use axum_extra::extract::cookie::Key;
@@ -312,7 +313,7 @@ async fn main() -> anyhow::Result<()> {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
             loop {
                 interval.tick().await;
-                let cutoff = chrono::Utc::now() - chrono::TimeDelta::days(TOMBSTONE_RETENTION_DAYS);
+                let cutoff = Timestamp::now() - Duration::days(TOMBSTONE_RETENTION_DAYS);
                 match tasks.purge_deleted_before(cutoff).await {
                     Ok(purged) if purged > 0 => {
                         tracing::info!(purged, "purged expired task tombstones");
@@ -336,7 +337,7 @@ async fn main() -> anyhow::Result<()> {
                 }
                 // A deleted account stays refused for a day (#239): the
                 // longest a Cognito ID token issued before the deletion lives.
-                let token_cutoff = chrono::Utc::now() - chrono::TimeDelta::days(1);
+                let token_cutoff = Timestamp::now() - Duration::days(1);
                 // First purge each deleted account again: anything written
                 // after its purge (a request already in flight) goes too.
                 match accounts.deleted().await {

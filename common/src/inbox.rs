@@ -6,6 +6,7 @@
 //! Share Target call it, sending `title`, `text` and `url`, which the
 //! server joins into one capture. Processing happens later, in the Inbox.
 
+use crate::when::{Date, Strf};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -45,7 +46,7 @@ pub struct QuickCaptureRequest {
     /// ([`capture_text`]) rather than dropped.
     #[garde(skip)]
     #[serde(default)]
-    pub due_date: Option<chrono::NaiveDate>,
+    pub due_date: Option<Date>,
 
     /// Sent by clients from before 3.5.0. A capture isn't classified yet,
     /// so it has no priority: accepted and ignored.
@@ -155,7 +156,7 @@ pub fn capture_text(req: &QuickCaptureRequest) -> (String, bool) {
     let title = match req.due_date {
         Some(due) => Some(format!(
             "Due {}: {}",
-            due.format("%a %-d %b"),
+            due.strf("%a %-d %b"),
             req.title.as_deref().unwrap_or("").trim()
         )),
         None => req.title.clone(),
@@ -171,7 +172,7 @@ mod tests {
         QuickCaptureRequest {
             title: Some(title.into()),
             body: Some(body.into()),
-            due_date: due.and_then(|(y, m, d)| chrono::NaiveDate::from_ymd_opt(y, m, d)),
+            due_date: due.and_then(|(y, m, d)| crate::when::ymd(y, m, d)),
             priority: Some(TaskPriority::High),
             color: None,
         }

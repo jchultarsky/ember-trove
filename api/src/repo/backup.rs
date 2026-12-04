@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{EmberTroveError, backup::BackupJob};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -55,7 +55,7 @@ impl PgBackupRepo {
 struct BackupJobRow {
     id: Uuid,
     created_by: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     size_bytes: i64,
     s3_key: String,
     node_count: i32,

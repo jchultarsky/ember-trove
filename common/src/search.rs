@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDate, Utc};
+use crate::when::{Date, Timestamp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -22,9 +22,9 @@ pub struct SearchQuery {
     /// `"updated_asc"`, `"title_asc"`, `"title_desc"`.
     pub sort: Option<String>,
     /// Restrict results to nodes updated on or after this date (`YYYY-MM-DD`).
-    pub updated_after: Option<NaiveDate>,
+    pub updated_after: Option<Date>,
     /// Restrict results to nodes updated on or before this date (`YYYY-MM-DD`).
-    pub updated_before: Option<NaiveDate>,
+    pub updated_before: Option<Date>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -49,7 +49,7 @@ pub struct SearchResult {
     /// When the node was last updated (shown on result cards). Optional for
     /// wire compatibility with older servers.
     #[serde(default)]
-    pub updated_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<Timestamp>,
 }
 
 const MARK_OPEN: &str = "<mark>";
@@ -157,7 +157,7 @@ pub struct SearchPreset {
     pub tag_ids: String,
     /// `"or"` (default) or `"and"`.
     pub tag_op: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, garde::Validate)]

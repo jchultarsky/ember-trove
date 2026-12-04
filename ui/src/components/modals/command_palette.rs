@@ -371,6 +371,7 @@ fn ranked_actions(
 mod tests {
     use super::*;
     use common::id::NodeId;
+    use common::when::Timestamp;
 
     fn result(title: &str) -> SearchResult {
         SearchResult {
@@ -398,7 +399,7 @@ mod tests {
     }
 
     fn person(name: &str) -> common::person::Person {
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         common::person::Person {
             id: common::id::PersonId(uuid::Uuid::new_v4()),
             owner_id: "o".into(),

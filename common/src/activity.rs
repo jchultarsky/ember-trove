@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -20,7 +20,7 @@ pub struct ActivityEntry {
     pub action: ActivityAction,
     /// Optional context — actor name/email, role, tag name, etc.
     pub metadata: serde_json::Value,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// The metadata keys that hold an email address: the actor's, and the
@@ -64,7 +64,7 @@ pub struct ActivityRecord {
     pub subject_id: String,
     pub action: String,
     pub metadata: serde_json::Value,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// Enumeration of actions recorded in the activity log.

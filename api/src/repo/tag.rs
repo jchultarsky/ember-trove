@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     id::{NodeId, TagId},
@@ -39,7 +39,7 @@ struct TagRow {
     owner_id: String,
     name: String,
     color: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl TagRow {
