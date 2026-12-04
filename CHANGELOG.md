@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.43.1] - 2026-12-04
+
 ### Tooling
 - The macOS build left CI for its own daily workflow (`macos.yml`, also
   runnable by hand). As a CI job on every push it was cancelled before a
