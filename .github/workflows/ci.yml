@@ -33,27 +33,19 @@ jobs:
 
   check:
     name: check (${{ matrix.target }})
+    # Linux only. The macOS build is its own daily workflow (macos.yml,
+    # 2026-12-04): GitHub's arm64 macOS runners cancelled a queued job
+    # unstarted whenever two pushes overlapped (a release pushes develop and
+    # main together), and a cancelled job turns the run red even with
+    # continue-on-error. Prod is Linux; local development is on macOS and
+    # runs the same gates in the pre-commit and pre-push hooks.
     runs-on: ${{ matrix.os }}
-    # The macOS job never fails the run (owner decision, 2026-11-10). When
-    # GitHub has no arm64 macOS runner it cancels the job unstarted after 15
-    # minutes, and that turned an otherwise green run on develop red
-    # (run 42855627686). The cost: a real macOS-only break now shows as a
-    # failed job inside a green run, so look at the job, not only the run.
-    # Local development is on macOS and runs the same gates before a commit.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
-      # macOS runs on pushes to develop only, and isn't a required check:
-      # GitHub's arm64 macOS runners ran short and PRs sat blocked until the
-      # job was cancelled unstarted (2026-11-02). Not on main (2026-12-04):
-      # a release pushes develop and main at once, the two macOS jobs
-      # queued together and one was cancelled unstarted, which turns the
-      # run red (continue-on-error does not cover a cancelled job). Main's
-      # tree after a release is develop's, so its macOS job checked nothing
-      # new. Prod is Linux; the develop build still catches a macOS-only
-      # break for local dev.
       matrix:
-        include: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/develop' && '[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu"},{"os":"macos-latest","target":"aarch64-apple-darwin"}]' || '[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu"}]') }}
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
