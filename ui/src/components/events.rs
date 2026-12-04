@@ -23,9 +23,9 @@
 //!   shows what it was given and says they are private. Naming a person
 //!   needs only sight of the event, not `may_edit`.
 
+use common::when::{Date, TimeOfDay, Timestamp};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Timelike, Utc};
 use common::event::{
     EventInput, EventList, EventPerson, ListedEvent, MAX_BODY, MAX_LABEL, MAX_PEOPLE_PER_EVENT,
     MAX_TITLE, by_day, normalize, occurred, page_window, parse_time_field, time_field, when_words,
@@ -90,10 +90,7 @@ fn typed_event(
     body: &str,
     node: Option<NodeId>,
 ) -> Result<EventInput, String> {
-    let on_day = day
-        .trim()
-        .parse::<NaiveDate>()
-        .map_err(|_| "Choose a day.".to_string())?;
+    let on_day = common::when::parse_date(day.trim()).ok_or_else(|| "Choose a day.".to_string())?;
     let at_time = parse_time_field(time).map_err(|e| sentence(&e.to_string()))?;
     normalize(EventInput {
         title: title.to_string(),
@@ -109,18 +106,18 @@ fn typed_event(
 /// Where an event falls in its reader's own time: its day and time as
 /// the reader's clock has them (the start of the day when it has no
 /// time). Only History needs it, to put an event among notes.
-fn place_in_time(on_day: NaiveDate, at_time: Option<NaiveTime>) -> DateTime<Utc> {
-    let t = at_time.unwrap_or(NaiveTime::MIN);
+fn place_in_time(on_day: Date, at_time: Option<TimeOfDay>) -> Timestamp {
+    let t = at_time.unwrap_or(TimeOfDay::MIDNIGHT);
     let local = js_sys::Date::new_with_year_month_day_hr_min_sec(
         on_day.year().unsigned_abs(),
-        on_day.month0() as i32,
-        on_day.day() as i32,
-        t.hour() as i32,
-        t.minute() as i32,
+        i32::from(u8::from(on_day.month())) - 1,
+        i32::from(on_day.day()),
+        i32::from(t.hour()),
+        i32::from(t.minute()),
         0,
     );
-    DateTime::from_timestamp_millis(local.get_time() as i64)
-        .unwrap_or_else(|| on_day.and_time(t).and_utc())
+    Timestamp::from_unix_millis(local.get_time() as i64)
+        .unwrap_or_else(|| Timestamp::from_utc(on_day, t.inner()))
 }
 
 /// One node's events, read once for its page and shared by the Events

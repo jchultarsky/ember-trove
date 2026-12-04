@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     id::{NodeId, PermissionId},
@@ -74,7 +74,7 @@ struct PermissionRow {
     subject_id: String,
     role: String,
     granted_by: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 pub(crate) fn parse_role(s: &str) -> Result<PermissionRole, EmberTroveError> {

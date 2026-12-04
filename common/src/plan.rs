@@ -10,7 +10,7 @@
 //! **A timeline of days, not bars** (owner decision, 2026-11-30): an event
 //! has no end and a task no start (§11), so nothing here has a length.
 
-use chrono::{Datelike, NaiveDate, NaiveTime};
+use crate::when::{Date, Strf, TimeOfDay};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -50,28 +50,28 @@ pub fn form_label(milestone: bool, typed: &str) -> String {
 pub struct NextMilestone {
     pub title: String,
     /// The calendar day, as written.
-    pub on_day: NaiveDate,
+    pub on_day: Date,
     #[serde(default)]
     #[schema(value_type = Option<String>)]
-    pub at_time: Option<NaiveTime>,
+    pub at_time: Option<TimeOfDay>,
 }
 
 impl NextMilestone {
     /// Whether the card still shows it: not once its day has passed for
     /// this reader (a page left open over midnight).
     #[must_use]
-    pub fn still_to_come(&self, today: NaiveDate) -> bool {
+    pub fn still_to_come(&self, today: Date) -> bool {
         !occurred(self.on_day, today)
     }
 
     /// The card's line after the title: "Fri 11 Dec, in 10 days". The
     /// year is said only when it is not this one.
     #[must_use]
-    pub fn when_words(&self, today: NaiveDate) -> String {
+    pub fn when_words(&self, today: Date) -> String {
         let day = if self.on_day.year() == today.year() {
-            self.on_day.format("%a %-d %b")
+            self.on_day.strf("%a %-d %b")
         } else {
-            self.on_day.format("%a %-d %b %Y")
+            self.on_day.strf("%a %-d %b %Y")
         };
         format!("{day}, {}", away_words(self.on_day, today))
     }
@@ -79,8 +79,8 @@ impl NextMilestone {
 
 /// How far off a day is: "today", "tomorrow", "in 10 days".
 #[must_use]
-pub fn away_words(day: NaiveDate, today: NaiveDate) -> String {
-    match (day - today).num_days() {
+pub fn away_words(day: Date, today: Date) -> String {
+    match (day - today).whole_days() {
         0 => "today".to_string(),
         1 => "tomorrow".to_string(),
         n if n > 1 => format!("in {n} days"),
@@ -106,7 +106,7 @@ pub enum PlanItem {
 /// A day that has something on it.
 #[derive(Debug, Clone)]
 pub struct PlanDay {
-    pub day: NaiveDate,
+    pub day: Date,
     /// Milestones, then the other events (those with no time first, then
     /// by time), then the tasks due, as the list gave them.
     pub items: Vec<PlanItem>,
@@ -150,7 +150,7 @@ impl Plan {
 /// The Plan of a Project from its events and its tasks, around the
 /// reader's own today. Done and cancelled tasks are no part of a plan.
 #[must_use]
-pub fn plan(events: &[ListedEvent], tasks: &[ListedTask], today: NaiveDate) -> Plan {
+pub fn plan(events: &[ListedEvent], tasks: &[ListedTask], today: Date) -> Plan {
     let to_do: Vec<&ListedTask> = tasks.iter().filter(|t| !t.status.is_terminal()).collect();
     let undated = to_do.iter().filter(|t| t.due_date.is_none()).count();
     let mut overdue: Vec<ListedTask> = to_do
@@ -160,7 +160,7 @@ pub fn plan(events: &[ListedEvent], tasks: &[ListedTask], today: NaiveDate) -> P
         .collect();
     // Stable: two tasks due one day stay as the list had them.
     overdue.sort_by_key(|t| t.due_date);
-    let due_by = |day: NaiveDate| {
+    let due_by = |day: Date| {
         to_do
             .iter()
             .filter(|t| t.due_date.is_some_and(|d| d <= day))
@@ -177,14 +177,14 @@ pub fn plan(events: &[ListedEvent], tasks: &[ListedTask], today: NaiveDate) -> P
             e.event.at_time,
         )
     });
-    let mut due: Vec<(NaiveDate, &ListedTask)> = to_do
+    let mut due: Vec<(Date, &ListedTask)> = to_do
         .iter()
         .filter_map(|t| t.due_date.filter(|d| *d >= today).map(|d| (d, *t)))
         .collect();
     due.sort_by_key(|(d, _)| *d);
 
     let mut days: Vec<PlanDay> = Vec::new();
-    let mut put = |day: NaiveDate, item: PlanItem| match days.last_mut() {
+    let mut put = |day: Date, item: PlanItem| match days.last_mut() {
         Some(last) if last.day == day => last.items.push(item),
         _ => days.push(PlanDay {
             day,
@@ -217,10 +217,14 @@ pub fn plan(events: &[ListedEvent], tasks: &[ListedTask], today: NaiveDate) -> P
     let mut months: Vec<PlanMonth> = Vec::new();
     for day in days {
         match months.last_mut() {
-            Some(m) if (m.year, m.month) == (day.day.year(), day.day.month()) => m.days.push(day),
+            Some(m)
+                if (m.year, m.month) == (day.day.year(), u32::from(u8::from(day.day.month()))) =>
+            {
+                m.days.push(day)
+            }
             _ => months.push(PlanMonth {
                 year: day.day.year(),
-                month: day.day.month(),
+                month: u32::from(u8::from(day.day.month())),
                 days: vec![day],
             }),
         }
@@ -243,11 +247,11 @@ pub fn month_words(year: i32, month: u32) -> String {
 
 /// A day under its month's heading: "Today", "Tomorrow", or "Thu 10".
 #[must_use]
-pub fn day_words(day: NaiveDate, today: NaiveDate) -> String {
-    match (day - today).num_days() {
+pub fn day_words(day: Date, today: Date) -> String {
+    match (day - today).whole_days() {
         0 => "Today".to_string(),
         1 => "Tomorrow".to_string(),
-        _ => day.format("%a %-d").to_string(),
+        _ => day.strf("%a %-d").to_string(),
     }
 }
 
@@ -280,19 +284,14 @@ mod tests {
     use crate::event::Event;
     use crate::id::{EventId, NodeId, TaskId};
     use crate::task::{Task, TaskPriority, TaskStatus};
-    use chrono::{DateTime, NaiveTime, Utc};
+    use crate::when::{TimeOfDay, Timestamp};
     use uuid::Uuid;
 
-    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    fn day(y: i32, m: u32, d: u32) -> Date {
+        crate::when::ymd(y, m, d).unwrap()
     }
 
-    fn event(
-        title: &str,
-        on: NaiveDate,
-        at: Option<(u32, u32)>,
-        label: Option<&str>,
-    ) -> ListedEvent {
+    fn event(title: &str, on: Date, at: Option<(u32, u32)>, label: Option<&str>) -> ListedEvent {
         ListedEvent {
             event: Event {
                 id: EventId(Uuid::new_v4()),
@@ -300,11 +299,11 @@ mod tests {
                 node_id: Some(NodeId(Uuid::from_u128(1))),
                 title: title.into(),
                 on_day: on,
-                at_time: at.and_then(|(h, m)| NaiveTime::from_hms_opt(h, m, 0)),
+                at_time: at.and_then(|(h, m)| TimeOfDay::from_hms(h, m, 0)),
                 label: label.map(str::to_string),
                 body: None,
-                created_at: DateTime::<Utc>::UNIX_EPOCH,
-                updated_at: DateTime::<Utc>::UNIX_EPOCH,
+                created_at: Timestamp::UNIX_EPOCH,
+                updated_at: Timestamp::UNIX_EPOCH,
             },
             node_title: None,
             may_edit: true,
@@ -312,7 +311,7 @@ mod tests {
         }
     }
 
-    fn task(title: &str, due: Option<NaiveDate>, status: TaskStatus) -> ListedTask {
+    fn task(title: &str, due: Option<Date>, status: TaskStatus) -> ListedTask {
         ListedTask {
             task: Task {
                 id: TaskId(Uuid::new_v4()),
@@ -325,8 +324,8 @@ mod tests {
                 due_date: due,
                 sort_order: 0,
                 completed_at: None,
-                created_at: DateTime::<Utc>::UNIX_EPOCH,
-                updated_at: DateTime::<Utc>::UNIX_EPOCH,
+                created_at: Timestamp::UNIX_EPOCH,
+                updated_at: Timestamp::UNIX_EPOCH,
             },
             blocked_by: 0,
         }

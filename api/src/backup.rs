@@ -9,6 +9,7 @@
 //!   can share, and restore still reads them: `match_attachment_entries`)
 
 use bytes::Bytes;
+use common::when::Timestamp;
 use common::{
     activity::ActivityRecord,
     attachment::Attachment,
@@ -556,7 +557,7 @@ pub async fn create_backup(
     let job_id = Uuid::new_v4();
     let manifest = BackupManifest {
         schema_version: common::backup::SCHEMA_VERSION,
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         created_by: owner_id.to_string(),
         entity_counts: entity_counts.clone(),
     };
@@ -1945,7 +1946,7 @@ pub(crate) async fn restore_activity(
     let subjects: Vec<&str> = kept.iter().map(|r| r.subject_id.as_str()).collect();
     let actions: Vec<&str> = kept.iter().map(|r| r.action.as_str()).collect();
     let metadata: Vec<&serde_json::Value> = kept.iter().map(|r| &r.metadata).collect();
-    let created: Vec<chrono::DateTime<chrono::Utc>> = kept.iter().map(|r| r.created_at).collect();
+    let created: Vec<Timestamp> = kept.iter().map(|r| r.created_at).collect();
     let done = sqlx::query(
         r#"
         INSERT INTO activity_log (id, node_id, subject_id, action, metadata, created_at)
@@ -2130,8 +2131,8 @@ mod tests {
             project_state_at: None,
             tags: vec![],
             pinned: false,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
             edge_count: 0,
         }
     }
@@ -2172,7 +2173,7 @@ mod tests {
 
     #[test]
     fn a_format_3_preview_counts_nodeless_notes_as_captures() {
-        let at = chrono::Utc::now();
+        let at = Timestamp::now();
         let note = |n: u128, node: Option<u128>| BackupNote {
             id: common::id::NoteId(Uuid::from_u128(n)),
             node_id: node.map(|m| common::id::NodeId(Uuid::from_u128(m))),
@@ -2204,7 +2205,7 @@ mod tests {
     }
 
     fn task(n: u128, node: Option<u128>) -> common::backup::BackupTask {
-        let at = chrono::Utc::now();
+        let at = Timestamp::now();
         common::backup::BackupTask {
             id: common::id::TaskId(Uuid::from_u128(n)),
             node_id: node.map(|m| NodeId(Uuid::from_u128(m))),
@@ -2421,7 +2422,7 @@ mod tests {
     fn only_this_releases_backup_format_restores() {
         let manifest = |v: u32| BackupManifest {
             schema_version: v,
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
             created_by: "admin".into(),
             entity_counts: EntityCounts {
                 nodes: 0,
@@ -2502,7 +2503,7 @@ mod tests {
     fn manifest_at(schema_version: u32) -> BackupManifest {
         BackupManifest {
             schema_version,
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
             created_by: "admin".into(),
             entity_counts: EntityCounts {
                 nodes: 0,
@@ -2535,7 +2536,7 @@ mod tests {
             content_type: "image/png".into(),
             size_bytes: size,
             s3_key: key,
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
         })
         .collect()
     }

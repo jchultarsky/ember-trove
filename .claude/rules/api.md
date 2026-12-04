@@ -44,6 +44,15 @@ cargo check && cargo clippy -- -D warnings
     fresh. Give a backfill's snapshots their own `created_by`
     (`system:backfill-…`).
 
+- **Dates and times are `common::when`** (2026-12-04; chrono is gone,
+  RUSTSEC-2026-0543): `Timestamp` (UTC; sqlx `timestamptz`), `TimeOfDay`
+  (`time`), and `time::Date` (`date`). Their text is chrono's, which every
+  tab, archive and webhook already reads: `Timestamp::rfc3339()`
+  (fraction of 0/3/6/9 digits, `Z`), `HH:MM:SS`. Never serialize a
+  `time::OffsetDateTime` or `time::Time` directly: their serde form is
+  another one. Parse a typed day with `when::parse_date`, format with
+  `Strf::strf`. Don't add chrono back.
+
 ## Optimistic concurrency (#161 follow-up)
 
 - `PUT /nodes/:id` takes an optional `expected_updated_at`. When it is set, the

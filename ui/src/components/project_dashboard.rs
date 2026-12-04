@@ -24,7 +24,6 @@
 //! `PUT /api/nodes/:id/pin`; on success the dashboard refreshes so
 //! the card slides up/down to its new sort position.
 
-use chrono::{Duration, Utc};
 use common::activity::{
     ActivityAction, RecentActivityEntry, project_state_change_summary, status_change_summary,
 };
@@ -32,6 +31,8 @@ use common::id::NodeId;
 use common::project_focus::{FocusEntry, FocusItem, Step, in_focus_label, moved, over_soft_limit};
 use common::project_state::ProjectState;
 use common::task::{ProjectDashboardEntry, TaskSummary};
+#[allow(unused_imports)]
+use common::when::{Duration, Strf, TimeOfDay, Timestamp};
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
 
@@ -83,7 +84,7 @@ pub fn ProjectDashboard() -> impl IntoView {
         let _ = dashboard_refresh.get();
         // Fetch the last 48h so "Today" + "Yesterday" both have content
         // regardless of when the user opens the dashboard.
-        let since = (Utc::now() - Duration::hours(48)).to_rfc3339();
+        let since = (Timestamp::now() - Duration::hours(48)).rfc3339();
         async move { crate::api::fetch_dashboard_activity(&since, 50).await }
     });
 
@@ -521,9 +522,8 @@ fn ActivityRecap(entries: Vec<RecentActivityEntry>) -> impl IntoView {
         // Empty state hidden — nothing to recap = no section.
         return ().into_any();
     }
-    let now = Utc::now();
-    // Midnight is infallible via `NaiveTime::MIN`; avoids an `.unwrap()` on `and_hms_opt`.
-    let today_start = now.date_naive().and_time(chrono::NaiveTime::MIN).and_utc();
+    let now = Timestamp::now();
+    let today_start = Timestamp::start_of(now.date());
     let yesterday_start = today_start - Duration::days(1);
 
     let (today_entries, older): (Vec<_>, Vec<_>) = entries
@@ -572,7 +572,7 @@ fn ActivityGroup(label: &'static str, entries: Vec<RecentActivityEntry>) -> impl
             </h3>
             <ul class="space-y-1 text-sm">
                 {entries.into_iter().map(|e| {
-                    let time = e.entry.created_at.format("%-I:%M %p").to_string();
+                    let time = e.entry.created_at.strf("%-I:%M %p").to_string();
                     let icon = e.entry.action.icon();
                     let action_label = crate::components::activity_lines::action_label(&e.entry);
                     // A status change says what it became, not just that it
@@ -1055,7 +1055,7 @@ fn TaskChip(task: TaskSummary) -> impl IntoView {
     let color = priority_color_hex(&task.priority);
     let due_label = task
         .due_date
-        .map(|d| d.format("%b %-d").to_string())
+        .map(|d| d.strf("%b %-d").to_string())
         .unwrap_or_default();
     let has_due = task.due_date.is_some();
     let waiting = matches!(task.status, common::task::TaskStatus::Waiting);

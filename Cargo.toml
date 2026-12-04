@@ -72,7 +72,10 @@ aws-lc-rs    = "1"
 
 # Common domain types
 uuid   = { version = "1", features = ["v4", "serde"] }
-chrono = { version = "0.4", features = ["serde"] }
+# Dates and times (2026-12-04: replaced chrono, RUSTSEC-2026-0543). The
+# text forms are ours, in `common::when`; `serde-human-readable` gives a
+# `Date` its `YYYY-MM-DD`.
+time = { version = "0.3", features = ["serde", "serde-human-readable", "formatting", "parsing", "macros"] }
 
 [profile.dist]
 inherits = "release"

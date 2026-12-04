@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -13,5 +13,5 @@ pub struct NodeVersion {
     pub body: String,
     /// Cognito sub of the user who saved this version.
     pub created_by: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }

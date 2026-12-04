@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     activity::{ActivityAction, ActivityEntry, ActivityRecord, ActivityScope, RecentActivityEntry},
@@ -98,7 +98,7 @@ pub trait ActivityRepo: Send + Sync {
     async fn list_recent_for_owner(
         &self,
         owner_id: &str,
-        since: DateTime<Utc>,
+        since: Timestamp,
         limit: i64,
     ) -> Result<Vec<RecentActivityEntry>, EmberTroveError>;
 
@@ -134,7 +134,7 @@ struct ActivityRow {
     subject_id: String,
     action: String,
     metadata: serde_json::Value,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl ActivityRow {
@@ -243,7 +243,7 @@ impl ActivityRepo for PgActivityRepo {
     async fn list_recent_for_owner(
         &self,
         owner_id: &str,
-        since: DateTime<Utc>,
+        since: Timestamp,
         limit: i64,
     ) -> Result<Vec<RecentActivityEntry>, EmberTroveError> {
         // Join activity_log to nodes so we can both filter by ownership

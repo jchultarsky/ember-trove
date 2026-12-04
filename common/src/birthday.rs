@@ -12,7 +12,7 @@
 //! ([`crate::person::MembershipView::redacted`]), and a message about one
 //! names the field, never the value.
 
-use chrono::{Datelike, NaiveDate};
+use crate::when::Date;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -86,7 +86,7 @@ impl Birthday {
         {
             return Err(BirthdayError::YearOutOfRange);
         }
-        NaiveDate::from_ymd_opt(self.year.unwrap_or(A_LEAP_YEAR), self.month, self.day)
+        crate::when::ymd(self.year.unwrap_or(A_LEAP_YEAR), self.month, self.day)
             .map(|_| self)
             .ok_or(BirthdayError::NotADay)
     }
@@ -95,13 +95,13 @@ impl Birthday {
     /// year that has none (developer's choice, #383). `None` for a year
     /// before the person was born, or a birthday that is not a day.
     #[must_use]
-    pub fn in_year(self, year: i32) -> Option<NaiveDate> {
+    pub fn in_year(self, year: i32) -> Option<Date> {
         if self.year.is_some_and(|born| year < born) {
             return None;
         }
-        NaiveDate::from_ymd_opt(year, self.month, self.day).or_else(|| {
+        crate::when::ymd(year, self.month, self.day).or_else(|| {
             (self.month == 2 && self.day == 29)
-                .then(|| NaiveDate::from_ymd_opt(year, 2, 28))
+                .then(|| crate::when::ymd(year, 2, 28))
                 .flatten()
         })
     }
@@ -118,7 +118,7 @@ impl Birthday {
 
     /// Each day it falls on between two days, both included, in order.
     #[must_use]
-    pub fn falls_in(self, from: NaiveDate, to: NaiveDate) -> Vec<NaiveDate> {
+    pub fn falls_in(self, from: Date, to: Date) -> Vec<Date> {
         (from.year()..=to.year())
             .filter_map(|year| self.in_year(year))
             .filter(|day| (from..=to).contains(day))
@@ -193,7 +193,7 @@ pub fn month_name(month: u32) -> Option<&'static str> {
 pub struct BirthdayOn {
     pub person_id: PersonId,
     pub display_name: String,
-    pub on_day: NaiveDate,
+    pub on_day: Date,
     /// How old they turn that day, when the year is known.
     #[serde(default)]
     pub age: Option<u32>,
@@ -215,8 +215,8 @@ impl BirthdayOn {
 #[must_use]
 pub fn in_window<'a>(
     people: impl IntoIterator<Item = (PersonId, &'a str, Birthday)>,
-    from: NaiveDate,
-    to: NaiveDate,
+    from: Date,
+    to: Date,
 ) -> Vec<BirthdayOn> {
     let mut found: Vec<BirthdayOn> = people
         .into_iter()
@@ -247,8 +247,8 @@ mod tests {
     use super::*;
     use uuid::Uuid;
 
-    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    fn day(y: i32, m: u32, d: u32) -> Date {
+        crate::when::ymd(y, m, d).unwrap()
     }
 
     fn b(month: u32, day: u32, year: Option<i32>) -> Birthday {

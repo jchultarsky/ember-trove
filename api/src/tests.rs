@@ -21,6 +21,7 @@
 //!   `X-Real-IP`, `X-Forwarded-For`, or `ConnectInfo<SocketAddr>`.
 //!   All requests to rate-limited routes include `X-Forwarded-For: 127.0.0.1`.
 
+use common::when::{Date, Timestamp};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -33,7 +34,6 @@ use axum::{
     http::{Request, StatusCode},
 };
 use axum_extra::extract::cookie::Key;
-use chrono::NaiveDate;
 use common::{
     EmberTroveError,
     activity::{ActivityAction, ActivityEntry},
@@ -204,7 +204,7 @@ impl NodeRepo for StubNodeRepo {
             id,
             node_type: NodeType::Project,
             project_state: Some(state),
-            project_state_at: Some(chrono::Utc::now()),
+            project_state_at: Some(Timestamp::now()),
             ..fake_node("authz-node", "test-sub")
         };
         Ok(crate::repo::node::StateOutcome {
@@ -411,7 +411,7 @@ impl EdgeRepo for StubEdgeRepo {
             target_id: req.target_id,
             edge_type: req.edge_type,
             label: req.label,
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
         })
     }
     async fn get(&self, id: EdgeId) -> Result<Edge, EmberTroveError> {
@@ -443,7 +443,7 @@ impl EdgeRepo for StubEdgeRepo {
             target_id: az_node(target),
             edge_type,
             label: None,
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
         })
     }
     async fn delete(&self, id: EdgeId) -> Result<(), EmberTroveError> {
@@ -484,7 +484,7 @@ impl EdgeRepo for StubEdgeRepo {
             target_id: child,
             edge_type: common::edge::EdgeType::Contains,
             label: None,
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
         }))
     }
     async fn set_home(
@@ -580,7 +580,7 @@ impl TagRepo for StubTagRepo {
             owner_id: owner.to_string(),
             name: "private name".to_string(),
             color: "#000000".to_string(),
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
         })
     }
     async fn list(&self, _: &str) -> Result<Vec<Tag>, EmberTroveError> {
@@ -724,7 +724,7 @@ fn authz_permissions() -> Vec<Permission> {
         subject_id: subject.to_string(),
         role,
         granted_by: "creator".to_string(),
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
     };
     vec![
         row(
@@ -836,8 +836,8 @@ fn stub_task(id: TaskId) -> Task {
         focus_date: None,
         due_date: None,
         sort_order: 0,
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
         completed_at: None,
     }
 }
@@ -937,17 +937,14 @@ impl TaskRepo for StubTaskRepo {
         }
         Ok(stub_task(id))
     }
-    async fn purge_deleted_before(
-        &self,
-        _: chrono::DateTime<chrono::Utc>,
-    ) -> Result<u64, EmberTroveError> {
+    async fn purge_deleted_before(&self, _: Timestamp) -> Result<u64, EmberTroveError> {
         Ok(0)
     }
     async fn list_my_day(
         &self,
         _: &str,
         _: Option<&str>,
-        _: NaiveDate,
+        _: Date,
     ) -> Result<Vec<MyDayTask>, EmberTroveError> {
         unimplemented!()
     }
@@ -974,7 +971,7 @@ impl TaskRepo for StubTaskRepo {
     async fn max_task_updated_for_nodes(
         &self,
         _: &[NodeId],
-    ) -> Result<Vec<(NodeId, chrono::DateTime<chrono::Utc>)>, EmberTroveError> {
+    ) -> Result<Vec<(NodeId, Timestamp)>, EmberTroveError> {
         Ok(Vec::new())
     }
     async fn list_all_for_owner(&self, _: &str) -> Result<Vec<Task>, EmberTroveError> {
@@ -987,8 +984,8 @@ impl TaskRepo for StubTaskRepo {
         &self,
         _: &str,
         _: Option<&str>,
-        _: NaiveDate,
-        _: NaiveDate,
+        _: Date,
+        _: Date,
     ) -> Result<Vec<MyDayTask>, EmberTroveError> {
         unimplemented!()
     }
@@ -1045,10 +1042,7 @@ impl crate::repo::capture::CaptureRepo for StubCaptureRepo {
         stub_owned(id, owner)?;
         Ok(stub_capture(id.0, owner, "back"))
     }
-    async fn purge_deleted_before(
-        &self,
-        _: chrono::DateTime<chrono::Utc>,
-    ) -> Result<u64, EmberTroveError> {
+    async fn purge_deleted_before(&self, _: Timestamp) -> Result<u64, EmberTroveError> {
         unimplemented!()
     }
     async fn list_all(&self) -> Result<Vec<common::capture::Capture>, EmberTroveError> {
@@ -1088,8 +1082,8 @@ impl crate::repo::capture::CaptureRepo for StubCaptureRepo {
                     owner_id: owner.to_string(),
                     body: req.body,
                     color: req.color,
-                    created_at: chrono::Utc::now(),
-                    updated_at: chrono::Utc::now(),
+                    created_at: Timestamp::now(),
+                    updated_at: Timestamp::now(),
                     edited_at: None,
                 })
             }
@@ -1126,8 +1120,8 @@ fn stub_capture(id: Uuid, owner: &str, body: &str) -> common::capture::Capture {
         owner_id: owner.to_string(),
         body: body.to_string(),
         color: STUB_STORED_COLOR,
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
     }
 }
 
@@ -1154,8 +1148,8 @@ fn echo_note(
             owner_id: "someone".to_string(),
             body: format!("{scope}reader={} admin={}", reader.subject, reader.admin),
             color: "default".to_string(),
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
             edited_at: None,
         },
         may_edit: false,
@@ -1219,15 +1213,12 @@ impl NoteRepo for StubNoteRepo {
             owner_id: format!("author-not-{}", actor.subject),
             body: "restored".to_string(),
             color: "yellow".to_string(),
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
             edited_at: None,
         })
     }
-    async fn purge_deleted_before(
-        &self,
-        _: chrono::DateTime<chrono::Utc>,
-    ) -> Result<u64, EmberTroveError> {
+    async fn purge_deleted_before(&self, _: Timestamp) -> Result<u64, EmberTroveError> {
         Ok(0)
     }
     async fn feed(
@@ -1285,7 +1276,7 @@ impl AttachmentRepo for StubAttachmentRepo {
             content_type: "application/pdf".to_string(),
             size_bytes: 1,
             s3_key: "k".to_string(),
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
         })
     }
     async fn delete(&self, _: AttachmentId) -> Result<String, EmberTroveError> {
@@ -1310,7 +1301,7 @@ impl PermissionRepo for StubPermissionRepo {
             subject_id: req.subject_id,
             role: req.role,
             granted_by: granted_by.to_string(),
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
         })
     }
     async fn revoke(&self, id: PermissionId, node: NodeId) -> Result<(), EmberTroveError> {
@@ -1572,7 +1563,7 @@ impl FavoriteRepo for StubFavoriteRepo {
             url: req.url,
             label: req.label,
             position: 0,
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
         })
     }
     async fn delete(&self, _: FavoriteId, _: &str) -> Result<(), EmberTroveError> {
@@ -1599,8 +1590,8 @@ fn fake_node(slug: &str, owner: &str) -> Node {
         project_state_at: None,
         tags: vec![],
         pinned: false,
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
         edge_count: 0,
     }
 }
@@ -1634,7 +1625,7 @@ impl crate::repo::brief::BriefRepo for StubBriefRepo {
         &self,
         node: NodeId,
         fields: &common::brief::BriefFields,
-        expected: Option<chrono::DateTime<chrono::Utc>>,
+        expected: Option<Timestamp>,
         actor: &crate::repo::activity::ActivityActor,
     ) -> Result<(common::brief::ProjectBrief, common::brief::BriefSave), EmberTroveError> {
         assert_eq!(
@@ -1647,7 +1638,7 @@ impl crate::repo::brief::BriefRepo for StubBriefRepo {
         if expected.is_some() {
             return Err(EmberTroveError::PreconditionFailed("stub".into()));
         }
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         Ok((
             common::brief::ProjectBrief {
                 node_id: node,
@@ -1664,7 +1655,7 @@ impl crate::repo::brief::BriefRepo for StubBriefRepo {
     async fn delete(
         &self,
         node: NodeId,
-        _: Option<chrono::DateTime<chrono::Utc>>,
+        _: Option<Timestamp>,
         _: &crate::repo::activity::ActivityActor,
     ) -> Result<(), EmberTroveError> {
         match node.0.as_u128() {
@@ -1710,7 +1701,7 @@ fn stub_focus_item(node: NodeId, why_now: Option<&str>) -> common::project_focus
     common::project_focus::FocusItem {
         node_id: node,
         why_now: why_now.map(str::to_string),
-        added_at: chrono::Utc::now(),
+        added_at: Timestamp::now(),
     }
 }
 
@@ -1795,7 +1786,7 @@ impl crate::repo::project_focus::FocusRepo for StubFocusRepo {
             node_id: az_node(AZ_FOREIGN_NODE),
             position: 0,
             why_now: Some(AZ_OTHERS_WHY.to_string()),
-            added_at: chrono::Utc::now(),
+            added_at: Timestamp::now(),
         }])
     }
 }
@@ -1836,7 +1827,7 @@ fn stub_person_write(
             crate::repo::person::EMAIL_TAKEN.to_string(),
         ));
     }
-    let now = chrono::Utc::now();
+    let now = Timestamp::now();
     Ok(common::person::Person {
         id,
         owner_id: owner.into(),
@@ -1862,7 +1853,7 @@ const STUB_BORN: common::birthday::Birthday = common::birthday::Birthday {
 
 thread_local! {
     /// Whose birthdays were asked for, and over which days (S11b).
-    static BIRTHDAY_READS: std::cell::RefCell<Vec<(String, chrono::NaiveDate, chrono::NaiveDate)>> =
+    static BIRTHDAY_READS: std::cell::RefCell<Vec<(String, Date, Date)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -1968,7 +1959,7 @@ impl crate::repo::person::PersonRepo for StubPersonRepo {
         id: common::id::PersonId,
     ) -> Result<common::person::Person, EmberTroveError> {
         if owner == "test-sub" && matches!(id.0.as_u128(), AZ_PERSON | AZ_SECOND_PERSON) {
-            let now = chrono::Utc::now();
+            let now = Timestamp::now();
             Ok(common::person::Person {
                 id,
                 owner_id: owner.into(),
@@ -1987,7 +1978,7 @@ impl crate::repo::person::PersonRepo for StubPersonRepo {
                 birthday: (id.0.as_u128() == AZ_PERSON).then_some(STUB_BORN),
                 created_at: now,
                 // The version the stub's people are at.
-                updated_at: chrono::DateTime::UNIX_EPOCH,
+                updated_at: Timestamp::UNIX_EPOCH,
             })
         } else {
             Err(EmberTroveError::NotFound(format!("person {id} not found")))
@@ -2005,13 +1996,13 @@ impl crate::repo::person::PersonRepo for StubPersonRepo {
         owner: &str,
         id: common::id::PersonId,
         input: &common::person::PersonInput,
-        expected: Option<chrono::DateTime<chrono::Utc>>,
+        expected: Option<Timestamp>,
     ) -> Result<common::person::Person, EmberTroveError> {
         // Only the caller's own two people exist.
         self.get(owner, id).await?;
         // A version that is not the stored one (the stub's people are at
         // the epoch) is the real repo's 412.
-        if expected.is_some_and(|at| at != chrono::DateTime::UNIX_EPOCH) {
+        if expected.is_some_and(|at| at != Timestamp::UNIX_EPOCH) {
             return Err(EmberTroveError::PreconditionFailed(
                 crate::repo::person::PERSON_CHANGED.into(),
             ));
@@ -2021,8 +2012,8 @@ impl crate::repo::person::PersonRepo for StubPersonRepo {
     async fn birthdays(
         &self,
         owner: &str,
-        from: chrono::NaiveDate,
-        to: chrono::NaiveDate,
+        from: Date,
+        to: Date,
     ) -> Result<Vec<common::birthday::BirthdayOn>, EmberTroveError> {
         BIRTHDAY_READS.with(|r| r.borrow_mut().push((owner.to_string(), from, to)));
         Ok(common::birthday::in_window(
@@ -2144,7 +2135,7 @@ impl crate::repo::person::PersonRepo for StubPersonRepo {
             person,
             role: None,
             note: None,
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
         }])
     }
     async fn add_membership(
@@ -2207,7 +2198,7 @@ fn cascade_history(node: NodeId) -> Vec<ActivityEntry> {
                 .collect::<Vec<_>>(),
             &[],
         ),
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
     };
     vec![
         entry(1, &[AZ_VIEW_PROJECT, AZ_FOREIGN_NODE]),
@@ -2245,7 +2236,7 @@ impl ActivityRepo for StubActivityRepo {
                     subject_id: "test-sub".to_string(),
                     action: ActivityAction::StatusChanged,
                     metadata: serde_json::json!({ "from": "a", "to": "b" }),
-                    created_at: chrono::Utc::now(),
+                    created_at: Timestamp::now(),
                 })
                 .filter(in_scope)
                 .take(usize::try_from(limit).unwrap_or(0))
@@ -2260,7 +2251,7 @@ impl ActivityRepo for StubActivityRepo {
             subject_id: "creator".to_string(),
             action,
             metadata,
-            created_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
         };
         // One audit line first (older tests read `body[0]`), then one
         // History line.
@@ -2291,7 +2282,7 @@ impl ActivityRepo for StubActivityRepo {
     async fn list_recent_for_owner(
         &self,
         _: &str,
-        _: chrono::DateTime<chrono::Utc>,
+        _: Timestamp,
         _: i64,
     ) -> Result<Vec<common::activity::RecentActivityEntry>, EmberTroveError> {
         Ok(cascade_history(az_node(AZ_PARKED_PROJECT))
@@ -2376,8 +2367,8 @@ impl TemplateRepo for StubTemplateRepo {
             body: "private body".to_string(),
             is_default: false,
             created_by: "someone-else".to_string(),
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
         })
     }
     async fn create(
@@ -2499,8 +2490,8 @@ impl WebhookRepo for StubWebhookRepo {
                 secret: None,
                 events: vec![],
                 is_active: true,
-                created_at: chrono::Utc::now(),
-                updated_at: chrono::Utc::now(),
+                created_at: Timestamp::now(),
+                updated_at: Timestamp::now(),
             })
             .collect())
     }
@@ -3394,7 +3385,7 @@ async fn restore_refuses_an_old_backup_before_the_snapshot() {
     let job = BackupJob {
         id: Uuid::new_v4(),
         created_by: "admin".into(),
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         size_bytes: 0,
         s3_key: "backups/old.tar.gz".into(),
         node_count: 1,
@@ -5405,13 +5396,13 @@ async fn the_cards_blocked_counts_are_read_for_the_caller() {
 /// server never puts its own day in a reader's place.
 #[tokio::test]
 async fn a_cards_next_milestone_is_read_from_the_readers_own_today() {
-    let day = |d: u32| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+    let day = |d: u32| common::when::ymd(2026, 12, d).unwrap();
     let repo = Arc::new(StubEventRepo::default());
     let state = AppState {
         events: repo.clone(),
         ..test_state()
     };
-    let seed = |title: &str, on: chrono::NaiveDate, label: Option<&str>, node: Option<u128>| {
+    let seed = |title: &str, on: Date, label: Option<&str>, node: Option<u128>| {
         repo.rows.lock().unwrap().push(stored_event(
             Uuid::new_v4(),
             "test-sub",
@@ -6243,7 +6234,7 @@ async fn birthdays_are_read_for_the_caller_alone_an_admin_included() {
     };
     let (status, _) = people_call_as(admin, uri).await;
     assert_eq!(status, StatusCode::OK);
-    let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+    let day = |d| common::when::ymd(2026, 12, d).unwrap();
     BIRTHDAY_READS.with(|r| {
         assert_eq!(
             *r.borrow(),
@@ -6942,7 +6933,7 @@ impl ActivityRepo for RecordingActivityRepo {
     async fn list_recent_for_owner(
         &self,
         _: &str,
-        _: chrono::DateTime<chrono::Utc>,
+        _: Timestamp,
         _: i64,
     ) -> Result<Vec<common::activity::RecentActivityEntry>, EmberTroveError> {
         Ok(vec![])
@@ -7831,7 +7822,7 @@ async fn a_person_can_be_added_only_to_a_project() {
 
 #[tokio::test]
 async fn a_project_status_can_be_set_only_on_a_project_but_always_cleared() {
-    let stale = chrono::Utc::now().to_rfc3339();
+    let stale = Timestamp::now().rfc3339();
     // A precondition makes the stub answer 412, which proves the request got
     // past the gate without needing a real update.
     let set = |node: u128, value: serde_json::Value| {
@@ -8213,10 +8204,7 @@ impl crate::repo::account::AccountRepo for StubAccountRepo {
             .push(format!("demoted {subject_id}"));
         Ok(STUB_DEMOTED_AT)
     }
-    async fn purge_demotions_before(
-        &self,
-        _: chrono::DateTime<chrono::Utc>,
-    ) -> Result<u64, EmberTroveError> {
+    async fn purge_demotions_before(&self, _: Timestamp) -> Result<u64, EmberTroveError> {
         Ok(0)
     }
     async fn mark_deleted(&self, subject_id: &str, _by: &str) -> Result<(), EmberTroveError> {
@@ -8227,10 +8215,7 @@ impl crate::repo::account::AccountRepo for StubAccountRepo {
         self.rows.lock().unwrap().insert(subject_id.to_string());
         Ok(())
     }
-    async fn purge_deleted_before(
-        &self,
-        _: chrono::DateTime<chrono::Utc>,
-    ) -> Result<u64, EmberTroveError> {
+    async fn purge_deleted_before(&self, _: Timestamp) -> Result<u64, EmberTroveError> {
         Ok(0)
     }
     async fn deleted(&self) -> Result<Vec<String>, EmberTroveError> {
@@ -9484,7 +9469,7 @@ const AZ_OTHERS_COMPANY: u128 = 0xa2_0d01;
 /// The version every stub company is at.
 const STUB_COMPANY_VERSION: &str = "2026-11-28T10:00:00Z";
 
-fn stub_company_version() -> chrono::DateTime<chrono::Utc> {
+fn stub_company_version() -> Timestamp {
     STUB_COMPANY_VERSION.parse().expect("a date")
 }
 
@@ -9551,7 +9536,7 @@ impl crate::repo::company::CompanyRepo for StubCompanyRepo {
         owner: &str,
         id: common::id::CompanyId,
         input: &common::company::CompanyInput,
-        expected: chrono::DateTime<chrono::Utc>,
+        expected: Timestamp,
     ) -> Result<common::company::Company, EmberTroveError> {
         stub_company_owned(id, owner)?;
         if expected != stub_company_version() {
@@ -10770,7 +10755,7 @@ async fn an_account_numbers_fields_are_checked_before_anything_is_looked_up() {
 // ── Events (S11a, #379) ───────────────────────────────────────────────────────
 
 fn stored_event(id: Uuid, owner: &str, input: &common::event::EventInput) -> common::event::Event {
-    let now = chrono::Utc::now();
+    let now = Timestamp::now();
     common::event::Event {
         id: common::id::EventId(id),
         owner_id: owner.to_string(),
@@ -10795,7 +10780,7 @@ struct StubEventRepo {
     /// (event, person, the account whose person it is).
     named: std::sync::Mutex<Vec<(common::id::EventId, common::id::PersonId, String)>>,
     /// The day each read of the next milestones was asked from.
-    milestones_from: std::sync::Mutex<Vec<chrono::NaiveDate>>,
+    milestones_from: std::sync::Mutex<Vec<Date>>,
 }
 
 impl StubEventRepo {
@@ -10860,8 +10845,8 @@ impl crate::repo::event::EventRepo for StubEventRepo {
     async fn list(
         &self,
         subject: &str,
-        from: chrono::NaiveDate,
-        to: chrono::NaiveDate,
+        from: Date,
+        to: Date,
     ) -> Result<common::event::EventList, EmberTroveError> {
         self.asked_for.lock().unwrap().push(subject.to_string());
         let grants = authz_permissions();
@@ -10924,7 +10909,7 @@ impl crate::repo::event::EventRepo for StubEventRepo {
     async fn next_milestones(
         &self,
         nodes: &[NodeId],
-        from: chrono::NaiveDate,
+        from: Date,
     ) -> Result<Vec<(NodeId, common::plan::NextMilestone)>, EmberTroveError> {
         self.milestones_from.lock().unwrap().push(from);
         let rows = self.rows.lock().unwrap();
@@ -10962,7 +10947,7 @@ impl crate::repo::event::EventRepo for StubEventRepo {
         id: common::id::EventId,
         seen: crate::repo::event::Seen<'_>,
         input: &common::event::EventInput,
-        expected: chrono::DateTime<chrono::Utc>,
+        expected: Timestamp,
     ) -> Result<common::event::Event, EmberTroveError> {
         let mut rows = self.rows.lock().unwrap();
         let Some(row) = rows.iter_mut().find(|e| e.id == id) else {
@@ -10973,7 +10958,7 @@ impl crate::repo::event::EventRepo for StubEventRepo {
         }
         *row = common::event::Event {
             created_at: row.created_at,
-            updated_at: row.updated_at + chrono::Duration::microseconds(1),
+            updated_at: row.updated_at + common::when::Duration::microseconds(1),
             ..stored_event(id.0, &row.owner_id, input)
         };
         Ok(row.clone())
@@ -11308,7 +11293,7 @@ impl EventsApp {
 fn event_input(title: &str) -> common::event::EventInput {
     common::event::EventInput {
         title: title.to_string(),
-        on_day: chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+        on_day: common::when::ymd(2026, 12, 1).unwrap(),
         at_time: None,
         label: None,
         body: None,

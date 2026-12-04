@@ -13,7 +13,7 @@
 //! role only ([`MembershipView::redacted`]). Public share links were removed
 //! in #147, before this existed.
 
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -66,8 +66,8 @@ pub struct Person {
     /// A month and a day, and the year when known (S11b). Owner only,
     /// like every field here.
     pub birthday: Option<Birthday>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl Person {
@@ -135,8 +135,8 @@ struct PersonWire {
     /// Absent from an archive made before format 21.
     #[serde(default)]
     birthday: Option<Birthday>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl From<PersonWire> for Person {
@@ -201,7 +201,7 @@ pub struct PersonBody {
     /// that version; else 412 and nothing is written. Without it, a tab
     /// that is out of date could undo a merge by saving over it.
     #[serde(default)]
-    pub expected_updated_at: Option<DateTime<Utc>>,
+    pub expected_updated_at: Option<Timestamp>,
 }
 
 impl PersonBody {
@@ -638,7 +638,7 @@ pub struct Membership {
     pub person: Person,
     pub role: Option<String>,
     pub note: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// A membership row as backups store it (people are a separate list).
@@ -649,7 +649,7 @@ pub struct MembershipRecord {
     pub person_id: PersonId,
     pub role: Option<String>,
     pub note: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// A membership as the node page receives it. For the person's owner it
@@ -1289,7 +1289,7 @@ mod tests {
 
     #[test]
     fn people_who_share_an_address_are_counted_within_one_account() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let person = |owner: &str, emails: &[&str]| Person {
             id: PersonId::new(),
             owner_id: owner.into(),
@@ -1321,7 +1321,7 @@ mod tests {
     }
 
     fn membership(owner: &str) -> Membership {
-        let now = Utc::now();
+        let now = Timestamp::now();
         Membership {
             id: MembershipId::new(),
             node_id: NodeId::new(),

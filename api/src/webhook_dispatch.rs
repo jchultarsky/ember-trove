@@ -13,9 +13,9 @@
 //! task event goes to the hooks of the task's author, and only while that
 //! person can still see the task's node ([`dispatch_task_event`]).
 
+use common::when::Timestamp;
 use std::sync::Arc;
 
-use chrono::Utc;
 use common::{id::NodeId, webhook::WebhookPayload};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -232,7 +232,7 @@ async fn deliver(
         webhook_id: hook.id,
         node_id,
         triggered_by: triggered_by.to_string(),
-        timestamp: Utc::now(),
+        timestamp: Timestamp::now(),
     };
     let body = match serde_json::to_string(&payload) {
         Ok(b) => b,

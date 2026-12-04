@@ -162,6 +162,7 @@ mod tests {
     use common::edge::{EdgeEnd, EdgeType, EdgeWithTitles};
     use common::id::{EdgeId, NodeId};
     use common::node::{NodeStatus, NodeType};
+    use common::when::Timestamp;
     use uuid::Uuid;
 
     fn id(n: u128) -> NodeId {
@@ -178,7 +179,7 @@ mod tests {
             target_title: "the source".to_string(),
             edge_type: EdgeType::References,
             label: None,
-            created_at: chrono::DateTime::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
             source_node: Some(EdgeEnd {
                 node_type: NodeType::Article,
                 status,

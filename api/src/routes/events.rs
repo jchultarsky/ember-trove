@@ -23,7 +23,7 @@ use axum::{
     http::StatusCode,
     routing::get,
 };
-use chrono::NaiveDate;
+use common::when::Date;
 use common::{
     auth::AuthClaims,
     event::{
@@ -65,8 +65,8 @@ pub fn router() -> Router<AppState> {
 /// query string; a day is not text a person wrote.
 #[derive(Debug, Deserialize)]
 struct Window {
-    from: NaiveDate,
-    to: NaiveDate,
+    from: Date,
+    to: Date,
 }
 
 /// The event, for a caller who may see it; for anyone else the same 404
@@ -136,7 +136,7 @@ async fn list_events(
     Extension(claims): Extension<AuthClaims>,
     Query(window): Query<Window>,
 ) -> Result<Json<EventList>, ApiError> {
-    let days = (window.to - window.from).num_days();
+    let days = (window.to - window.from).whole_days();
     if !(0..=MAX_WINDOW_DAYS).contains(&days) {
         return Err(ApiError::Validation(format!(
             "the days asked for must be in order and at most {MAX_WINDOW_DAYS} apart"

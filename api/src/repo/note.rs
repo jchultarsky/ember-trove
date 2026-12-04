@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     id::{NodeId, NoteId},
@@ -14,9 +14,9 @@ pub struct NoteFeedFilter {
     /// Only notes attached to this node.
     pub node_id: Option<NodeId>,
     /// Inclusive lower bound on `created_at`.
-    pub from: Option<DateTime<Utc>>,
+    pub from: Option<Timestamp>,
     /// Exclusive upper bound on `created_at` (caller passes start-of-next-day).
-    pub to: Option<DateTime<Utc>>,
+    pub to: Option<Timestamp>,
     /// Case-insensitive substring filter on the body.
     pub q: Option<String>,
     pub sort: NoteSort,
@@ -138,7 +138,7 @@ pub trait NoteRepo: Send + Sync {
     -> Result<Note, EmberTroveError>;
 
     /// Hard-delete tombstones older than `cutoff`. Returns rows purged.
-    async fn purge_deleted_before(&self, cutoff: DateTime<Utc>) -> Result<u64, EmberTroveError>;
+    async fn purge_deleted_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError>;
 
     /// All notes for a node, newest first, each with what `reader` may do
     /// to it. The caller has checked that `reader` may view the node.
@@ -184,9 +184,9 @@ struct NoteRow {
     owner_id: String,
     body: String,
     color: String,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
-    edited_at: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+    edited_at: Option<Timestamp>,
 }
 
 impl NoteRow {
@@ -403,7 +403,7 @@ impl NoteRepo for PgNoteRepo {
         Ok(row.into_note())
     }
 
-    async fn purge_deleted_before(&self, cutoff: DateTime<Utc>) -> Result<u64, EmberTroveError> {
+    async fn purge_deleted_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError> {
         let result =
             sqlx::query("DELETE FROM node_notes WHERE deleted_at IS NOT NULL AND deleted_at < $1")
                 .bind(cutoff)

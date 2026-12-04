@@ -12,7 +12,9 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
-use chrono::Utc;
+#[allow(unused_imports)]
+use common::when::{Strf, Timestamp};
+
 use common::auth::AuthClaims;
 use std::io::Write;
 
@@ -71,8 +73,8 @@ async fn export_all(
                 status,
                 node.slug,
                 tags_yaml,
-                node.created_at.format("%Y-%m-%dT%H:%M:%SZ"),
-                node.updated_at.format("%Y-%m-%dT%H:%M:%SZ"),
+                node.created_at.strf("%Y-%m-%dT%H:%M:%SZ"),
+                node.updated_at.strf("%Y-%m-%dT%H:%M:%SZ"),
             );
 
             let body = node.body.as_deref().unwrap_or("");
@@ -101,7 +103,7 @@ async fn export_all(
     .await
     .map_err(|e| ApiError::Internal(format!("spawn_blocking failed: {e}")))??;
 
-    let date = Utc::now().format("%Y-%m-%d");
+    let date = Timestamp::now().strf("%Y-%m-%d");
     let disposition = format!("attachment; filename=\"ember-trove-export-{date}.zip\"");
 
     let mut headers = HeaderMap::new();

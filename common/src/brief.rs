@@ -15,7 +15,7 @@
 //! Everything here is pure, so the rule and the limits are unit-tested
 //! once and shared by the API and the UI.
 
-use chrono::{DateTime, TimeDelta, Utc};
+use crate::when::{Duration, Timestamp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -47,10 +47,10 @@ pub struct ProjectBrief {
     pub author_id: String,
     /// When this Brief became current (a supersede resets it). The
     /// coalesce window is measured from here, like the edit-activity rule.
-    pub stated_at: DateTime<Utc>,
+    pub stated_at: Timestamp,
     /// The last save; the age the UI shows and the optimistic-concurrency
     /// version (`expected_updated_at`).
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 /// `PUT /nodes/{id}/brief` body.
@@ -68,7 +68,7 @@ pub struct BriefInput {
     /// already present is also refused: a client must say which version it
     /// edited (a first Brief sends `None`).
     #[serde(default)]
-    pub expected_updated_at: Option<DateTime<Utc>>,
+    pub expected_updated_at: Option<Timestamp>,
 }
 
 /// A validated, tidied Brief's content.
@@ -158,8 +158,8 @@ impl ProjectBrief {
     /// Whether the Brief is older than `stale_after_days` at `now`
     /// (display only).
     #[must_use]
-    pub fn is_stale(&self, now: DateTime<Utc>, stale_after_days: i64) -> bool {
-        now - self.updated_at >= TimeDelta::days(stale_after_days)
+    pub fn is_stale(&self, now: Timestamp, stale_after_days: i64) -> bool {
+        now - self.updated_at >= Duration::days(stale_after_days)
     }
 }
 
@@ -185,7 +185,7 @@ pub fn save_mode(
     current: Option<&ProjectBrief>,
     new: &BriefFields,
     subject: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> BriefSave {
     let Some(cur) = current else {
         return BriefSave::Create;
@@ -193,7 +193,7 @@ pub fn save_mode(
     if &cur.fields() == new {
         return BriefSave::Unchanged;
     }
-    if cur.author_id == subject && now - cur.stated_at < TimeDelta::minutes(EDIT_COALESCE_MINUTES) {
+    if cur.author_id == subject && now - cur.stated_at < Duration::minutes(EDIT_COALESCE_MINUTES) {
         BriefSave::InPlace
     } else {
         BriefSave::Supersede
@@ -508,15 +508,15 @@ mod tests {
         }
     }
 
-    fn brief(author: &str, stated_mins_ago: i64, now: DateTime<Utc>) -> ProjectBrief {
+    fn brief(author: &str, stated_mins_ago: i64, now: Timestamp) -> ProjectBrief {
         ProjectBrief {
             node_id: NodeId(Uuid::nil()),
             headline: Some("Waiting on vendor".into()),
             pitch: "We build the thing.".into(),
             points: vec!["Security review".into()],
             author_id: author.into(),
-            stated_at: now - TimeDelta::minutes(stated_mins_ago),
-            updated_at: now - TimeDelta::minutes(1),
+            stated_at: now - Duration::minutes(stated_mins_ago),
+            updated_at: now - Duration::minutes(1),
         }
     }
 
@@ -600,14 +600,14 @@ mod tests {
 
     #[test]
     fn a_first_save_creates() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let f = normalize(&input(None, "p", &[])).unwrap();
         assert_eq!(save_mode(None, &f, "a", now), BriefSave::Create);
     }
 
     #[test]
     fn same_author_inside_the_window_updates_in_place() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let cur = brief("a", EDIT_COALESCE_MINUTES - 1, now);
         let f = normalize(&input(None, "typo fixed", &[])).unwrap();
         assert_eq!(save_mode(Some(&cur), &f, "a", now), BriefSave::InPlace);
@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn the_window_is_measured_from_when_the_brief_was_stated() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         // Saved a minute ago, but stated a whole window ago: supersede.
         let cur = brief("a", EDIT_COALESCE_MINUTES, now);
         let f = normalize(&input(None, "new story", &[])).unwrap();
@@ -624,7 +624,7 @@ mod tests {
 
     #[test]
     fn another_author_always_supersedes() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let cur = brief("a", 0, now);
         let f = normalize(&input(None, "their take", &[])).unwrap();
         assert_eq!(save_mode(Some(&cur), &f, "b", now), BriefSave::Supersede);
@@ -632,7 +632,7 @@ mod tests {
 
     #[test]
     fn an_identical_save_writes_nothing() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let cur = brief("a", 120, now);
         assert_eq!(
             save_mode(Some(&cur), &cur.fields(), "b", now),
@@ -642,16 +642,16 @@ mod tests {
 
     #[test]
     fn staleness_is_by_last_save() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut b = brief("a", 0, now);
         assert!(!b.is_stale(now, STALE_AFTER_DAYS));
-        b.updated_at = now - TimeDelta::days(STALE_AFTER_DAYS);
+        b.updated_at = now - Duration::days(STALE_AFTER_DAYS);
         assert!(b.is_stale(now, STALE_AFTER_DAYS));
     }
 
     #[test]
     fn superseded_metadata_carries_the_words_and_no_contact_details() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let b = brief("sub-a", 0, now);
         let m = superseded_metadata(&b);
         assert_eq!(m["pitch"], "We build the thing.");
@@ -662,7 +662,7 @@ mod tests {
 
     #[test]
     fn history_names_a_superseded_brief_by_headline_then_pitch() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut b = brief("a", 0, now);
         assert_eq!(
             superseded_summary(&superseded_metadata(&b)).as_deref(),

@@ -17,10 +17,9 @@
 //! ends are the caller's own (owner only, no admin bypass; §14), and the
 //! database refuses a link whose ends belong to two accounts.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use utoipa::ToSchema;
 
 use crate::company::{CompanyRef, CompanySummary};
@@ -87,7 +86,7 @@ pub struct LinkRecord {
     pub owner_id: String,
     #[serde(default)]
     pub title: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// Why a link is not accepted. The message names a field and a limit,
@@ -472,7 +471,7 @@ pub fn restorable(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+
     use uuid::Uuid;
 
     fn pid(n: u128) -> PersonId {
@@ -492,7 +491,7 @@ mod tests {
             industry: None,
             website: None,
             description: None,
-            updated_at: Utc.timestamp_opt(0, 0).single().unwrap(),
+            updated_at: Timestamp::from_unix_seconds(0).unwrap(),
         }
     }
 
@@ -744,7 +743,7 @@ mod tests {
             company_id: cid(company),
             owner_id: owner.to_string(),
             title: title.map(str::to_string),
-            created_at: Utc.timestamp_opt(0, 0).single().unwrap(),
+            created_at: Timestamp::from_unix_seconds(0).unwrap(),
         }
     }
 

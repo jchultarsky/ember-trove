@@ -17,7 +17,7 @@
 //! shared node can keep one of its events after the share ends (the
 //! lesson of the 2026-11-10 audit and of #351 for tasks).
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Timelike, Utc};
+use crate::when::{Date, Duration, Strf, TimeOfDay, Timestamp};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -62,18 +62,18 @@ pub struct Event {
     pub node_id: Option<NodeId>,
     pub title: String,
     /// The calendar day, as written.
-    pub on_day: NaiveDate,
+    pub on_day: Date,
     /// The time of day, as written, to the minute.
     #[serde(default)]
     #[schema(value_type = Option<String>)]
-    pub at_time: Option<NaiveTime>,
+    pub at_time: Option<TimeOfDay>,
     /// An open type label ("appointment", "milestone").
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
     pub body: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// An event as one reader is answered it: with its node's title, when it
@@ -107,7 +107,7 @@ pub struct EventPersonRecord {
     pub event_id: EventId,
     pub person_id: PersonId,
     pub owner_id: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// The rows of an archive a restore takes back: each pair once, on an
@@ -157,10 +157,10 @@ pub struct EventList {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct EventInput {
     pub title: String,
-    pub on_day: NaiveDate,
+    pub on_day: Date,
     #[serde(default)]
     #[schema(value_type = Option<String>)]
-    pub at_time: Option<NaiveTime>,
+    pub at_time: Option<TimeOfDay>,
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
@@ -175,7 +175,7 @@ pub struct EventInput {
 pub struct EventUpdate {
     #[serde(flatten)]
     pub event: EventInput,
-    pub expected_updated_at: DateTime<Utc>,
+    pub expected_updated_at: Timestamp,
 }
 
 /// Why an event can't be saved. `Display` names a field and a limit,
@@ -257,8 +257,8 @@ pub fn normalize(input: EventInput) -> Result<EventInput, EventError> {
 
 /// A time of day with its seconds dropped.
 #[must_use]
-pub fn to_the_minute(t: NaiveTime) -> NaiveTime {
-    NaiveTime::from_hms_opt(t.hour(), t.minute(), 0).unwrap_or(t)
+pub fn to_the_minute(t: TimeOfDay) -> TimeOfDay {
+    TimeOfDay::from_hms(u32::from(t.hour()), u32::from(t.minute()), 0).unwrap_or(t)
 }
 
 /// Whether a node of `kind` can have events: a Project or an Area (§11).
@@ -270,7 +270,7 @@ pub fn kind_holds_events(kind: &NodeType) -> bool {
 /// Whether an event on `on_day` has occurred, for a reader whose own
 /// calendar says `today`: its day has passed. Today's events have not.
 #[must_use]
-pub fn occurred(on_day: NaiveDate, today: NaiveDate) -> bool {
+pub fn occurred(on_day: Date, today: Date) -> bool {
     on_day < today
 }
 
@@ -287,7 +287,7 @@ pub struct ByDay {
 /// Split a list (in calendar order, as the API answers it) around the
 /// reader's own today ([`occurred`]).
 #[must_use]
-pub fn by_day(events: Vec<ListedEvent>, today: NaiveDate) -> ByDay {
+pub fn by_day(events: Vec<ListedEvent>, today: Date) -> ByDay {
     let (mut earlier, upcoming): (Vec<_>, Vec<_>) = events
         .into_iter()
         .partition(|e| occurred(e.event.on_day, today));
@@ -298,22 +298,22 @@ pub fn by_day(events: Vec<ListedEvent>, today: NaiveDate) -> ByDay {
 /// The days a person's Events page asks for: a year back and a little
 /// over a year ahead of their today, inside [`MAX_WINDOW_DAYS`].
 #[must_use]
-pub fn page_window(today: NaiveDate) -> (NaiveDate, NaiveDate) {
-    let back = chrono::Duration::days(365);
-    let ahead = chrono::Duration::days(MAX_WINDOW_DAYS - 365);
+pub fn page_window(today: Date) -> (Date, Date) {
+    let back = Duration::days(365);
+    let ahead = Duration::days(MAX_WINDOW_DAYS - 365);
     (
-        today.checked_sub_signed(back).unwrap_or(today),
-        today.checked_add_signed(ahead).unwrap_or(today),
+        today.checked_sub(back).unwrap_or(today),
+        today.checked_add(ahead).unwrap_or(today),
     )
 }
 
 /// An event's day, and its time when it has one, in words: "Tue 1 Dec
 /// 2026" or "Tue 1 Dec 2026, 14:30". As written: no zone is applied.
 #[must_use]
-pub fn when_words(on_day: NaiveDate, at_time: Option<NaiveTime>) -> String {
-    let day = on_day.format("%a %-d %b %Y");
+pub fn when_words(on_day: Date, at_time: Option<TimeOfDay>) -> String {
+    let day = on_day.strf("%a %-d %b %Y");
     match at_time {
-        Some(t) => format!("{day}, {}", t.format("%H:%M")),
+        Some(t) => format!("{day}, {}", t.strf("%H:%M")),
         None => day.to_string(),
     }
 }
@@ -321,21 +321,24 @@ pub fn when_words(on_day: NaiveDate, at_time: Option<NaiveTime>) -> String {
 /// A time of day as a form's field holds it ("14:30"), and back. A
 /// blank field is no time.
 #[must_use]
-pub fn time_field(t: Option<NaiveTime>) -> String {
-    t.map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
+pub fn time_field(t: Option<TimeOfDay>) -> String {
+    t.map(|t| t.strf("%H:%M").to_string()).unwrap_or_default()
 }
 
 /// # Errors
 /// [`EventError::NotATime`] when the field holds something else.
-pub fn parse_time_field(field: &str) -> Result<Option<NaiveTime>, EventError> {
+pub fn parse_time_field(field: &str) -> Result<Option<TimeOfDay>, EventError> {
     let field = field.trim();
     if field.is_empty() {
         return Ok(None);
     }
-    NaiveTime::parse_from_str(field, "%H:%M")
-        .or_else(|_| NaiveTime::parse_from_str(field, "%H:%M:%S"))
+    // `HH:MM` or `HH:MM:SS`; a fraction is not a field's.
+    if field.contains('.') {
+        return Err(EventError::NotATime);
+    }
+    TimeOfDay::parse(field)
         .map(|t| Some(to_the_minute(t)))
-        .map_err(|_| EventError::NotATime)
+        .ok_or(EventError::NotATime)
 }
 
 /// A node an event is on or is going to, as far as the move rule needs:
@@ -437,8 +440,8 @@ mod tests {
     use super::*;
     use uuid::Uuid;
 
-    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    fn day(y: i32, m: u32, d: u32) -> Date {
+        crate::when::ymd(y, m, d).unwrap()
     }
 
     fn input(title: &str) -> EventInput {
@@ -455,14 +458,14 @@ mod tests {
     #[test]
     fn an_event_is_stored_trimmed_with_blanks_dropped_and_the_time_to_the_minute() {
         let clean = normalize(EventInput {
-            at_time: NaiveTime::from_hms_opt(14, 30, 59),
+            at_time: TimeOfDay::from_hms(14, 30, 59),
             label: Some("  ".to_string()),
             body: Some("  line one\nline two \n".to_string()),
             ..input("  Dentist  ")
         })
         .unwrap();
         assert_eq!(clean.title, "Dentist");
-        assert_eq!(clean.at_time, NaiveTime::from_hms_opt(14, 30, 0));
+        assert_eq!(clean.at_time, TimeOfDay::from_hms(14, 30, 0));
         assert_eq!(clean.label, None);
         assert_eq!(clean.body.as_deref(), Some("line one\nline two"));
 
@@ -521,7 +524,8 @@ mod tests {
                 max: MAX_BODY
             })
         );
-        for year in [1899, 2201, 12026] {
+        // (A year past 9999 is no date to `time`: refused when read.)
+        for year in [1899, 2201, 9999] {
             assert!(matches!(
                 normalize(EventInput {
                     on_day: day(year, 1, 1),
@@ -552,8 +556,8 @@ mod tests {
                 at_time: None,
                 label: None,
                 body: None,
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: Timestamp::now(),
+                updated_at: Timestamp::now(),
             },
             node_title: None,
             may_edit: true,
@@ -571,7 +575,7 @@ mod tests {
 
         let (from, to) = page_window(day(2026, 11, 30));
         assert_eq!(from, day(2025, 11, 30));
-        assert_eq!((to - from).num_days(), MAX_WINDOW_DAYS);
+        assert_eq!((to - from).whole_days(), MAX_WINDOW_DAYS);
     }
 
     #[test]
@@ -579,19 +583,16 @@ mod tests {
         let d = day(2026, 12, 1);
         assert_eq!(when_words(d, None), "Tue 1 Dec 2026");
         assert_eq!(
-            when_words(d, NaiveTime::from_hms_opt(14, 30, 0)),
+            when_words(d, TimeOfDay::from_hms(14, 30, 0)),
             "Tue 1 Dec 2026, 14:30"
         );
-        assert_eq!(time_field(NaiveTime::from_hms_opt(9, 5, 0)), "09:05");
+        assert_eq!(time_field(TimeOfDay::from_hms(9, 5, 0)), "09:05");
         assert_eq!(time_field(None), "");
         assert_eq!(parse_time_field("  "), Ok(None));
-        assert_eq!(
-            parse_time_field("09:05"),
-            Ok(NaiveTime::from_hms_opt(9, 5, 0))
-        );
+        assert_eq!(parse_time_field("09:05"), Ok(TimeOfDay::from_hms(9, 5, 0)));
         assert_eq!(
             parse_time_field("09:05:40"),
-            Ok(NaiveTime::from_hms_opt(9, 5, 0))
+            Ok(TimeOfDay::from_hms(9, 5, 0))
         );
         assert_eq!(parse_time_field("25:00"), Err(EventError::NotATime));
         assert_eq!(parse_time_field("soon"), Err(EventError::NotATime));
@@ -605,7 +606,7 @@ mod tests {
             event_id: event,
             person_id: person,
             owner_id: owner.to_string(),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         };
         let events = std::collections::HashSet::from([e1]);
         let people = std::collections::HashMap::from([
@@ -685,14 +686,14 @@ mod tests {
     fn a_restore_takes_back_each_event_once_on_a_restored_node_within_the_limits() {
         let kept = NodeId(Uuid::from_u128(1));
         let gone = NodeId(Uuid::from_u128(2));
-        let now = Utc::now();
+        let now = Timestamp::now();
         let ev = |id: u128, node: Option<NodeId>, title: &str| Event {
             id: EventId(Uuid::from_u128(id)),
             owner_id: "ann".to_string(),
             node_id: node,
             title: title.to_string(),
             on_day: day(2026, 12, 1),
-            at_time: NaiveTime::from_hms_opt(9, 0, 30),
+            at_time: TimeOfDay::from_hms(9, 0, 30),
             label: Some(" ".to_string()),
             body: None,
             created_at: now,
@@ -710,22 +711,20 @@ mod tests {
         let ids: Vec<u128> = back.iter().map(|e| e.id.0.as_u128()).collect();
         assert_eq!(ids, vec![1, 2]);
         // As a save would have stored them.
-        assert_eq!(back[0].at_time, NaiveTime::from_hms_opt(9, 0, 0));
+        assert_eq!(back[0].at_time, TimeOfDay::from_hms(9, 0, 0));
         assert_eq!(back[0].label, None);
     }
 
     #[test]
     fn an_event_reads_back_from_json_as_it_was_written() {
-        let now = DateTime::parse_from_rfc3339("2026-11-30T08:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now = Timestamp::parse("2026-11-30T08:00:00Z").unwrap();
         let event = Event {
             id: EventId(Uuid::from_u128(7)),
             owner_id: "ann".to_string(),
             node_id: None,
             title: "Dentist".to_string(),
             on_day: day(2026, 12, 1),
-            at_time: NaiveTime::from_hms_opt(14, 30, 0),
+            at_time: TimeOfDay::from_hms(14, 30, 0),
             label: Some("appointment".to_string()),
             body: None,
             created_at: now,

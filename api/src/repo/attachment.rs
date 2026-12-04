@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     attachment::Attachment,
@@ -39,7 +39,7 @@ struct AttachmentRow {
     content_type: String,
     size_bytes: i64,
     s3_key: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl From<AttachmentRow> for Attachment {

@@ -18,7 +18,7 @@
 //!
 //! CI runs these in the `repo tests (postgres)` job.
 
-use chrono::{Duration, Utc};
+use common::when::{Date, Duration, Timestamp};
 use common::{
     EmberTroveError,
     node::{CreateNodeRequest, Node, NodeType},
@@ -662,7 +662,7 @@ async fn task_soft_delete_restore_and_purge(pool: PgPool) {
     // for good and restore must fail.
     tasks.delete(task.id).await.expect("second soft delete");
     let purged = tasks
-        .purge_deleted_before(Utc::now() + Duration::seconds(1))
+        .purge_deleted_before(Timestamp::now() + Duration::seconds(1))
         .await
         .expect("purge");
     assert_eq!(purged, 1, "exactly one tombstoned task must be purged");
@@ -958,7 +958,7 @@ fn status_req(status: TaskStatus) -> UpdateTaskRequest {
 #[sqlx::test(migrations = "../migrations")]
 async fn my_day_keeps_done_tasks_only_when_focused_today(pool: PgPool) {
     let tasks = PgTaskRepo::new(pool.clone());
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 3, 12).expect("date");
+    let today = common::when::ymd(2026, 3, 12).expect("date");
     let earlier = today - Duration::days(2);
     let mk = |title: &str, focus| CreateTaskRequest {
         focus_date: Some(focus),
@@ -1013,7 +1013,7 @@ async fn my_day_keeps_done_tasks_only_when_focused_today(pool: PgPool) {
 async fn my_day_carries_over_only_what_asks_for_attention(pool: PgPool) {
     use common::project_state::ProjectState;
     let tasks = PgTaskRepo::new(pool.clone());
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 3, 12).expect("date");
+    let today = common::when::ymd(2026, 3, 12).expect("date");
     let earlier = today - Duration::days(2);
 
     // Where a task can be: (label, node, the state the feed should carry).
@@ -1145,7 +1145,7 @@ async fn my_day_carries_over_only_what_asks_for_attention(pool: PgPool) {
 async fn a_feed_never_carries_the_state_of_a_node_its_reader_cannot_see(pool: PgPool) {
     use common::project_state::ProjectState;
     let tasks = PgTaskRepo::new(pool.clone());
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 3, 12).expect("date");
+    let today = common::when::ymd(2026, 3, 12).expect("date");
     // Bob's project, parked; alice has a task on it but no rights to it.
     let hidden = a_project(&pool, "bob", "bob's parked project", None).await;
     declare(&pool, hidden.id, ProjectState::Parked, "bob").await;
@@ -1200,7 +1200,7 @@ async fn feed_titles(
     tasks: &PgTaskRepo,
     owner: &str,
     viewer: Option<&str>,
-    day: chrono::NaiveDate,
+    day: Date,
     id: common::id::TaskId,
 ) -> [Option<Option<String>>; 3] {
     let pick = |v: Vec<common::task::MyDayTask>| {
@@ -1256,7 +1256,7 @@ fn note_actor(subject: &str) -> super::note::NoteActor<'_> {
 async fn task_feeds_drop_a_task_on_a_node_no_longer_shared(pool: PgPool) {
     let tasks = PgTaskRepo::new(pool.clone());
     let perms = PgPermissionRepo::new(pool.clone());
-    let today = chrono::Utc::now().date_naive();
+    let today = Timestamp::now().date();
     let node = create_node(&pool, "alice", "Alice Plan").await;
     own(&pool, node.id, "alice").await;
     let grant = perms
@@ -1896,7 +1896,7 @@ async fn backfill_035_moves_tokens_keeps_history_and_runs_once(pool: PgPool) {
     assert_eq!(n.project_status.as_deref(), Some("Active"));
     assert_eq!(n.body.as_deref(), Some("## Goals\n\n-\n"));
     // A system change, not an edit: updated_at is untouched.
-    assert_eq!(n.updated_at.to_rfc3339(), "2020-01-01T00:00:00+00:00");
+    assert_eq!(n.updated_at.rfc3339(), "2020-01-01T00:00:00Z");
     let n = get(bold).await;
     assert_eq!(n.project_status.as_deref(), Some("ON HOLD"));
     assert_eq!(n.body.as_deref(), Some("## Status\n\nWaiting on legal.\n"));
@@ -3051,7 +3051,7 @@ async fn activity_reads_skip_an_action_this_build_does_not_know(pool: PgPool) {
     );
 
     let recent = repo
-        .list_recent_for_owner("alice", Utc::now() - Duration::hours(1), 1)
+        .list_recent_for_owner("alice", Timestamp::now() - Duration::hours(1), 1)
         .await
         .expect("recent");
     assert_eq!(
@@ -3091,9 +3091,7 @@ async fn restoring_activity_skips_rows_whose_node_is_not_restored(pool: PgPool) 
     use std::collections::HashSet;
 
     let node = create_node(&pool, "alice", "activity restore").await;
-    let at = chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
-        .expect("ts")
-        .with_timezone(&Utc);
+    let at = Timestamp::parse("2026-01-02T03:04:05Z").expect("ts");
     let kept = ActivityRecord {
         id: ActivityId(uuid::Uuid::new_v4()),
         node_id: node.id,
@@ -3119,18 +3117,14 @@ async fn restoring_activity_skips_rows_whose_node_is_not_restored(pool: PgPool) 
     tx.commit().await.expect("commit");
     assert_eq!(n, 1, "only the row whose node exists is restored");
 
-    let (id, action, metadata, created_at): (
-        uuid::Uuid,
-        String,
-        serde_json::Value,
-        chrono::DateTime<Utc>,
-    ) = sqlx::query_as(
-        "SELECT id, action, metadata, created_at FROM activity_log WHERE node_id = $1",
-    )
-    .bind(node.id.0)
-    .fetch_one(&pool)
-    .await
-    .expect("restored row");
+    let (id, action, metadata, created_at): (uuid::Uuid, String, serde_json::Value, Timestamp) =
+        sqlx::query_as(
+            "SELECT id, action, metadata, created_at FROM activity_log WHERE node_id = $1",
+        )
+        .bind(node.id.0)
+        .fetch_one(&pool)
+        .await
+        .expect("restored row");
     assert_eq!(id, kept.id.0, "id kept");
     assert_eq!(action, kept.action, "unknown action kept verbatim");
     assert_eq!(metadata, kept.metadata);
@@ -3204,7 +3198,7 @@ fn actor(sub: &str) -> super::activity::ActivityActor {
 
 fn status_upd(
     ps: Option<Option<&str>>,
-    expected: Option<chrono::DateTime<Utc>>,
+    expected: Option<Timestamp>,
 ) -> common::node::UpdateNodeRequest {
     common::node::UpdateNodeRequest {
         title: None,
@@ -3218,10 +3212,7 @@ fn status_upd(
 
 // Fixture helper; see `create_node`.
 #[allow(clippy::expect_used)]
-async fn status_rows(
-    pool: &PgPool,
-    node: uuid::Uuid,
-) -> Vec<(serde_json::Value, chrono::DateTime<Utc>)> {
+async fn status_rows(pool: &PgPool, node: uuid::Uuid) -> Vec<(serde_json::Value, Timestamp)> {
     sqlx::query_as(
         "SELECT metadata, created_at FROM activity_log \
          WHERE node_id = $1 AND action = 'status_changed' ORDER BY created_at",
@@ -3863,12 +3854,11 @@ async fn migration_040_makes_every_resource_a_reference_and_keeps_the_rest(pool:
     }
     let resource = insert_raw_node(&pool, "alice", "resource", "a resource", "body").await;
     let article = insert_raw_node(&pool, "alice", "article", "an article", "").await;
-    let before: chrono::DateTime<Utc> =
-        sqlx::query_scalar("SELECT updated_at FROM nodes WHERE id = $1")
-            .bind(resource)
-            .fetch_one(&pool)
-            .await
-            .expect("updated_at");
+    let before: Timestamp = sqlx::query_scalar("SELECT updated_at FROM nodes WHERE id = $1")
+        .bind(resource)
+        .fetch_one(&pool)
+        .await
+        .expect("updated_at");
     // alice has a default for both kinds; bob only for Resource.
     let alice_res = raw_template(&pool, "alice", "resource", "Res", true).await;
     let alice_ref = raw_template(&pool, "alice", "reference", "Ref", true).await;
@@ -3884,7 +3874,7 @@ async fn migration_040_makes_every_resource_a_reference_and_keeps_the_rest(pool:
     .expect("re-run migration 040");
     tx.commit().await.expect("commit");
 
-    let (kind, after): (String, chrono::DateTime<Utc>) =
+    let (kind, after): (String, Timestamp) =
         sqlx::query_as("SELECT node_type::text, updated_at FROM nodes WHERE id = $1")
             .bind(resource)
             .fetch_one(&pool)
@@ -4240,7 +4230,7 @@ async fn migration_041_merges_related_pairs_and_keeps_everything_else(pool: PgPo
                 uuid::Uuid,
                 String,
                 Option<String>,
-                chrono::DateTime<Utc>,
+                Timestamp,
             ),
         >("SELECT id, source_id, target_id, edge_type::text, label, created_at FROM edges")
         .fetch_all(&pool)
@@ -4357,7 +4347,6 @@ async fn a_related_link_is_a_neighbour_and_a_backlink_from_both_ends(pool: PgPoo
 
 #[sqlx::test(migrations = "../migrations")]
 async fn a_restore_merges_a_related_pair_and_archives_the_copy(pool: PgPool) {
-    use chrono::TimeZone;
     use common::backup::BackupData;
     use common::edge::{Edge, EdgeType::RelatedTo};
     use common::id::EdgeId;
@@ -4366,7 +4355,7 @@ async fn a_restore_merges_a_related_pair_and_archives_the_copy(pool: PgPool) {
     let b = create_node(&pool, "alice", "restore rel b").await;
     let nodes = PgNodeRepo::new(pool.clone()).list_all().await.unwrap();
     // An archive from before 041: the pair both ways, both labelled.
-    let at = |s: i64| Utc.timestamp_opt(1_800_000_000 + s, 0).unwrap();
+    let at = |s: i64| Timestamp::from_unix_seconds(1_800_000_000 + s).unwrap();
     let older = Edge {
         id: EdgeId(uuid::Uuid::new_v4()),
         source_id: a.id,
@@ -4619,7 +4608,7 @@ async fn converting_a_link_keeps_its_label_and_age_in_one_step(pool: PgPool) {
 
     let area = insert_raw_node(&pool, "alice", "area", "an area", "").await;
     let r = insert_raw_node(&pool, "alice", "reference", "a ref", "").await;
-    let (id, created): (uuid::Uuid, chrono::DateTime<Utc>) = sqlx::query_as(
+    let (id, created): (uuid::Uuid, Timestamp) = sqlx::query_as(
         "INSERT INTO edges (source_id, target_id, edge_type, label, created_at) \
          VALUES ($1, $2, 'contains', 'kept', now() - interval '3 days') RETURNING id, created_at",
     )
@@ -4637,7 +4626,7 @@ async fn converting_a_link_keeps_its_label_and_age_in_one_step(pool: PgPool) {
         edges_between(&pool, area, r).await,
         vec![(area, r, "references".to_string(), Some("kept".to_string()))]
     );
-    let age: chrono::DateTime<Utc> =
+    let age: Timestamp =
         sqlx::query_scalar("SELECT created_at FROM edges WHERE source_id = $1 AND target_id = $2")
             .bind(area)
             .bind(r)
@@ -4706,7 +4695,7 @@ async fn edges_now(pool: &PgPool) -> Vec<common::edge::Edge> {
             uuid::Uuid,
             String,
             Option<String>,
-            chrono::DateTime<Utc>,
+            Timestamp,
         ),
     >("SELECT id, source_id, target_id, edge_type::text, label, created_at FROM edges")
     .fetch_all(pool)
@@ -4892,7 +4881,6 @@ async fn concurrent_homes_leave_exactly_one(pool: PgPool) {
 
 #[sqlx::test(migrations = "../migrations")]
 async fn a_restore_keeps_each_nodes_oldest_home_and_archives_the_rest(pool: PgPool) {
-    use chrono::TimeZone;
     use common::backup::BackupData;
     use common::edge::{Edge, EdgeType::Contains};
     use common::id::EdgeId;
@@ -4901,7 +4889,7 @@ async fn a_restore_keeps_each_nodes_oldest_home_and_archives_the_rest(pool: PgPo
     let a2 = create_node(&pool, "alice", "restore home a2").await;
     let child = create_node(&pool, "alice", "restore home child").await;
     let nodes = PgNodeRepo::new(pool.clone()).list_all().await.unwrap();
-    let at = |s: i64| Utc.timestamp_opt(1_800_000_000 + s, 0).unwrap();
+    let at = |s: i64| Timestamp::from_unix_seconds(1_800_000_000 + s).unwrap();
     let home = |parent: &Node, secs: i64| Edge {
         id: EdgeId(uuid::Uuid::new_v4()),
         source_id: parent.id,
@@ -4987,7 +4975,7 @@ async fn migration_043_moves_nodeless_notes_into_captures(pool: PgPool) {
             .expect("migration 043");
     }
 
-    let captures: Vec<(uuid::Uuid, String, String, bool, chrono::DateTime<Utc>)> = sqlx::query_as(
+    let captures: Vec<(uuid::Uuid, String, String, bool, Timestamp)> = sqlx::query_as(
         "SELECT id, owner_id, body, deleted_at IS NOT NULL, updated_at FROM captures ORDER BY body COLLATE \"C\"",
     )
     .fetch_all(&pool)
@@ -5001,9 +4989,7 @@ async fn migration_043_moves_nodeless_notes_into_captures(pool: PgPool) {
     assert!(captures.iter().all(|c| c.1 == "alice"));
     assert_eq!(
         captures[0].4,
-        "2026-01-02T00:00:00Z"
-            .parse::<chrono::DateTime<Utc>>()
-            .unwrap(),
+        "2026-01-02T00:00:00Z".parse::<Timestamp>().unwrap(),
         "times kept"
     );
     let notes: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM node_notes")
@@ -5064,13 +5050,13 @@ async fn captures_are_reachable_by_their_owner_only(pool: PgPool) {
     // Purged only once its tombstone is old enough.
     repo.delete(mine.id, "alice").await.unwrap();
     assert_eq!(
-        repo.purge_deleted_before(Utc::now() - Duration::days(1))
+        repo.purge_deleted_before(Timestamp::now() - Duration::days(1))
             .await
             .unwrap(),
         0
     );
     assert_eq!(
-        repo.purge_deleted_before(Utc::now() + Duration::days(1))
+        repo.purge_deleted_before(Timestamp::now() + Duration::days(1))
             .await
             .unwrap(),
         1
@@ -5152,7 +5138,7 @@ async fn a_restore_turns_old_nodeless_notes_into_captures_and_clears_whats_live(
 
     let host = create_node(&pool, "alice", "restore capture host").await;
     let nodes = PgNodeRepo::new(pool.clone()).list_all().await.unwrap();
-    let at = Utc::now() - Duration::days(3);
+    let at = Timestamp::now() - Duration::days(3);
     let note = |node: Option<common::id::NodeId>, body: &str| BackupNote {
         id: NoteId(uuid::Uuid::new_v4()),
         node_id: node,
@@ -5556,7 +5542,7 @@ async fn deleted_accounts_stay_suspended_until_the_sweep(pool: PgPool) {
 
     // Too recent for the sweep.
     let purged = repo
-        .purge_deleted_before(Utc::now() - Duration::days(1))
+        .purge_deleted_before(Timestamp::now() - Duration::days(1))
         .await
         .unwrap();
     assert_eq!(purged, 0);
@@ -5567,7 +5553,7 @@ async fn deleted_accounts_stay_suspended_until_the_sweep(pool: PgPool) {
         .unwrap();
     repo.suspend("live", "admin").await.unwrap();
     let purged = repo
-        .purge_deleted_before(Utc::now() - Duration::days(1))
+        .purge_deleted_before(Timestamp::now() - Duration::days(1))
         .await
         .unwrap();
     assert_eq!(purged, 1);
@@ -5761,7 +5747,7 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
     assert_eq!(named, 0, "History still names A");
 
     // A's live task on B's node now belongs to B, off My Day.
-    let (owner, focus): (String, Option<chrono::NaiveDate>) =
+    let (owner, focus): (String, Option<Date>) =
         sqlx::query_as("SELECT owner_id, focus_date FROM node_tasks WHERE title = 'a live on b'")
             .fetch_one(&pool)
             .await
@@ -6380,7 +6366,7 @@ async fn a_removed_brief_stays_in_history_and_goes_with_its_node(pool: PgPool) {
         .unwrap();
     // A remove names the version it removes, like a save: without one, or
     // with an old one, nothing is removed.
-    for stale in [None, Some(stated.updated_at - chrono::Duration::seconds(1))] {
+    for stale in [None, Some(stated.updated_at - Duration::seconds(1))] {
         let err = repo
             .delete(node, stale, &brief_actor("owner-a"))
             .await
@@ -6869,7 +6855,7 @@ async fn a_demotion_is_recorded_moves_forward_and_is_swept(pool: PgPool) {
     let repo = PgAccountRepo::new(pool.clone());
     assert!(repo.demotions().await.unwrap().is_empty());
 
-    let now = chrono::Utc::now().timestamp();
+    let now = Timestamp::now().unix_seconds();
     let first = repo.record_demotion("sub-a").await.unwrap();
     // Whole seconds, never earlier than the moment itself: a token issued
     // in the same second must still count as older.
@@ -6898,7 +6884,7 @@ async fn a_demotion_is_recorded_moves_forward_and_is_swept(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    let cutoff = chrono::Utc::now() - chrono::TimeDelta::days(1);
+    let cutoff = Timestamp::now() - Duration::days(1);
     assert_eq!(repo.purge_demotions_before(cutoff).await.unwrap(), 1);
     assert_eq!(
         repo.demotions()
@@ -8037,7 +8023,7 @@ async fn a_task_carries_its_completion_date_only_while_done(pool: PgPool) {
     // The database's clock on both sides: the test host's can differ from
     // it by more than a moment (a container after the machine slept).
     let db_now = || async {
-        sqlx::query_scalar::<_, chrono::DateTime<Utc>>("SELECT clock_timestamp()")
+        sqlx::query_scalar::<_, Timestamp>("SELECT clock_timestamp()")
             .fetch_one(&pool)
             .await
             .expect("database time")
@@ -9029,7 +9015,7 @@ async fn two_declarations_at_once_apply_in_order(pool: PgPool) {
         );
         // The date belongs to the write that landed last: not before the
         // History entry of the one that landed first.
-        let first_entry: chrono::DateTime<Utc> = sqlx::query_scalar(
+        let first_entry: Timestamp = sqlx::query_scalar(
             "SELECT min(created_at) FROM activity_log \
              WHERE node_id = $1 AND action = 'project_state_changed'",
         )
@@ -10654,7 +10640,7 @@ async fn raw_note(
     node: Nid,
     owner: &str,
     body: &str,
-    created: chrono::DateTime<Utc>,
+    created: Timestamp,
     updated_after_ms: i64,
 ) -> uuid::Uuid {
     sqlx::query_scalar(
@@ -10671,11 +10657,7 @@ async fn raw_note(
     .expect("raw note")
 }
 
-type NoteDates = (
-    chrono::DateTime<Utc>,
-    chrono::DateTime<Utc>,
-    Option<chrono::DateTime<Utc>>,
-);
+type NoteDates = (Timestamp, Timestamp, Option<Timestamp>);
 
 /// (created_at, updated_at, edited_at) of a note.
 #[allow(clippy::expect_used)]
@@ -10691,8 +10673,8 @@ async fn note_dates(pool: &PgPool, id: uuid::Uuid) -> NoteDates {
 /// machine's clock can carry nanoseconds on Linux; compared with what the
 /// database gives back it would then differ, though it is the same moment.
 #[allow(clippy::expect_used)]
-fn db_grain(t: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
-    chrono::DateTime::from_timestamp_micros(t.timestamp_micros()).expect("in range")
+fn db_grain(t: Timestamp) -> Timestamp {
+    t.to_micros()
 }
 
 fn note_edit(body: &str, color: &str) -> common::note::UpdateNoteRequest {
@@ -10711,9 +10693,7 @@ fn note_edit(body: &str, color: &str) -> common::note::UpdateNoteRequest {
 async fn migration_052_marks_what_showed_edited_and_moves_no_updated_at(pool: PgPool) {
     let node = create_node(&pool, "alice", "notes before 052").await;
     // Microsecond precision, as the database keeps it.
-    let created = chrono::DateTime::parse_from_rfc3339("2026-06-01T09:00:00.250Z")
-        .expect("date")
-        .with_timezone(&Utc);
+    let created = Timestamp::parse("2026-06-01T09:00:00.250Z").expect("date");
     let gaps_ms: [i64; 8] = [0, 1, 2_000, 2_999, 3_000, 3_001, 60_000, 86_400_000];
     let mut live = Vec::new();
     for gap in gaps_ms {
@@ -10808,7 +10788,7 @@ async fn a_notes_edited_date_moves_only_when_its_words_change(pool: PgPool) {
     let notes = PgNoteRepo::new(pool.clone());
     let node = create_node(&pool, "alice", "edited marks").await;
     own(&pool, node.id, "alice").await;
-    let created = db_grain(Utc::now() - Duration::days(30));
+    let created = db_grain(Timestamp::now() - Duration::days(30));
     let id = raw_note(&pool, node.id, "alice", "first words", created, 0).await;
     let note_id = common::id::NoteId(id);
     let alice = note_actor("alice");
@@ -10838,7 +10818,7 @@ async fn a_notes_edited_date_moves_only_when_its_words_change(pool: PgPool) {
 
     // An edit: stamped now (by the database's clock, as the stamp is),
     // and the note stays where it was written.
-    let before: chrono::DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+    let before: Timestamp = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -11026,7 +11006,7 @@ async fn the_feed_orders_by_the_edit_not_by_the_last_write(pool: PgPool) {
     let notes = PgNoteRepo::new(pool.clone());
     let node = create_node(&pool, "alice", "feed order").await;
     own(&pool, node.id, "alice").await;
-    let day = |n: i64| db_grain(Utc::now() - Duration::days(10 - n));
+    let day = |n: i64| db_grain(Timestamp::now() - Duration::days(10 - n));
     let one = raw_note(&pool, node.id, "alice", "one", day(1), 0).await;
     let two = raw_note(&pool, node.id, "alice", "two", day(2), 0).await;
     let three = raw_note(&pool, node.id, "alice", "three", day(3), 0).await;
@@ -11274,7 +11254,7 @@ async fn a_notes_edited_date_survives_a_backup_and_an_older_archive(pool: PgPool
     use common::id::NoteId;
     let host = create_node(&pool, "alice", "restore host").await;
     let nodes = PgNodeRepo::new(pool.clone()).list_all().await.unwrap();
-    let created = Utc::now() - Duration::days(3);
+    let created = Timestamp::now() - Duration::days(3);
     let later = created + Duration::hours(1);
     let edited = created + Duration::minutes(5);
     let note = |body: &str, updated, edited_at| BackupNote {
@@ -11310,7 +11290,7 @@ async fn a_notes_edited_date_survives_a_backup_and_an_older_archive(pool: PgPool
     for (note, want) in archived.iter().zip(expected) {
         let (created_at, updated_at, edited_at) = note_dates(&pool, note.id.0).await;
         // Postgres keeps microseconds; compare at that grain.
-        let micros = |d: chrono::DateTime<Utc>| d.timestamp_micros();
+        let micros = |d: Timestamp| d.unix_micros();
         assert_eq!(micros(created_at), micros(created), "{}", note.body);
         assert_eq!(micros(updated_at), micros(note.updated_at), "{}", note.body);
         assert_eq!(edited_at.map(micros), want.map(micros), "{}", note.body);
@@ -11345,7 +11325,7 @@ async fn a_notes_edited_date_survives_a_backup_and_an_older_archive(pool: PgPool
 async fn an_older_archive_restores_its_repeating_tasks_as_one_time_tasks(pool: PgPool) {
     let tasks = PgTaskRepo::new(pool.clone());
     let node = common::id::NodeId(insert_raw_node(&pool, "alice", "project", "garden", "").await);
-    let due = chrono::NaiveDate::from_ymd_opt(2026, 11, 8).expect("date");
+    let due = common::when::ymd(2026, 11, 8).expect("date");
     let done = tasks
         .create(node, "alice", task_req("water the plants"))
         .await
@@ -11703,9 +11683,9 @@ type CaptureRow = (
     String,
     String,
     String,
-    chrono::DateTime<Utc>,
-    chrono::DateTime<Utc>,
-    Option<chrono::DateTime<Utc>>,
+    Timestamp,
+    Timestamp,
+    Option<Timestamp>,
 );
 
 // Fixture helper; see `create_node`.
@@ -11726,7 +11706,6 @@ async fn capture_rows(pool: &PgPool) -> Vec<CaptureRow> {
 /// `node_tasks.node_id` is then required.
 #[sqlx::test(migrations = false)]
 async fn migration_054_turns_tasks_with_no_node_into_captures_and_requires_a_node(pool: PgPool) {
-    use chrono::Datelike;
     use common::backup::BackupTask;
     use common::id::TaskId;
     use common::task::TaskPriority;
@@ -11743,7 +11722,7 @@ async fn migration_054_turns_tasks_with_no_node_into_captures_and_requires_a_nod
 
     // One due date a month: between them every weekday, and one- and
     // two-digit days, so the SQL's wording meets chrono's on each.
-    let dates: Vec<chrono::NaiveDate> = [
+    let dates: Vec<Date> = [
         (2025, 1, 6),
         (2025, 2, 11),
         (2025, 3, 19),
@@ -11758,14 +11737,14 @@ async fn migration_054_turns_tasks_with_no_node_into_captures_and_requires_a_nod
         (2026, 12, 25),
     ]
     .into_iter()
-    .map(|(y, m, d)| chrono::NaiveDate::from_ymd_opt(y, m, d).expect("date"))
+    .map(|(y, m, d)| common::when::ymd(y, m, d).expect("date"))
     .collect();
     let weekdays: std::collections::HashSet<_> = dates.iter().map(|d| d.weekday()).collect();
     assert_eq!(weekdays.len(), 7, "the fixture covers every weekday");
 
     const STATES: [&str; 4] = ["open", "waiting", "done", "cancelled"];
     // (title, state, due date, in the trash, on the node)
-    let mut seeds: Vec<(String, &str, Option<chrono::NaiveDate>, bool, bool)> = Vec::new();
+    let mut seeds: Vec<(String, &str, Option<Date>, bool, bool)> = Vec::new();
     for (i, date) in dates.iter().enumerate() {
         // Every state meets a due date, live and in the trash.
         for (j, state) in STATES.iter().enumerate() {
@@ -11849,10 +11828,10 @@ async fn migration_054_turns_tasks_with_no_node_into_captures_and_requires_a_nod
         String,
         String,
         String,
-        Option<chrono::NaiveDate>,
-        chrono::DateTime<Utc>,
-        chrono::DateTime<Utc>,
-        Option<chrono::DateTime<Utc>>,
+        Option<Date>,
+        Timestamp,
+        Timestamp,
+        Option<Timestamp>,
     );
     let rows: Vec<LooseRow> = sqlx::query_as(
         "SELECT id, owner_id, title, status::text, due_date, created_at, updated_at, deleted_at \
@@ -11985,7 +11964,7 @@ async fn a_restore_turns_a_task_with_no_node_into_a_capture(pool: PgPool) {
 
     let host = a_project(&pool, "alice", "restore task host", None).await;
     let nodes = PgNodeRepo::new(pool.clone()).list_all().await.unwrap();
-    let at = Utc::now() - Duration::days(40);
+    let at = Timestamp::now() - Duration::days(40);
     let task =
         |n: u128, node: Option<common::id::NodeId>, status: TaskStatus, title: &str| BackupTask {
             id: TaskId(uuid::Uuid::from_u128(n)),
@@ -11995,7 +11974,7 @@ async fn a_restore_turns_a_task_with_no_node_into_a_capture(pool: PgPool) {
             status,
             priority: TaskPriority::High,
             focus_date: None,
-            due_date: chrono::NaiveDate::from_ymd_opt(2025, 11, 7),
+            due_date: common::when::ymd(2025, 11, 7),
             sort_order: 3,
             created_at: at,
             updated_at: at,
@@ -13029,7 +13008,7 @@ async fn the_blocked_count_is_one_rule_on_every_task_list(pool: PgPool) {
     use common::task_dependency::holds_back;
     let deps = PgTaskDependencyRepo::new(pool.clone());
     let tasks = PgTaskRepo::new(pool.clone());
-    let today = Utc::now().date_naive();
+    let today = Timestamp::now().date();
     let project = a_project(&pool, "alice", "counted", None).await.id;
     let hidden = a_project(&pool, "bob", "bob's own", None).await.id.0;
 
@@ -13250,7 +13229,7 @@ async fn a_dependency_goes_with_its_tasks_and_not_before(pool: PgPool) {
     tasks.delete(Tid(b)).await.expect("to the trash");
     assert_eq!(count().await, 3, "the trash keeps the links");
     tasks
-        .purge_deleted_before(Utc::now() + Duration::days(1))
+        .purge_deleted_before(Timestamp::now() + Duration::days(1))
         .await
         .expect("empty the trash");
     assert_eq!(dep_pairs(&pool).await, [("a".to_string(), "c".to_string())]);
@@ -13308,7 +13287,7 @@ async fn a_backup_carries_task_dependencies_and_a_restore_brings_them_back(pool:
         ],
         "as the backup had them"
     );
-    let created: Vec<chrono::DateTime<Utc>> =
+    let created: Vec<Timestamp> =
         sqlx::query_scalar("SELECT created_at FROM task_dependencies ORDER BY created_at")
             .fetch_all(&pool)
             .await
@@ -13326,7 +13305,7 @@ async fn a_backup_carries_task_dependencies_and_a_restore_brings_them_back(pool:
     let link = |task: uuid::Uuid, depends_on: uuid::Uuid| TaskDependency {
         task_id: Tid(task),
         depends_on_id: Tid(depends_on),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     };
     let mut edited = data.clone();
     edited.task_dependencies = vec![
@@ -16555,7 +16534,7 @@ mod mentions {
             after.person_aliases.push(common::mention::BackupAlias {
                 old_id,
                 person_id,
-                merged_at: Utc::now(),
+                merged_at: Timestamp::now(),
             });
         }
         // Wipe what the merge left, then restore the archive made after it.
@@ -19061,7 +19040,7 @@ mod company_tests {
             );
         }
         // An update moves the version, as for every versioned row.
-        let (before, after): (chrono::DateTime<Utc>, chrono::DateTime<Utc>) = {
+        let (before, after): (Timestamp, Timestamp) = {
             let before = sqlx::query_scalar("SELECT updated_at FROM companies WHERE name = 'one'")
                 .fetch_one(&pool)
                 .await
@@ -20875,14 +20854,14 @@ mod company_account_tests {
 mod event_tests {
     use super::*;
     use crate::repo::event::{EVENT_NOT_FOUND, EventRepo, PgEventRepo, Seen};
-    use chrono::{NaiveDate, NaiveTime};
     use common::backup::BackupData;
     use common::event::{Event, EventInput};
     use common::id::{EventId, NodeId};
+    use common::when::{Date, TimeOfDay};
 
     #[allow(clippy::expect_used)]
-    fn day(d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(2026, 12, d).expect("a day")
+    fn day(d: u32) -> Date {
+        common::when::ymd(2026, 12, d).expect("a day")
     }
 
     fn input(title: &str, d: u32, node: Option<NodeId>) -> EventInput {
@@ -21004,7 +20983,7 @@ mod event_tests {
         let bare = project(&pool, "ann", "No milestones").await;
         let labelled =
             |title: &str, d: u32, at: Option<(u32, u32)>, label: Option<&str>, node| EventInput {
-                at_time: at.and_then(|(h, m)| NaiveTime::from_hms_opt(h, m, 0)),
+                at_time: at.and_then(|(h, m)| TimeOfDay::from_hms(h, m, 0)),
                 label: label.map(str::to_string),
                 ..input(title, d, node)
             };
@@ -21031,7 +21010,7 @@ mod event_tests {
         let read = |nodes: Vec<NodeId>, from: u32| {
             let repo = &repo;
             async move {
-                let mut got: Vec<(NodeId, String, NaiveDate)> = repo
+                let mut got: Vec<(NodeId, String, Date)> = repo
                     .next_milestones(&nodes, day(from))
                     .await
                     .expect("read")
@@ -21155,7 +21134,7 @@ mod event_tests {
     #[sqlx::test(migrations = "../migrations")]
     async fn events_come_in_calendar_order_and_keep_their_day_and_time_as_written(pool: PgPool) {
         let repo = PgEventRepo::new(pool.clone());
-        let at = |h, m| NaiveTime::from_hms_opt(h, m, 0);
+        let at = |h, m| TimeOfDay::from_hms(h, m, 0);
         for (title, d, time) in [
             ("late", 2, at(23, 59)),
             ("early", 2, at(0, 0)),
@@ -21396,7 +21375,7 @@ mod event_tests {
             &repo,
             "bob",
             EventInput {
-                at_time: NaiveTime::from_hms_opt(9, 30, 0),
+                at_time: TimeOfDay::from_hms(9, 30, 0),
                 label: Some("milestone".to_string()),
                 body: Some("notes".to_string()),
                 ..input("on a node", 1, Some(a))
@@ -21818,9 +21797,9 @@ mod event_tests {
 mod birthday_tests {
     use super::*;
     use crate::repo::person::{PersonRepo, PgPersonRepo};
-    use chrono::NaiveDate;
     use common::birthday::Birthday;
     use common::person::PersonInput;
+    use common::when::Date;
 
     fn born(month: u32, day: u32, year: Option<i32>) -> Option<Birthday> {
         Some(Birthday { month, day, year })
@@ -21828,8 +21807,8 @@ mod birthday_tests {
 
     // Fixture helper; see `create_node`.
     #[allow(clippy::expect_used)]
-    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).expect("a day")
+    fn day(y: i32, m: u32, d: u32) -> Date {
+        common::when::ymd(y, m, d).expect("a day")
     }
 
     fn named(name: &str, birthday: Option<Birthday>) -> PersonInput {
@@ -22494,7 +22473,7 @@ mod graph_vertex_tests {
         let mut tx = crate::backup::begin_snapshot(&pool).await.expect("begin");
         let mut data = crate::backup::read_snapshot(&mut tx).await.expect("read");
         drop(tx);
-        let now = chrono::Utc::now();
+        let now = Timestamp::now();
         let attachment = |key: String| common::attachment::Attachment {
             id: common::id::AttachmentId(Uuid::new_v4()),
             node_id: common::id::NodeId(node),

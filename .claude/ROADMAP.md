@@ -17,6 +17,8 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **chrono replaced by `time`** (RUSTSEC-2026-0543): `common::when` holds `Timestamp`,
+  `TimeOfDay` and the date helpers; the wire format is chrono's, held by its tests.
 - **v3.42.2 shipped: typed text in bodies** (PR #393; from the 2026-12-03 review): the six reads
   that took typed text in a query string have POST twins, and the app
   uses them. **Next release:** remove the old GETs (`GET /search`,

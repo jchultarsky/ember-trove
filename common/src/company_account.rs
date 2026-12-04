@@ -15,10 +15,9 @@
 //!   where the same key is.
 //! - A message names a field and a limit, never a value.
 
-use std::collections::{HashMap, HashSet};
-
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use utoipa::ToSchema;
 
 use crate::id::{CompanyAccountId, CompanyId};
@@ -54,7 +53,7 @@ pub struct CompanyAccount {
     /// under. `false` after a restore from somewhere with another key:
     /// the row is there, and its number can't be shown.
     pub readable: bool,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 /// `GET /companies/{id}/accounts`.
@@ -114,8 +113,8 @@ pub struct AccountRecord {
     pub number: String,
     /// The fingerprint of the key it was stored under.
     pub key_fingerprint: i32,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// Why an account number is not accepted.
@@ -288,15 +287,15 @@ pub fn how_many(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+
     use uuid::Uuid;
 
     fn cid(n: u128) -> CompanyId {
         CompanyId(Uuid::from_u128(n))
     }
 
-    fn at(s: i64) -> DateTime<Utc> {
-        Utc.timestamp_opt(s, 0).single().unwrap()
+    fn at(s: i64) -> Timestamp {
+        Timestamp::from_unix_seconds(s).unwrap()
     }
 
     fn record(id: u128, company: u128, owner: &str) -> AccountRecord {

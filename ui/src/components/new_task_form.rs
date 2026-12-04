@@ -11,7 +11,6 @@
 //! ☀ action already applies immediately, and a second, Save-gated control for
 //! the same state would drift from it.
 
-use chrono::NaiveDate;
 use common::{id::NodeId, task::CreateTaskRequest};
 use leptos::prelude::*;
 
@@ -52,7 +51,7 @@ pub fn NewTaskForm(
             return;
         }
         let priority = parse_priority(&new_priority.get_untracked());
-        let due_date = new_due.get_untracked().trim().parse::<NaiveDate>().ok();
+        let due_date = common::when::parse_date(new_due.get_untracked().trim());
         let focus_date = new_my_day.get_untracked().then(local_today);
         adding.set(true);
         add_error.set(None);

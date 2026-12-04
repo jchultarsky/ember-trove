@@ -14,6 +14,11 @@ serde      = { workspace = true }
 serde_json = { workspace = true }
 thiserror  = { workspace = true }
 garde      = { workspace = true }
-utoipa     = { workspace = true, features = ["uuid", "chrono"] }
+utoipa     = { workspace = true, features = ["uuid", "time"] }
 uuid       = { workspace = true }
-chrono     = { workspace = true }
+time       = { workspace = true }
+# Only the API turns this on: `Timestamp` and `TimeOfDay` as columns.
+sqlx       = { version = "0.8", default-features = false, features = ["postgres", "time"], optional = true }
+
+[features]
+sqlx = ["dep:sqlx"]

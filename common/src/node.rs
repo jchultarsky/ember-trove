@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -241,11 +241,11 @@ pub struct Node {
     /// has: a state the migration read from the label, or a new
     /// project's "active". Never made up.
     #[serde(default)]
-    pub project_state_at: Option<DateTime<Utc>>,
+    pub project_state_at: Option<Timestamp>,
     pub tags: Vec<Tag>,
     pub pinned: bool,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     pub edge_count: u32,
 }
 
@@ -325,7 +325,7 @@ pub struct UpdateNodeRequest {
     /// one. `None` keeps last-write-wins (every caller but the node editor).
     #[garde(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_updated_at: Option<DateTime<Utc>>,
+    pub expected_updated_at: Option<Timestamp>,
 }
 
 /// The order of `GET /nodes` (#257). Pinned nodes come first in every

@@ -1,3 +1,4 @@
+use common::when::Date;
 use common::{
     id::NodeId,
     project_focus::{FocusEntry, FocusInput, FocusItem, FocusOrder, FocusWhy},
@@ -7,7 +8,7 @@ use super::{delete_empty, get_json, put_empty, put_json};
 use crate::error::UiError;
 
 /// The caller's Focus (#282), in their order, each entry with its card.
-pub async fn fetch_focus(today: chrono::NaiveDate) -> Result<Vec<FocusEntry>, UiError> {
+pub async fn fetch_focus(today: Date) -> Result<Vec<FocusEntry>, UiError> {
     // With the reader's own day, for each card's next milestone (S12b).
     get_json(&format!("/focus?today={today}")).await
 }

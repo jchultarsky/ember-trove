@@ -23,6 +23,7 @@ use common::event::ListedEvent;
 use common::id::NodeId;
 use common::plan::{Plan, PlanItem, day_words, due_by_words, month_words, plan, undated_words};
 use common::task::ListedTask;
+use common::when::Date;
 use leptos::prelude::*;
 
 use crate::components::events::{EventForm, EventRow, MILESTONE_ICON, NodeEvents};
@@ -82,7 +83,7 @@ impl Row {
 }
 
 /// The plan as the lines the section draws, top to bottom.
-fn rows(plan: Plan, today: chrono::NaiveDate) -> Vec<Row> {
+fn rows(plan: Plan, today: Date) -> Vec<Row> {
     let mut out = Vec::new();
     if !plan.overdue.is_empty() {
         out.push(Row::Heading {
@@ -316,17 +317,17 @@ pub fn NodePlanSection(node_id: NodeId, events: NodeEvents, tasks: NodeTasks) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{DateTime, NaiveDate, Utc};
     use common::event::Event;
     use common::id::{EventId, TaskId};
     use common::task::{Task, TaskPriority, TaskStatus};
+    use common::when::{Date, Timestamp};
     use uuid::Uuid;
 
-    fn day(d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(2026, 12, d).unwrap()
+    fn day(d: u32) -> Date {
+        common::when::ymd(2026, 12, d).unwrap()
     }
 
-    fn event(n: u128, on: NaiveDate, label: Option<&str>) -> ListedEvent {
+    fn event(n: u128, on: Date, label: Option<&str>) -> ListedEvent {
         ListedEvent {
             event: Event {
                 id: EventId(Uuid::from_u128(n)),
@@ -337,8 +338,8 @@ mod tests {
                 at_time: None,
                 label: label.map(str::to_string),
                 body: None,
-                created_at: DateTime::<Utc>::UNIX_EPOCH,
-                updated_at: DateTime::<Utc>::UNIX_EPOCH,
+                created_at: Timestamp::UNIX_EPOCH,
+                updated_at: Timestamp::UNIX_EPOCH,
             },
             node_title: None,
             may_edit: true,
@@ -346,7 +347,7 @@ mod tests {
         }
     }
 
-    fn task(n: u128, due: Option<NaiveDate>) -> ListedTask {
+    fn task(n: u128, due: Option<Date>) -> ListedTask {
         ListedTask {
             task: Task {
                 id: TaskId(Uuid::from_u128(n)),
@@ -359,8 +360,8 @@ mod tests {
                 due_date: due,
                 sort_order: 0,
                 completed_at: None,
-                created_at: DateTime::<Utc>::UNIX_EPOCH,
-                updated_at: DateTime::<Utc>::UNIX_EPOCH,
+                created_at: Timestamp::UNIX_EPOCH,
+                updated_at: Timestamp::UNIX_EPOCH,
             },
             blocked_by: 0,
         }
@@ -387,7 +388,7 @@ mod tests {
         ];
         let tasks = [
             task(3, Some(day(10))),
-            task(4, Some(NaiveDate::from_ymd_opt(2026, 11, 20).unwrap())),
+            task(4, Some(common::when::ymd(2026, 11, 20).unwrap())),
             task(5, Some(day(2))),
         ];
         let lines = rows(plan(&events, &tasks, today), today);

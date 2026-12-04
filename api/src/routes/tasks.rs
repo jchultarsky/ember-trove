@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode,
     routing::{delete, get, patch, post, put},
 };
-use chrono::NaiveDate;
+use common::when::{Date, Duration, Timestamp};
 use common::{
     auth::AuthClaims,
     id::{NodeId, TaskId},
@@ -61,7 +61,7 @@ pub fn task_router() -> Router<AppState> {
 
 #[derive(Deserialize)]
 struct MyDayQuery {
-    date: Option<NaiveDate>,
+    date: Option<Date>,
 }
 
 pub fn my_day_router() -> Router<AppState> {
@@ -580,7 +580,7 @@ async fn my_day(
     Extension(claims): Extension<AuthClaims>,
     Query(q): Query<MyDayQuery>,
 ) -> Result<Json<Vec<MyDayTask>>, ApiError> {
-    let date = q.date.unwrap_or_else(|| chrono::Utc::now().date_naive());
+    let date = q.date.unwrap_or_else(|| Timestamp::now().date());
     let tasks = state
         .tasks
         .list_my_day(&claims.sub, subject_scope(&claims), date)
@@ -600,16 +600,15 @@ async fn calendar_handler(
     Extension(claims): Extension<AuthClaims>,
     Query(params): Query<CalendarParams>,
 ) -> Result<Json<Vec<MyDayTask>>, ApiError> {
-    use chrono::NaiveDate;
-    let from = NaiveDate::from_ymd_opt(params.year, params.month, 1)
+    let from = common::when::ymd(params.year, params.month, 1)
         .ok_or_else(|| ApiError::Validation("invalid year/month".into()))?;
     let to = if params.month == 12 {
-        NaiveDate::from_ymd_opt(params.year + 1, 1, 1)
+        common::when::ymd(params.year + 1, 1, 1)
     } else {
-        NaiveDate::from_ymd_opt(params.year, params.month + 1, 1)
+        common::when::ymd(params.year, params.month + 1, 1)
     }
     .ok_or_else(|| ApiError::Validation("invalid year/month".into()))?
-    .pred_opt()
+    .previous_day()
     .ok_or_else(|| ApiError::Validation("date underflow".into()))?;
 
     let tasks = state
@@ -671,7 +670,7 @@ async fn project_dashboard(
 #[derive(Debug, Deserialize)]
 pub(crate) struct ReadersDay {
     #[serde(default)]
-    pub today: Option<NaiveDate>,
+    pub today: Option<Date>,
 }
 
 /// The dashboard card of each project, in the order given: its task
@@ -687,7 +686,7 @@ pub(crate) async fn dashboard_entries(
     state: &AppState,
     claims: &AuthClaims,
     projects: Vec<common::node::Node>,
-    today: Option<NaiveDate>,
+    today: Option<Date>,
 ) -> Result<Vec<ProjectDashboardEntry>, ApiError> {
     if projects.is_empty() {
         return Ok(vec![]);
@@ -714,7 +713,7 @@ pub(crate) async fn dashboard_entries(
         .into_iter()
         .map(|(nid, tasks, more)| (nid, (tasks, more)))
         .collect();
-    let activity_map: std::collections::HashMap<NodeId, chrono::DateTime<chrono::Utc>> =
+    let activity_map: std::collections::HashMap<NodeId, Timestamp> =
         activity_result?.into_iter().collect();
     let area_map: std::collections::HashMap<NodeId, (NodeId, String)> = area_result?
         .into_iter()
@@ -806,7 +805,7 @@ pub(crate) async fn dashboard_entries(
 struct DashboardActivityQuery {
     /// RFC 3339 lower bound — only return entries `created_at >= since`.
     /// Defaults to 48h ago if absent.
-    since: Option<chrono::DateTime<chrono::Utc>>,
+    since: Option<Timestamp>,
     /// Cap on returned rows; defaults to 50, max 200.
     limit: Option<i64>,
 }
@@ -821,7 +820,7 @@ async fn dashboard_activity(
 ) -> Result<Json<Vec<common::activity::RecentActivityEntry>>, ApiError> {
     let since = params
         .since
-        .unwrap_or_else(|| chrono::Utc::now() - chrono::Duration::hours(48));
+        .unwrap_or_else(|| Timestamp::now() - Duration::hours(48));
     let limit = params.limit.unwrap_or(50).clamp(1, 200);
     let entries = state
         .activity

@@ -23,13 +23,13 @@
 //!
 //! [`BriefBody`] is also the dashboard card's Brief (`compact`).
 
-use chrono::{DateTime, Utc};
 use common::brief::{
     BriefInput, MAX_HEADLINE, ProjectBrief, STALE_AFTER_DAYS, StatusMove, move_status_section,
     normalize, points_from_text, points_hint, points_to_text,
 };
 use common::id::NodeId;
 use common::node::UpdateNodeRequest;
+use common::when::Timestamp;
 use leptos::prelude::*;
 
 use crate::components::format_helpers::format_relative_short;
@@ -91,7 +91,7 @@ pub fn BriefBody(brief: ProjectBrief, #[prop(optional)] compact: bool) -> impl I
         .take(shown)
         .map(|p| render_markdown_inline(p))
         .collect();
-    let stale = brief.is_stale(Utc::now(), STALE_AFTER_DAYS);
+    let stale = brief.is_stale(Timestamp::now(), STALE_AFTER_DAYS);
     let age = format_relative_short(&brief.updated_at);
     let pitch_class = format!(
         "prose prose-sm dark:prose-invert max-w-none text-stone-700 dark:text-stone-300 \
@@ -146,7 +146,7 @@ struct BriefForm {
     pitch: RwSignal<String>,
     points: RwSignal<String>,
     /// The version being edited; `None` for a first Brief.
-    base: RwSignal<Option<DateTime<Utc>>>,
+    base: RwSignal<Option<Timestamp>>,
     /// The body without its Status section, while that section is being
     /// moved into this Brief.
     moved_body: RwSignal<Option<String>>,
@@ -232,7 +232,7 @@ struct Done {
 /// Take the Status section out of the body, now that the Brief holds it.
 /// Returns whether the body changed. A body that has moved on since the
 /// page loaded is left alone (412): the section then stays in both places.
-async fn remove_status_section(node_id: NodeId, body: String, version: DateTime<Utc>) -> bool {
+async fn remove_status_section(node_id: NodeId, body: String, version: Timestamp) -> bool {
     let req = UpdateNodeRequest {
         title: None,
         body: Some(body),
@@ -266,7 +266,7 @@ fn BriefEditor(
     /// The body's Status section, if it has one that fits a Brief.
     status_move: StoredValue<Option<StatusMove>>,
     /// The node's version when the page loaded, for the body change.
-    body_version: DateTime<Utc>,
+    body_version: Timestamp,
     on_done: Callback<Done>,
     on_cancel: Callback<()>,
 ) -> impl IntoView {
@@ -506,7 +506,7 @@ pub fn BriefPanel(
     /// The node's body and its version when the page loaded, for "Move
     /// Status section into Brief".
     body: Option<String>,
-    body_version: DateTime<Utc>,
+    body_version: Timestamp,
     /// The body changed (its Status section moved out): reload the node.
     #[prop(into)]
     on_body_changed: Callback<()>,

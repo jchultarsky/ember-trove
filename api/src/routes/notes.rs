@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode,
     routing::{get, patch, post},
 };
-use chrono::{DateTime, NaiveDate, Utc};
+use common::when::Timestamp;
 use common::{
     auth::AuthClaims,
     id::{NodeId, NoteId},
@@ -240,16 +240,16 @@ async fn feed_for(
 }
 
 /// Parse a `YYYY-MM-DD` date as the inclusive start-of-day (UTC).
-fn parse_date_start(s: &str) -> Option<DateTime<Utc>> {
-    let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
-    d.and_hms_opt(0, 0, 0).map(|dt| dt.and_utc())
+fn parse_date_start(s: &str) -> Option<Timestamp> {
+    common::when::parse_date(s).map(Timestamp::start_of)
 }
 
 /// Parse a `YYYY-MM-DD` date as the exclusive end bound = start of the next day
 /// (UTC), so the upper bound is inclusive of the whole given day.
-fn parse_date_end(s: &str) -> Option<DateTime<Utc>> {
-    let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?.succ_opt()?;
-    d.and_hms_opt(0, 0, 0).map(|dt| dt.and_utc())
+fn parse_date_end(s: &str) -> Option<Timestamp> {
+    common::when::parse_date(s)?
+        .next_day()
+        .map(Timestamp::start_of)
 }
 
 #[cfg(test)]
@@ -259,16 +259,16 @@ mod tests {
     #[test]
     fn date_start_is_midnight_utc() {
         assert_eq!(
-            parse_date_start("2026-05-30").map(|d| d.to_rfc3339()),
-            Some("2026-05-30T00:00:00+00:00".to_string())
+            parse_date_start("2026-05-30").map(|d| d.rfc3339()),
+            Some("2026-05-30T00:00:00Z".to_string())
         );
     }
 
     #[test]
     fn date_end_is_next_day_midnight() {
         assert_eq!(
-            parse_date_end("2026-05-30").map(|d| d.to_rfc3339()),
-            Some("2026-05-31T00:00:00+00:00".to_string())
+            parse_date_end("2026-05-30").map(|d| d.rfc3339()),
+            Some("2026-05-31T00:00:00Z".to_string())
         );
     }
 

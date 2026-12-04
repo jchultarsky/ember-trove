@@ -12,7 +12,7 @@
 //! each with its own rights and redaction; [`merge`] and
 //! [`merge_with_events`] interleave what a reader was given.
 
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 
 use crate::activity::ActivityEntry;
 use crate::event::ListedEvent;
@@ -26,7 +26,7 @@ use crate::note::ReaderNote;
 /// reader's time (`at`); this module only puts it in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OccurredEvent {
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub event: ListedEvent,
 }
 
@@ -45,7 +45,7 @@ pub enum HistoryItem {
 impl HistoryItem {
     /// Its place in the chronology.
     #[must_use]
-    pub fn at(&self) -> DateTime<Utc> {
+    pub fn at(&self) -> Timestamp {
         match self {
             Self::Note(note) => note.created_at,
             Self::Change(change) => change.created_at,
@@ -92,7 +92,7 @@ pub struct Chronology {
     /// not in `items`. The notes are all there. The page says so, under
     /// the list, rather than show a chronology that looks complete and is
     /// not.
-    pub changes_cut_at: Option<DateTime<Utc>>,
+    pub changes_cut_at: Option<Timestamp>,
 }
 
 /// Interleave a node's notes and its changes, newest first.
@@ -178,14 +178,11 @@ mod tests {
     use crate::activity::ActivityAction;
     use crate::id::{ActivityId, NodeId, NoteId};
     use crate::note::Note;
-    use chrono::{Duration, TimeZone};
+    use crate::when::Duration;
     use uuid::Uuid;
 
-    fn at(minutes: i64) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 5, 1, 9, 0, 0)
-            .single()
-            .expect("a date")
-            + Duration::minutes(minutes)
+    fn at(minutes: i64) -> Timestamp {
+        Timestamp::utc(2026, 5, 1, 9, 0, 0).expect("a date") + Duration::minutes(minutes)
     }
 
     fn note(id: u128, minutes: i64) -> ReaderNote {
@@ -240,7 +237,7 @@ mod tests {
                     owner_id: "alice".into(),
                     node_id: Some(NodeId(Uuid::nil())),
                     title: format!("event {id}"),
-                    on_day: when.date_naive(),
+                    on_day: when.date(),
                     at_time: None,
                     label: None,
                     body: None,

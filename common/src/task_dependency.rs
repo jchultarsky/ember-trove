@@ -10,10 +10,9 @@
 //! is shown and counted is cut to the tasks on nodes they can view (§14):
 //! the API reads through `repo::task_dependency`, which holds that rule.
 
-use std::collections::{HashMap, HashSet};
-
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -156,7 +155,7 @@ pub struct AddDependencyRequest {
 pub struct TaskDependency {
     pub task_id: TaskId,
     pub depends_on_id: TaskId,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// Why a dependency is refused. No message names a task: the loop one is
@@ -326,7 +325,7 @@ mod tests {
         TaskDependency {
             task_id: id(task),
             depends_on_id: id(depends_on),
-            created_at: DateTime::<Utc>::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
         }
     }
 
