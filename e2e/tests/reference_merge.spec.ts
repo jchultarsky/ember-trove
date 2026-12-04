@@ -91,7 +91,7 @@ test.describe('Resource is now Reference', () => {
     });
     // serde rejects the unknown variant before the handler runs.
     expect(create.status()).toBe(422);
-    const lookup = await request.get('/api/nodes/lookup?q=e2e&node_type=resource');
-    expect(lookup.status()).toBe(400);
+    const lookup = await request.post('/api/nodes/lookup', { data: { q: 'e2e', node_type: 'resource' } });
+    expect(lookup.status()).toBe(422);
   });
 });

@@ -98,13 +98,21 @@ fn invalid(e: common::person::PersonError) -> ApiError {
     ApiError::Validation(e.to_string())
 }
 
-/// `GET /people?q=&limit=`. Kept for tabs opened before 3.43, which
-/// still search this way; the app now posts (`POST /people/search`).
+/// `GET /people?limit=`: the whole registry, up to the limit. A search
+/// is `POST /people/search`: typed text never goes in a query string,
+/// where it reaches the proxy's error log (2026-12-03). A `q` here is
+/// refused, not ignored: a tab from before 3.42.2 would otherwise show
+/// everyone as the answer to its search.
 async fn list_people(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
     Query(params): Query<ListParams>,
 ) -> Result<Json<Vec<Person>>, ApiError> {
+    if params.q.is_some() {
+        return Err(ApiError::Validation(
+            "search with POST /people/search; reload the page".into(),
+        ));
+    }
     people_matching(&state, &claims, params).await
 }
 

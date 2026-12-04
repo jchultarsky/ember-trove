@@ -47,10 +47,7 @@ pub fn task_router() -> Router<AppState> {
             "/{id}/dependencies",
             get(list_dependencies).post(add_dependency),
         )
-        .route(
-            "/{id}/dependencies/candidates",
-            get(dependency_candidates).post(dependency_candidates_posted),
-        )
+        .route("/{id}/dependencies/candidates", post(dependency_candidates))
         .route(
             "/{id}/dependencies/not-shown",
             delete(remove_dependencies_not_shown),
@@ -502,26 +499,16 @@ struct CandidateQuery {
     q: String,
 }
 
-/// GET /tasks/{id}/dependencies/candidates?q= — the tasks the picker
+/// POST /tasks/{id}/dependencies/candidates `{q}` — the tasks the picker
 /// offers: still to do, not already a prerequisite, and never one that
-/// `add` would refuse as a loop. Needs edit rights on the task.
+/// `add` would refuse as a loop. Needs edit rights on the task. The typed
+/// text is in the body: a query string reaches the proxy's error log
+/// (2026-12-03).
 ///
 /// SECURITY: bound to the caller's own account, never an admin's
 /// "everyone": an admin's picker offers their own tasks and the ones
 /// shared with them, not every account's titles.
 async fn dependency_candidates(
-    State(state): State<AppState>,
-    Extension(claims): Extension<AuthClaims>,
-    Path(id): Path<Uuid>,
-    Query(query): Query<CandidateQuery>,
-) -> Result<Json<Vec<TaskLink>>, ApiError> {
-    candidates_for(&state, &claims, id, query).await
-}
-
-/// POST /tasks/{id}/dependencies/candidates `{q}` — the same, with the
-/// typed text in the body: a query string reaches the proxy's error log
-/// (2026-12-03). The GET stays for tabs opened before 3.43.
-async fn dependency_candidates_posted(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
     Path(id): Path<Uuid>,

@@ -1841,10 +1841,11 @@ cargo check && cargo clippy -- -D warnings
   - **Every search is a POST** (2026-12-03): `POST /search`,
     `/people/search`, `/nodes/lookup`, `/notes/feed`,
     `/tasks/{id}/dependencies/candidates`, `/nodes/resolve-titles`. Each
-    shares one function with its old GET (`people_matching`,
-    `lookup_for`, …), so the checks and the scope can't drift; the
-    `the_posted_…` route tests hold them. A new search or filter that
-    takes typed text is a POST from the start. A POST costs the same rate
+    is POST only since 2026-12-04 (the GETs answer 405), and `GET
+    /people` refuses a `q` rather than ignore it. The `the_posted_…`
+    route tests and `no_typed_text_is_read_from_a_query_string` hold
+    them. A new search or filter that takes typed text is a POST from
+    the start; never add a GET twin "for convenience". A POST costs the same rate
     budget as a GET (one limiter for every method), and the service
     worker caches no POST.
   - Postgres runs with `log_error_verbosity=terse`

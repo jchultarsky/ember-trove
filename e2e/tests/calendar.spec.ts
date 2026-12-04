@@ -33,7 +33,7 @@ async function wipe(who: APIRequestContext) {
   for (const e of await eventsOf(who)) {
     if (e.title.includes(MARK)) await who.delete(`/api/events/${e.id}`);
   }
-  const people: Person[] = await (await who.get(`/api/people?q=${encodeURIComponent(MARK)}&limit=500`)).json();
+  const people: Person[] = await (await who.post('/api/people/search', { data: { q: MARK, limit: 500 } })).json();
   for (const p of people) await who.delete(`/api/people/${p.id}`);
   const captures: { id: string; body: string }[] = await (await who.get('/api/captures')).json();
   for (const c of captures) if (c.body.includes(MARK)) await who.delete(`/api/captures/${c.id}`);

@@ -22,7 +22,7 @@ type Person = {
 };
 
 async function wipe(who: APIRequestContext) {
-  const people: Person[] = await (await who.get(`/api/people?q=${MARK}`)).json();
+  const people: Person[] = await (await who.post('/api/people/search', { data: { q: MARK, limit: 100 } })).json();
   for (const p of people) await who.delete(`/api/people/${p.id}`);
 }
 
@@ -174,7 +174,7 @@ test('a save that lands after its page was left keeps no draft', async ({ page, 
   await expect(page.getByRole('button', { name: 'New person' })).toBeVisible();
   await expect(page.getByText(name)).toBeVisible();
   await expect(editor(page)).toHaveCount(0);
-  const found: Person[] = await (await request.get(`/api/people?q=${stamp}`)).json();
+  const found: Person[] = await (await request.post('/api/people/search', { data: { q: String(stamp), limit: 100 } })).json();
   expect(found).toHaveLength(1);
 });
 

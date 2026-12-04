@@ -13,7 +13,7 @@ type Person = { id: string; display_name: string; birthday: { month: number; day
 
 /** Every person of this spec, for one identity: a retry starts clean. */
 async function wipe(request: APIRequestContext) {
-  const people: Person[] = await (await request.get(`/api/people?q=${encodeURIComponent(MARK)}&limit=500`)).json();
+  const people: Person[] = await (await request.post('/api/people/search', { data: { q: MARK, limit: 500 } })).json();
   for (const p of people) await request.delete(`/api/people/${p.id}`);
 }
 
@@ -60,7 +60,7 @@ test('a person: a birthday is a month and a day, the year optional, and half of 
   await day.fill('10');
   await dlg.getByRole('button', { name: 'Save' }).click();
   await expect(dlg).toBeHidden();
-  const [made]: Person[] = await (await request.get(`/api/people?q=${encodeURIComponent(name)}`)).json();
+  const [made]: Person[] = await (await request.post('/api/people/search', { data: { q: name, limit: 100 } })).json();
   expect(made.birthday).toEqual({ month: 12, day: 10, year: null });
 
   // The card says it, and the editor opens on it.

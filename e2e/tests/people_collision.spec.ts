@@ -30,7 +30,7 @@ type Person = {
 };
 
 async function wipePeople(request: APIRequestContext) {
-  const people: Person[] = await (await request.get(`/api/people?q=${MARK}`)).json();
+  const people: Person[] = await (await request.post('/api/people/search', { data: { q: MARK, limit: 100 } })).json();
   for (const p of people) await request.delete(`/api/people/${p.id}`);
 }
 
@@ -196,7 +196,7 @@ test('what was typed is added to the person who has the address, reviewed, then 
 
     // No second person was made, and the new-person dialog is done with:
     // the registry reopens nothing.
-    const all: Person[] = await (await request.get(`/api/people?q=${stamp}`)).json();
+    const all: Person[] = await (await request.post('/api/people/search', { data: { q: String(stamp), limit: 100 } })).json();
     expect(all.map((p) => p.id)).toEqual([theirs.id]);
     await page.goto('/people');
     await expect(page.getByRole('button', { name: 'New person' })).toBeVisible();
@@ -663,7 +663,7 @@ test('on a node, the person who has the address is added there with the role and
     await expect(rows.first().getByTestId('member-role')).toHaveText('Sponsor');
     await expect(rows.first()).toContainText('signs off');
     // No second person, and the other details typed were not put on them.
-    const all: Person[] = await (await request.get(`/api/people?q=${stamp}`)).json();
+    const all: Person[] = await (await request.post('/api/people/search', { data: { q: String(stamp), limit: 100 } })).json();
     expect(all.map((p) => p.id)).toEqual([theirs.id]);
     expect(await fetched(request, theirs.id)).toEqual(theirs);
     // The dialog is done with: nothing is left to reopen.

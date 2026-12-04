@@ -17,6 +17,9 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **Old typed-text GETs removed** (2026-12-04): the six searches are
+  POST only; `GET /people` refuses a `q`. The e2e fixtures post too.
+  Still left from the 2026-12-03 review: chrono's unmaintained notice.
 - **v3.42.2 shipped: typed text in bodies** (PR #393; from the 2026-12-03 review): the six reads
   that took typed text in a query string have POST twins, and the app
   uses them. **Next release:** remove the old GETs (`GET /search`,
