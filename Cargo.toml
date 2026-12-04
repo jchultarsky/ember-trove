@@ -69,6 +69,10 @@ base64       = { version = "0.23", features = ["alloc"] }
 # Field encryption at rest (api/src/data_key.rs). Already in the tree as
 # the TLS and JWT provider: a direct dependency, not a new one.
 aws-lc-rs    = "1"
+# Wipes the data key's bytes from memory once the cipher holds them
+# (api/src/data_key.rs). Already in the tree through rustls and the AWS
+# SDK: a direct dependency, not a new crate.
+zeroize      = "1.8"
 
 # Common domain types
 uuid   = { version = "1", features = ["v4", "serde"] }
