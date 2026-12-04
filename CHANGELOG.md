@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.42.3] - 2026-12-04
+
 ### Security
 - The old GET forms of the six searches are gone: `GET /search`,
   `/nodes/lookup`, `/nodes/resolve-titles`, `/notes/feed` and
