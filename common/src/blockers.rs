@@ -363,6 +363,7 @@ pub fn node_blockers(start: NodeId, rows: Vec<NodeHop>, truncated: bool) -> Node
 mod tests {
     use super::*;
     use crate::id::EdgeId;
+    use crate::when::Timestamp;
     use uuid::Uuid;
 
     use NodeStatus::{Archived, Draft, Published};
@@ -581,7 +582,7 @@ mod tests {
             target_title: format!("node {target}"),
             edge_type,
             label: None,
-            created_at: chrono::DateTime::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
             source_node: None,
             target_node,
             may_remove: false,

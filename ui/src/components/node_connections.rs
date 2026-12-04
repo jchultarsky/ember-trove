@@ -1216,6 +1216,7 @@ pub fn UnlinkedMentionsPanel(node_id: NodeId, title: String, links: NodeLinks) -
 mod tests {
     use super::*;
     use common::id::EdgeId;
+    use common::when::Timestamp;
     use uuid::Uuid;
 
     fn id(n: u128) -> NodeId {
@@ -1231,7 +1232,7 @@ mod tests {
             target_title: format!("node {target}"),
             edge_type,
             label: None,
-            created_at: chrono::DateTime::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
             source_node: None,
             target_node: None,
             may_remove: false,

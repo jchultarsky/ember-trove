@@ -45,7 +45,7 @@
 //! one kept wherever a mention is read or written
 //! (`api/src/repo/mention.rs`).
 
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     company_link::{LinkIn, MergedLinks, links_fingerprint, merge_links},
@@ -165,8 +165,8 @@ struct PersonRow {
     birth_month: Option<i16>,
     birth_day: Option<i16>,
     birth_year: Option<i16>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl From<PersonRow> for Person {

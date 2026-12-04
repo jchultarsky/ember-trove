@@ -6,7 +6,7 @@
 //! 2026-10-31): it is personal input that hasn't become anything yet. It
 //! is in backups, and in no one else's lists, search, export or webhooks.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use crate::when::{Date, Strf, TimeOfDay, Timestamp};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -97,8 +97,8 @@ pub struct Capture {
     /// which restore as the default yellow.
     #[serde(default)]
     pub color: CaptureColor,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// `POST /captures` and `PATCH /captures/{id}`. The limit counts
@@ -144,7 +144,7 @@ pub enum ConvertCaptureRequest {
         node_id: NodeId,
         title: String,
         #[serde(default)]
-        due_date: Option<NaiveDate>,
+        due_date: Option<Date>,
         #[serde(default)]
         priority: Option<TaskPriority>,
     },
@@ -152,10 +152,10 @@ pub enum ConvertCaptureRequest {
     /// The text beyond its title, if any, becomes the event's text.
     Event {
         title: String,
-        on_day: NaiveDate,
+        on_day: Date,
         #[serde(default)]
         #[schema(value_type = Option<String>)]
-        at_time: Option<chrono::NaiveTime>,
+        at_time: Option<TimeOfDay>,
         #[serde(default)]
         label: Option<String>,
         #[serde(default)]
@@ -322,11 +322,11 @@ const LOOSE_TASK_DUE: &str = "%a %-d %b %Y";
 /// A capture has no place for priority, My Day, the order in a list or
 /// the completion date: those are not carried.
 #[must_use]
-pub fn nodeless_task_text(title: &str, status: &TaskStatus, due: Option<NaiveDate>) -> String {
+pub fn nodeless_task_text(title: &str, status: &TaskStatus, due: Option<Date>) -> String {
     match (status, due) {
         (TaskStatus::Done | TaskStatus::Cancelled, _) => format!("{}: {title}", status.label()),
         (TaskStatus::Open | TaskStatus::Waiting, Some(due)) => {
-            format!("{}: {title}", due.format(LOOSE_TASK_DUE))
+            format!("{}: {title}", due.strf(LOOSE_TASK_DUE))
         }
         (TaskStatus::Open | TaskStatus::Waiting, None) => title.to_string(),
     }
@@ -352,8 +352,8 @@ pub fn from_nodeless_task(task: &BackupTask) -> Option<Capture> {
 /// date leads its text and nothing the user picked is lost ("Fri 7 Nov:
 /// call the bank").
 #[must_use]
-pub fn dated(date: NaiveDate, text: &str) -> String {
-    format!("{}: {}", date.format("%a %-d %b"), text.trim())
+pub fn dated(date: Date, text: &str) -> String {
+    format!("{}: {}", date.strf("%a %-d %b"), text.trim())
 }
 
 /// How long a capture has waited, for its age tag (#240): the wall shows
@@ -375,8 +375,8 @@ pub const STALE_AFTER_DAYS: i64 = 7;
 impl CaptureAge {
     /// The age of a capture made at `created`, seen at `now`.
     #[must_use]
-    pub fn between(created: DateTime<Utc>, now: DateTime<Utc>) -> Self {
-        let days = (now - created).num_days();
+    pub fn between(created: Timestamp, now: Timestamp) -> Self {
+        let days = (now - created).whole_days();
         match days {
             d if d < 1 => Self::Today,
             d if d < 7 => Self::Days(d),
@@ -428,13 +428,10 @@ impl CaptureAge {
 mod tests {
     use super::*;
     use crate::id::{NodeId, NoteId};
-    use chrono::TimeZone;
+    use crate::when::Duration;
 
     fn note(node: Option<u128>) -> BackupNote {
-        let at = Utc
-            .with_ymd_and_hms(2026, 10, 1, 9, 0, 0)
-            .single()
-            .expect("date");
+        let at = Timestamp::utc(2026, 10, 1, 9, 0, 0).expect("date");
         BackupNote {
             id: NoteId(uuid::Uuid::from_u128(7)),
             node_id: node.map(|n| NodeId(uuid::Uuid::from_u128(n))),
@@ -448,11 +445,8 @@ mod tests {
     }
 
     fn age(days: i64, hours: i64) -> CaptureAge {
-        let now = Utc
-            .with_ymd_and_hms(2026, 11, 1, 12, 0, 0)
-            .single()
-            .expect("date");
-        let created = now - chrono::Duration::days(days) - chrono::Duration::hours(hours);
+        let now = Timestamp::utc(2026, 11, 1, 12, 0, 0).expect("date");
+        let created = now - Duration::days(days) - Duration::hours(hours);
         CaptureAge::between(created, now)
     }
 
@@ -655,18 +649,14 @@ mod tests {
 
     #[test]
     fn a_dated_capture_leads_with_its_day() {
-        let day = NaiveDate::from_ymd_opt(2026, 11, 7).expect("date");
+        let day = crate::when::ymd(2026, 11, 7).expect("date");
         assert_eq!(dated(day, "  call the bank "), "Sat 7 Nov: call the bank");
     }
 
     // ── S5c: a task with no Project becomes a capture ───────────────────
 
-    fn loose_task(status: TaskStatus, due: Option<NaiveDate>, title: &str) -> BackupTask {
-        let at = |day| {
-            Utc.with_ymd_and_hms(2025, 10, day, 9, 0, 0)
-                .single()
-                .expect("date")
-        };
+    fn loose_task(status: TaskStatus, due: Option<Date>, title: &str) -> BackupTask {
+        let at = |day| Timestamp::utc(2025, 10, day, 9, 0, 0).expect("date");
         BackupTask {
             id: TaskId(uuid::Uuid::from_u128(9)),
             node_id: None,
@@ -674,7 +664,7 @@ mod tests {
             title: title.into(),
             status,
             priority: TaskPriority::High,
-            focus_date: NaiveDate::from_ymd_opt(2025, 10, 3),
+            focus_date: crate::when::ymd(2025, 10, 3),
             due_date: due,
             sort_order: 4,
             created_at: at(1),
@@ -683,8 +673,8 @@ mod tests {
         }
     }
 
-    fn day(y: i32, m: u32, d: u32) -> Option<NaiveDate> {
-        Some(NaiveDate::from_ymd_opt(y, m, d).expect("date"))
+    fn day(y: i32, m: u32, d: u32) -> Option<Date> {
+        Some(crate::when::ymd(y, m, d).expect("date"))
     }
 
     #[test]

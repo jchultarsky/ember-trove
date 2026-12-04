@@ -14,9 +14,10 @@
 //! [`TaskEditor`] is the one inline editor (#132), and [`PriorityPicker`]
 //! the one priority control.
 
+#[allow(unused_imports)]
+use common::when::{Date, Strf, Timestamp};
 use std::sync::Arc;
 
-use chrono::NaiveDate;
 use common::id::{NodeId, TaskId};
 use common::task::{TaskPriority, TaskStatus, UpdateTaskRequest};
 use leptos::prelude::*;
@@ -434,13 +435,13 @@ pub fn quiet_project_badge_view(state: common::project_state::ProjectState) -> A
 /// "Done Nov 12" for the meta line of a done task: the day it was
 /// completed, on the reader's own calendar. A task completed before S5a has
 /// no date, and shows nothing.
-pub fn completed_badge_view(completed_at: chrono::DateTime<chrono::Utc>) -> AnyView {
+pub fn completed_badge_view(completed_at: Timestamp) -> AnyView {
     let day = crate::components::format_helpers::local_date(&completed_at);
     view! {
         <span class="flex-shrink-0 text-stone-400 dark:text-stone-500"
             data-testid="task-completed"
             title="Completed">
-            {format!("Done {}", day.format("%b %-d"))}
+            {format!("Done {}", day.strf("%b %-d"))}
         </span>
     }
     .into_any()
@@ -471,7 +472,7 @@ pub fn TaskEditor(
     /// is right when the editor closes.
     blocked_by: RwSignal<u32>,
     /// The task's saved due date (the past-date warning's baseline).
-    due: Option<NaiveDate>,
+    due: Option<Date>,
     /// Runs after the editor closed, with the PATCH to send (blank title =
     /// no call). Wire it to `task_actions::patch_task`.
     #[prop(into)]
@@ -594,16 +595,16 @@ pub fn priority_dot_view(priority: &TaskPriority) -> Option<AnyView> {
 
 /// Standard due-date badge for the meta line: `⚠ due <date>` red when
 /// overdue, muted otherwise.
-pub fn due_badge_view(due: chrono::NaiveDate, overdue: bool) -> AnyView {
+pub fn due_badge_view(due: Date, overdue: bool) -> AnyView {
     let style = if overdue {
         "color:#dc2626;font-weight:600;"
     } else {
         "color:#9ca3af;"
     };
     let label = if overdue {
-        format!("⚠ due {}", due.format("%b %-d"))
+        format!("⚠ due {}", due.strf("%b %-d"))
     } else {
-        format!("due {}", due.format("%b %-d"))
+        format!("due {}", due.strf("%b %-d"))
     };
     view! {
         <span style=style class="flex-shrink-0" title="External deadline">{label}</span>

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -11,7 +11,7 @@ pub struct NodeLink {
     pub node_id: NodeId,
     pub name: String,
     pub url: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Validate)]

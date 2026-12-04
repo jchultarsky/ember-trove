@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     id::NodeId,
@@ -47,7 +47,7 @@ struct SearchRow {
     match_source: Option<String>,
     highlighted_title: Option<String>,
     // Recency: used by SQL `ORDER BY` and shown on result cards.
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
     /// `COUNT(*) OVER ()` from paged queries; absent (None) for queries that
     /// count separately.
     #[sqlx(default)]
@@ -125,16 +125,14 @@ impl SearchRepo for PgSearchRepo {
         let tag_ids = parse_tag_ids(&query.tag_ids);
         let and_mode = query.tag_op.as_deref() == Some("and");
 
-        // Convert NaiveDate bounds to UTC datetime bounds.
+        // Convert Date bounds to UTC datetime bounds.
         // updated_after → start of that day (00:00:00 UTC)
         // updated_before → start of the *next* day (exclusive upper bound)
-        let after_dt: Option<DateTime<Utc>> = query
-            .updated_after
-            .map(|d| d.and_time(NaiveTime::MIN).and_utc());
-        let before_dt: Option<DateTime<Utc>> = query
+        let after_dt: Option<Timestamp> = query.updated_after.map(Timestamp::start_of);
+        let before_dt: Option<Timestamp> = query
             .updated_before
-            .and_then(|d| d.succ_opt())
-            .map(|d| d.and_time(NaiveTime::MIN).and_utc());
+            .and_then(|d| d.next_day())
+            .map(Timestamp::start_of);
 
         // Empty query → list all nodes (optionally filtered).
         if q.is_empty() {
@@ -207,8 +205,8 @@ impl PgSearchRepo {
         tag_ids: &[Uuid],
         and_mode: bool,
         sort: &Option<String>,
-        updated_after: &Option<DateTime<Utc>>,
-        updated_before: &Option<DateTime<Utc>>,
+        updated_after: &Option<Timestamp>,
+        updated_before: &Option<Timestamp>,
         page: u32,
         per_page: u32,
         offset: u32,
@@ -321,8 +319,8 @@ impl PgSearchRepo {
         tag_ids: &[Uuid],
         and_mode: bool,
         sort: &Option<String>,
-        updated_after: &Option<DateTime<Utc>>,
-        updated_before: &Option<DateTime<Utc>>,
+        updated_after: &Option<Timestamp>,
+        updated_before: &Option<Timestamp>,
         page: u32,
         per_page: u32,
         offset: u32,
@@ -545,8 +543,8 @@ impl PgSearchRepo {
         tag_ids: &[Uuid],
         and_mode: bool,
         sort: &Option<String>,
-        updated_after: &Option<DateTime<Utc>>,
-        updated_before: &Option<DateTime<Utc>>,
+        updated_after: &Option<Timestamp>,
+        updated_before: &Option<Timestamp>,
         page: u32,
         per_page: u32,
         offset: u32,

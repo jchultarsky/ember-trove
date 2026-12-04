@@ -1,6 +1,7 @@
 //! Account lifecycle (#239): the suspended-account list, and purging an
 //! account's data.
 
+use common::when::Timestamp;
 use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
@@ -29,10 +30,7 @@ pub trait AccountRepo: Send + Sync {
     async fn mark_deleted(&self, subject_id: &str, by: &str) -> Result<(), EmberTroveError>;
 
     /// Drop the rows of accounts deleted before `cutoff`. Returns how many.
-    async fn purge_deleted_before(
-        &self,
-        cutoff: chrono::DateTime<chrono::Utc>,
-    ) -> Result<u64, EmberTroveError>;
+    async fn purge_deleted_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError>;
 
     /// When each account's admin role was removed (Unix seconds), for
     /// `auth::demoted`.
@@ -43,10 +41,7 @@ pub trait AccountRepo: Send + Sync {
     async fn record_demotion(&self, subject_id: &str) -> Result<i64, EmberTroveError>;
 
     /// Drop demotions recorded before `cutoff`. Returns how many.
-    async fn purge_demotions_before(
-        &self,
-        cutoff: chrono::DateTime<chrono::Utc>,
-    ) -> Result<u64, EmberTroveError>;
+    async fn purge_demotions_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError>;
 
     /// Every deleted account still on the list. The daily sweep purges
     /// each again before dropping its row, for anything written after the
@@ -139,10 +134,7 @@ impl AccountRepo for PgAccountRepo {
         Ok(())
     }
 
-    async fn purge_deleted_before(
-        &self,
-        cutoff: chrono::DateTime<chrono::Utc>,
-    ) -> Result<u64, EmberTroveError> {
+    async fn purge_deleted_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError> {
         let done = sqlx::query("DELETE FROM suspended_accounts WHERE deleted_at < $1")
             .bind(cutoff)
             .execute(&self.pool)
@@ -154,7 +146,7 @@ impl AccountRepo for PgAccountRepo {
     }
 
     async fn demotions(&self) -> Result<HashMap<String, i64>, EmberTroveError> {
-        let rows: Vec<(String, chrono::DateTime<chrono::Utc>)> =
+        let rows: Vec<(String, Timestamp)> =
             sqlx::query_as("SELECT subject_id, demoted_at FROM admin_demotions")
                 .fetch_all(&self.pool)
                 .await
@@ -168,7 +160,7 @@ impl AccountRepo for PgAccountRepo {
     }
 
     async fn record_demotion(&self, subject_id: &str) -> Result<i64, EmberTroveError> {
-        let at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        let at: Timestamp = sqlx::query_scalar(
             "INSERT INTO admin_demotions (subject_id) VALUES ($1)
              ON CONFLICT (subject_id) DO UPDATE SET demoted_at = now()
              RETURNING demoted_at",
@@ -180,10 +172,7 @@ impl AccountRepo for PgAccountRepo {
         Ok(demotion_second(at))
     }
 
-    async fn purge_demotions_before(
-        &self,
-        cutoff: chrono::DateTime<chrono::Utc>,
-    ) -> Result<u64, EmberTroveError> {
+    async fn purge_demotions_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError> {
         let done = sqlx::query("DELETE FROM admin_demotions WHERE demoted_at < $1")
             .bind(cutoff)
             .execute(&self.pool)
@@ -433,8 +422,8 @@ const FILES: &str = "SELECT count(*) FROM attachments a JOIN nodes n ON n.id = a
 
 /// A demotion's time as a token's `iat` is written: whole seconds. Rounded
 /// up, so a token issued earlier in that same second still counts as older.
-fn demotion_second(at: chrono::DateTime<chrono::Utc>) -> i64 {
-    at.timestamp() + i64::from(at.timestamp_subsec_nanos() > 0)
+fn demotion_second(at: Timestamp) -> i64 {
+    at.unix_seconds() + i64::from(at.inner().nanosecond() > 0)
 }
 
 /// Per-account settings: table and the column naming the account. Fixed

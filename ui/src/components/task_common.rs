@@ -4,6 +4,7 @@
 //! Centralises status / priority parsing, formatting, and
 //! comparison so that every task-related view speaks the same language.
 
+use common::when::Date;
 use std::sync::Arc;
 
 use common::id::TaskId;
@@ -86,7 +87,7 @@ pub fn priority_color_hex(p: &TaskPriority) -> &'static str {
 /// the node-detail lightbulb in sync with what actually appears in My Day.
 pub fn is_in_my_day(
     task: &Task,
-    today: chrono::NaiveDate,
+    today: Date,
     project: Option<common::project_state::ProjectState>,
 ) -> bool {
     // The rule lives in `common` (#281, 3.5).
@@ -101,10 +102,7 @@ pub fn is_in_my_day(
 /// date, due today, due later, already done, waiting on someone else, or
 /// on a project that is set aside) stays in the main backlog. Relative
 /// order is preserved within each group.
-pub fn partition_overdue(
-    tasks: Vec<MyDayTask>,
-    today: chrono::NaiveDate,
-) -> (Vec<MyDayTask>, Vec<MyDayTask>) {
+pub fn partition_overdue(tasks: Vec<MyDayTask>, today: Date) -> (Vec<MyDayTask>, Vec<MyDayTask>) {
     tasks.into_iter().partition(|t| t.in_overdue_zone(today))
 }
 
@@ -123,11 +121,12 @@ pub fn sort_tasks_by_order(tasks: &mut [common::task::ListedTask]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
     use common::id::TaskId;
     use common::task::{Task, TaskPriority, TaskStatus};
+    use common::when::Date;
+    use common::when::Timestamp;
 
-    fn mk(due: Option<NaiveDate>, status: TaskStatus) -> MyDayTask {
+    fn mk(due: Option<Date>, status: TaskStatus) -> MyDayTask {
         MyDayTask {
             task: Task {
                 id: TaskId(uuid::Uuid::new_v4()),
@@ -139,8 +138,8 @@ mod tests {
                 focus_date: None,
                 due_date: due,
                 sort_order: 0,
-                created_at: chrono::Utc::now(),
-                updated_at: chrono::Utc::now(),
+                created_at: Timestamp::now(),
+                updated_at: Timestamp::now(),
                 completed_at: None,
             },
             node_title: None,
@@ -152,8 +151,8 @@ mod tests {
     #[test]
     fn a_late_task_of_a_parked_or_closed_project_stays_in_the_backlog() {
         use common::project_state::ProjectState;
-        let today = NaiveDate::from_ymd_opt(2026, 6, 10).expect("date");
-        let yesterday = NaiveDate::from_ymd_opt(2026, 6, 9);
+        let today = common::when::ymd(2026, 6, 10).expect("date");
+        let yesterday = common::when::ymd(2026, 6, 9);
         let on = |state: Option<ProjectState>| MyDayTask {
             project_state: state,
             ..mk(yesterday, TaskStatus::Open)
@@ -181,9 +180,9 @@ mod tests {
 
     #[test]
     fn overdue_is_open_and_strictly_past_due() {
-        let today = NaiveDate::from_ymd_opt(2026, 6, 10).expect("date");
-        let yesterday = NaiveDate::from_ymd_opt(2026, 6, 9);
-        let tomorrow = NaiveDate::from_ymd_opt(2026, 6, 11);
+        let today = common::when::ymd(2026, 6, 10).expect("date");
+        let yesterday = common::when::ymd(2026, 6, 9);
+        let tomorrow = common::when::ymd(2026, 6, 11);
         let tasks = vec![
             mk(yesterday, TaskStatus::Open),   // overdue
             mk(Some(today), TaskStatus::Open), // due today → upcoming

@@ -25,7 +25,7 @@
 //! Rust (`common::company_link::name_key`), under the row locks.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     company::{CompanyInput, CompanyRef, CompanySummary, MAX_COMPANIES, TOO_MANY_COMPANIES},
@@ -175,7 +175,7 @@ struct NamesRow {
     name: String,
     legal_name: Option<String>,
     alternate_names: Json<Vec<String>>,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 impl From<NamesRow> for CompanySummary {
@@ -260,7 +260,7 @@ pub(crate) async fn list_all_on(
         company_id: Uuid,
         owner_id: String,
         title: Option<String>,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     }
     let rows = sqlx::query_as::<_, Row>(
         "SELECT person_id, company_id, owner_id, title, created_at FROM person_companies \

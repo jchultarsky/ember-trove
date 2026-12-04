@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     favorite::{CreateFavoriteRequest, Favorite},
@@ -58,7 +58,7 @@ struct FavoriteRow {
     url: Option<String>,
     label: String,
     position: i32,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl From<FavoriteRow> for Favorite {

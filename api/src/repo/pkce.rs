@@ -9,10 +9,10 @@
 //! survive restarts. Entries are consumed exactly once and expire after
 //! [`PKCE_TTL`]; a background sweeper purges stragglers.
 
+use common::when::{Duration as Span, Timestamp};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use common::EmberTroveError;
 use sqlx::PgPool;
 
@@ -50,7 +50,7 @@ impl PgPkceRepo {
 #[derive(sqlx::FromRow)]
 struct PkceRow {
     code_verifier: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// Pure freshness check, factored out of [`PkceRepo::take`] so it can be unit
@@ -59,12 +59,12 @@ struct PkceRow {
 /// as fresh).
 fn verifier_if_fresh(
     code_verifier: String,
-    created_at: DateTime<Utc>,
-    now: DateTime<Utc>,
+    created_at: Timestamp,
+    now: Timestamp,
     ttl: Duration,
 ) -> Option<String> {
-    let ttl = chrono::Duration::from_std(ttl).unwrap_or_else(|_| chrono::Duration::seconds(600));
-    if now.signed_duration_since(created_at) < ttl {
+    let ttl = Span::try_from(ttl).unwrap_or(Span::seconds(600));
+    if now - created_at < ttl {
         Some(code_verifier)
     } else {
         None
@@ -73,8 +73,8 @@ fn verifier_if_fresh(
 
 /// Cutoff timestamp for the sweep, computed in Rust to avoid binding a Postgres
 /// `interval` from a `Duration`.
-fn expiry_cutoff(now: DateTime<Utc>, ttl: Duration) -> DateTime<Utc> {
-    let ttl = chrono::Duration::from_std(ttl).unwrap_or_else(|_| chrono::Duration::seconds(600));
+fn expiry_cutoff(now: Timestamp, ttl: Duration) -> Timestamp {
+    let ttl = Span::try_from(ttl).unwrap_or(Span::seconds(600));
     now - ttl
 }
 
@@ -108,11 +108,12 @@ impl PkceRepo for PgPkceRepo {
         .await
         .map_err(|e| EmberTroveError::Internal(format!("take pkce verifier failed: {e}")))?;
 
-        Ok(row.and_then(|r| verifier_if_fresh(r.code_verifier, r.created_at, Utc::now(), ttl)))
+        Ok(row
+            .and_then(|r| verifier_if_fresh(r.code_verifier, r.created_at, Timestamp::now(), ttl)))
     }
 
     async fn sweep_expired(&self, ttl: Duration) -> Result<u64, EmberTroveError> {
-        let cutoff = expiry_cutoff(Utc::now(), ttl);
+        let cutoff = expiry_cutoff(Timestamp::now(), ttl);
         let result = sqlx::query("DELETE FROM pkce_verifiers WHERE created_at < $1")
             .bind(cutoff)
             .execute(&self.pool)
@@ -130,8 +131,8 @@ mod tests {
 
     #[test]
     fn fresh_entry_returns_verifier() {
-        let now = Utc::now();
-        let created = now - chrono::Duration::seconds(60);
+        let now = Timestamp::now();
+        let created = now - Span::seconds(60);
         assert_eq!(
             verifier_if_fresh("v".to_string(), created, now, Duration::from_secs(600)),
             Some("v".to_string())
@@ -140,8 +141,8 @@ mod tests {
 
     #[test]
     fn expired_entry_returns_none() {
-        let now = Utc::now();
-        let created = now - chrono::Duration::seconds(601);
+        let now = Timestamp::now();
+        let created = now - Span::seconds(601);
         assert_eq!(
             verifier_if_fresh("v".to_string(), created, now, Duration::from_secs(600)),
             None
@@ -150,8 +151,8 @@ mod tests {
 
     #[test]
     fn future_timestamp_from_clock_skew_counts_as_fresh() {
-        let now = Utc::now();
-        let created = now + chrono::Duration::seconds(5);
+        let now = Timestamp::now();
+        let created = now + Span::seconds(5);
         assert_eq!(
             verifier_if_fresh("v".to_string(), created, now, Duration::from_secs(600)),
             Some("v".to_string())
@@ -160,11 +161,8 @@ mod tests {
 
     #[test]
     fn cutoff_is_ttl_before_now() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let cutoff = expiry_cutoff(now, Duration::from_secs(600));
-        assert_eq!(
-            now.signed_duration_since(cutoff),
-            chrono::Duration::seconds(600)
-        );
+        assert_eq!(now - cutoff, Span::seconds(600));
     }
 }

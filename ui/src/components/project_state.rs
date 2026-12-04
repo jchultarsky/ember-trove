@@ -11,10 +11,11 @@
 //! the chip is then just its icon. The rules live in
 //! `common::project_state`.
 
-use chrono::{DateTime, Utc};
 use common::id::NodeId;
 use common::node::Node;
 use common::project_state::ProjectState;
+#[allow(unused_imports)]
+use common::when::{Date, Strf, Timestamp};
 use leptos::prelude::*;
 
 use crate::components::modals::cascade_confirm::{self, CascadeRequest, NotClosed};
@@ -49,7 +50,7 @@ fn tone(state: ProjectState) -> &'static str {
 /// day they did, on the reader's own calendar. A state nobody has
 /// declared (read from the label once, by the migration) has no day.
 #[must_use]
-pub fn state_text(state: ProjectState, at: Option<DateTime<Utc>>) -> String {
+pub fn state_text(state: ProjectState, at: Option<Timestamp>) -> String {
     state_text_on(
         state,
         at.map(|at| crate::components::format_helpers::local_date(&at)),
@@ -57,9 +58,9 @@ pub fn state_text(state: ProjectState, at: Option<DateTime<Utc>>) -> String {
 }
 
 /// [`state_text`] for a day already on the reader's calendar.
-fn state_text_on(state: ProjectState, day: Option<chrono::NaiveDate>) -> String {
+fn state_text_on(state: ProjectState, day: Option<Date>) -> String {
     match day {
-        Some(day) => format!("{} since {}", state.label(), day.format("%b %-d")),
+        Some(day) => format!("{} since {}", state.label(), day.strf("%b %-d")),
         None => state.label().to_string(),
     }
 }
@@ -74,7 +75,7 @@ pub fn ProjectStateBadge(
     state: ProjectState,
     /// When it was declared, for "since". `None` when nobody has, and for
     /// rows that have no room for a date.
-    at: Option<DateTime<Utc>>,
+    at: Option<Timestamp>,
 ) -> impl IntoView {
     (state != ProjectState::Active).then(|| {
         let text = state_text(state, at);
@@ -221,7 +222,7 @@ async fn ask_with_plan(
 pub fn ProjectStateChip(
     node_id: NodeId,
     state: RwSignal<Option<ProjectState>>,
-    at: RwSignal<Option<DateTime<Utc>>>,
+    at: RwSignal<Option<Timestamp>>,
     editable: bool,
     /// Run when a choice has settled: the save answered, or it failed and
     /// the old state is back. `state` changes as soon as a choice is made,
@@ -601,7 +602,7 @@ mod tests {
     #[test]
     fn the_text_names_the_day_only_when_one_was_declared() {
         assert_eq!(state_text_on(ProjectState::Parked, None), "Parked");
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 3).expect("a date");
+        let day = common::when::ymd(2026, 11, 3).expect("a date");
         assert_eq!(
             state_text_on(ProjectState::Parked, Some(day)),
             "Parked since Nov 3"

@@ -33,9 +33,10 @@
 //! Keyboard triage (Phase 5 / v2.7.0) will plug in here without
 //! restructuring.
 
-use chrono::NaiveDate;
 use common::id::TaskId;
 use common::task::{Task, UpdateTaskRequest};
+#[allow(unused_imports)]
+use common::when::{Date, Strf};
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
 
@@ -263,7 +264,7 @@ pub fn KanbanTaskRow(
     /// How many tasks it still waits for, among those the reader sees
     /// (S5d). The row says "Blocked"; its place in the lists is unchanged.
     blocked_by: u32,
-    today: NaiveDate,
+    today: Date,
     zone: KanbanZone,
     refresh: RwSignal<u32>,
 ) -> impl IntoView {
@@ -347,7 +348,7 @@ pub fn KanbanTaskRow(
     // waiting task focused on an earlier day sits in the backlog (S5a), and
     // so does a task of a parked or closed project (S6a); "keep on today?"
     // is not a question to ask of either.
-    let carryover_from: Option<NaiveDate> = focus
+    let carryover_from: Option<Date> = focus
         .filter(|&d| d < today)
         .filter(|_| task.asks_for_attention(project_state));
     // Why an open task is not carried over or listed as overdue.
@@ -355,7 +356,7 @@ pub fn KanbanTaskRow(
 
     // ── Mutations ─────────────────────────────────────────────────────
 
-    let patch_focus = move |new_focus: Option<NaiveDate>, success_msg: &'static str| {
+    let patch_focus = move |new_focus: Option<Date>, success_msg: &'static str| {
         patch_task(
             task_id,
             UpdateTaskRequest {
@@ -572,7 +573,7 @@ pub fn KanbanTaskRow(
                         // keeps it on today. "No" is the existing ✕
                         // (remove from today) in the action cluster.
                         {carryover_from.map(|d| {
-                                let label = d.format("%b %-d").to_string();
+                                let label = d.strf("%b %-d").to_string();
                                 let title_attr = format!("Was focused on {label} — keep with ✓, or remove with ✕");
                                 view! {
                                     <span class="inline-flex items-center gap-1 pl-1.5 pr-0.5 rounded-full \

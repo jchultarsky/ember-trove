@@ -11,7 +11,7 @@
 //! neither lose the old words nor record them twice.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     activity::ActivityAction,
@@ -37,7 +37,7 @@ pub trait BriefRepo: Send + Sync {
         &self,
         node: NodeId,
         fields: &BriefFields,
-        expected: Option<DateTime<Utc>>,
+        expected: Option<Timestamp>,
         actor: &ActivityActor,
     ) -> Result<(ProjectBrief, BriefSave), EmberTroveError>;
     /// Remove the node's Brief; its words go to History first. NotFound
@@ -46,7 +46,7 @@ pub trait BriefRepo: Send + Sync {
     async fn delete(
         &self,
         node: NodeId,
-        expected: Option<DateTime<Utc>>,
+        expected: Option<Timestamp>,
         actor: &ActivityActor,
     ) -> Result<(), EmberTroveError>;
     /// Every Brief, for the admin backup.
@@ -70,8 +70,8 @@ struct Row {
     pitch: String,
     points: Vec<String>,
     author_id: String,
-    stated_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    stated_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl From<Row> for ProjectBrief {
@@ -182,7 +182,7 @@ impl BriefRepo for PgBriefRepo {
         &self,
         node: NodeId,
         fields: &BriefFields,
-        expected: Option<DateTime<Utc>>,
+        expected: Option<Timestamp>,
         actor: &ActivityActor,
     ) -> Result<(ProjectBrief, BriefSave), EmberTroveError> {
         let mut tx = self.pool.begin().await.map_err(db("begin"))?;
@@ -190,7 +190,12 @@ impl BriefRepo for PgBriefRepo {
         if current.as_ref().map(|c| c.updated_at) != expected {
             return Err(stale());
         }
-        let mode = save_mode(current.as_ref(), fields, &actor.subject_id, Utc::now());
+        let mode = save_mode(
+            current.as_ref(),
+            fields,
+            &actor.subject_id,
+            Timestamp::now(),
+        );
         let row: Option<Row> = match (mode, current) {
             (BriefSave::Unchanged, Some(cur)) => return Ok((cur, mode)),
             (BriefSave::InPlace, Some(_)) => sqlx::query_as(&format!(
@@ -256,7 +261,7 @@ impl BriefRepo for PgBriefRepo {
     async fn delete(
         &self,
         node: NodeId,
-        expected: Option<DateTime<Utc>>,
+        expected: Option<Timestamp>,
         actor: &ActivityActor,
     ) -> Result<(), EmberTroveError> {
         let mut tx = self.pool.begin().await.map_err(db("begin"))?;

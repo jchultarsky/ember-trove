@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     id::{NodeId, TemplateId},
     node::{CreateNodeRequest, Node, NodeStatus, NodeType, UpdateNodeRequest},
@@ -88,7 +88,7 @@ fn fp(snap: &Snapshot) -> u64 {
 }
 
 /// The edit-mode save request for `snap`, conditional on `expected`.
-fn update_req(snap: &Snapshot, expected: Option<DateTime<Utc>>) -> UpdateNodeRequest {
+fn update_req(snap: &Snapshot, expected: Option<Timestamp>) -> UpdateNodeRequest {
     UpdateNodeRequest {
         title: Some(snap.0.clone()),
         body: Some(snap.1.clone()),
@@ -104,7 +104,7 @@ enum SaveError {
     /// The node's text changed somewhere else since this editor loaded it;
     /// carries the server's current version, which an explicit Retry may
     /// overwrite.
-    ChangedElsewhere(DateTime<Utc>),
+    ChangedElsewhere(Timestamp),
     Other(crate::error::UiError),
 }
 
@@ -120,7 +120,7 @@ enum SaveError {
 async fn put_unless_changed(
     id: NodeId,
     snap: &Snapshot,
-    expected: Option<DateTime<Utc>>,
+    expected: Option<Timestamp>,
     own: &[u64],
     signal: Option<&web_sys::AbortSignal>,
 ) -> Result<Node, SaveError> {
@@ -621,14 +621,14 @@ pub fn NodeEditor(node: Option<NodeId>) -> impl IntoView {
     let watch = StoredValue::new(SaveWatch::default());
     // The node version the editor's text is based on (`updated_at` of the
     // last load or confirmed save); every edit-mode save is conditional on it.
-    let base_version: RwSignal<Option<DateTime<Utc>>> = RwSignal::new(None);
+    let base_version: RwSignal<Option<Timestamp>> = RwSignal::new(None);
     // Fingerprints of the baseline and every snapshot sent since: a 412
     // whose server text is one of these is our own late save (see
     // `put_unless_changed`).
     let own_fps: StoredValue<Vec<u64>> = StoredValue::new(Vec::new());
     // Set when a save was refused because the node changed elsewhere: the
     // server's version, adopted only by an explicit Retry.
-    let conflict_version: RwSignal<Option<DateTime<Utc>>> = RwSignal::new(None);
+    let conflict_version: RwSignal<Option<Timestamp>> = RwSignal::new(None);
     // Done or Revert asked to leave the editor once its save lands.
     let nav_after_save = RwSignal::new(false);
     // The node as the editor opened it (edit mode): Revert's target (#197).

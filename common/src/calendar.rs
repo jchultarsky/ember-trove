@@ -8,7 +8,7 @@
 //! rules of sight restated in one place would be three chances to get one
 //! wrong.
 
-use chrono::{Datelike, NaiveDate};
+use crate::when::Date;
 
 use crate::birthday::BirthdayOn;
 use crate::event::{Event, ListedEvent, time_field};
@@ -27,7 +27,7 @@ pub enum DayItem {
 /// kind keeps the order its read gave it otherwise.
 #[must_use]
 pub fn on_day(
-    day: NaiveDate,
+    day: Date,
     birthdays: &[BirthdayOn],
     events: &[ListedEvent],
     tasks: &[MyDayTask],
@@ -54,18 +54,19 @@ pub fn on_day(
 /// The days the two-month view shows: the first of `month` to the last
 /// day of the month after it. `None` for a month that is not one.
 #[must_use]
-pub fn two_months(year: i32, month: u32) -> Option<(NaiveDate, NaiveDate)> {
-    let first = NaiveDate::from_ymd_opt(year, month, 1)?;
+pub fn two_months(year: i32, month: u32) -> Option<(Date, Date)> {
+    let first = crate::when::ymd(year, month, 1)?;
     // The first of the month after next, less a day.
     let after = (0..2).try_fold(first, |day, _| {
-        let (y, m) = if day.month() == 12 {
+        let month = u32::from(u8::from(day.month()));
+        let (y, m) = if month == 12 {
             (day.year() + 1, 1)
         } else {
-            (day.year(), day.month() + 1)
+            (day.year(), month + 1)
         };
-        NaiveDate::from_ymd_opt(y, m, 1)
+        crate::when::ymd(y, m, 1)
     })?;
-    Some((first, after.pred_opt()?))
+    Some((first, after.previous_day()?))
 }
 
 /// An event as a day's chip says it: its time, when it has one, then its
@@ -155,19 +156,14 @@ mod tests {
     use super::*;
     use crate::id::{EventId, NodeId, PersonId, TaskId};
     use crate::task::{Task, TaskPriority, TaskStatus};
-    use chrono::{DateTime, NaiveTime, Utc};
+    use crate::when::{TimeOfDay, Timestamp};
     use uuid::Uuid;
 
-    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    fn day(y: i32, m: u32, d: u32) -> Date {
+        crate::when::ymd(y, m, d).unwrap()
     }
 
-    fn event(
-        title: &str,
-        on: NaiveDate,
-        at: Option<(u32, u32)>,
-        node: Option<u128>,
-    ) -> ListedEvent {
+    fn event(title: &str, on: Date, at: Option<(u32, u32)>, node: Option<u128>) -> ListedEvent {
         ListedEvent {
             event: Event {
                 id: EventId(Uuid::new_v4()),
@@ -175,11 +171,11 @@ mod tests {
                 node_id: node.map(|n| NodeId(Uuid::from_u128(n))),
                 title: title.into(),
                 on_day: on,
-                at_time: at.and_then(|(h, m)| NaiveTime::from_hms_opt(h, m, 0)),
+                at_time: at.and_then(|(h, m)| TimeOfDay::from_hms(h, m, 0)),
                 label: None,
                 body: None,
-                created_at: DateTime::<Utc>::UNIX_EPOCH,
-                updated_at: DateTime::<Utc>::UNIX_EPOCH,
+                created_at: Timestamp::UNIX_EPOCH,
+                updated_at: Timestamp::UNIX_EPOCH,
             },
             node_title: None,
             may_edit: true,
@@ -187,7 +183,7 @@ mod tests {
         }
     }
 
-    fn task(title: &str, due: Option<NaiveDate>) -> MyDayTask {
+    fn task(title: &str, due: Option<Date>) -> MyDayTask {
         MyDayTask {
             task: Task {
                 id: TaskId(Uuid::new_v4()),
@@ -200,8 +196,8 @@ mod tests {
                 due_date: due,
                 sort_order: 0,
                 completed_at: None,
-                created_at: DateTime::<Utc>::UNIX_EPOCH,
-                updated_at: DateTime::<Utc>::UNIX_EPOCH,
+                created_at: Timestamp::UNIX_EPOCH,
+                updated_at: Timestamp::UNIX_EPOCH,
             },
             node_title: None,
             project_state: None,
@@ -209,7 +205,7 @@ mod tests {
         }
     }
 
-    fn birthday(name: &str, on: NaiveDate) -> BirthdayOn {
+    fn birthday(name: &str, on: Date) -> BirthdayOn {
         BirthdayOn {
             person_id: PersonId(Uuid::new_v4()),
             display_name: name.into(),
@@ -285,7 +281,7 @@ mod tests {
         assert_eq!(two_months(2026, 0), None);
         // Well inside the window the reads allow.
         let (from, to) = two_months(2026, 7).unwrap();
-        assert!((to - from).num_days() <= crate::event::MAX_WINDOW_DAYS);
+        assert!((to - from).whole_days() <= crate::event::MAX_WINDOW_DAYS);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -158,7 +158,7 @@ pub struct Edge {
     pub target_id: NodeId,
     pub edge_type: EdgeType,
     pub label: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// `DELETE /nodes/{id}/edges/not-shown`: how many links went, and how many
@@ -201,7 +201,7 @@ pub struct EdgeWithTitles {
     pub target_title: String,
     pub edge_type: EdgeType,
     pub label: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// The source's kind and standing (S7a). `None` only in an answer
     /// cached from before the field: then nothing is said about it.
     #[serde(default)]
@@ -430,7 +430,7 @@ pub fn fold_related_pairs(edges: Vec<Edge>) -> (Vec<Edge>, Vec<Edge>) {
 pub fn fold_homes(edges: Vec<Edge>) -> (Vec<Edge>, Vec<Edge>) {
     use std::collections::HashMap;
 
-    let mut keep: HashMap<uuid::Uuid, (DateTime<Utc>, uuid::Uuid)> = HashMap::new();
+    let mut keep: HashMap<uuid::Uuid, (Timestamp, uuid::Uuid)> = HashMap::new();
     for e in edges.iter().filter(|e| e.edge_type == EdgeType::Contains) {
         let age = (e.created_at, e.id.0);
         keep.entry(e.target_id.0)
@@ -446,7 +446,6 @@ pub fn fold_homes(edges: Vec<Edge>) -> (Vec<Edge>, Vec<Edge>) {
 #[cfg(test)]
 mod home_fold_tests {
     use super::*;
-    use chrono::TimeZone;
 
     fn edge(id: u128, s: u128, t: u128, edge_type: EdgeType, day: u32) -> Edge {
         Edge {
@@ -455,10 +454,7 @@ mod home_fold_tests {
             target_id: NodeId(uuid::Uuid::from_u128(t)),
             edge_type,
             label: Some(format!("l{id}")),
-            created_at: Utc
-                .with_ymd_and_hms(2026, 1, day, 0, 0, 0)
-                .single()
-                .expect("date"),
+            created_at: Timestamp::utc(2026, 1, day, 0, 0, 0).expect("date"),
         }
     }
 
@@ -804,7 +800,6 @@ mod convert_tests {
 #[cfg(test)]
 mod fold_tests {
     use super::*;
-    use chrono::TimeZone;
 
     fn edge(n: u128, s: u128, t: u128, ty: EdgeType, at: i64, label: Option<&str>) -> Edge {
         Edge {
@@ -813,7 +808,7 @@ mod fold_tests {
             target_id: NodeId(uuid::Uuid::from_u128(t)),
             edge_type: ty,
             label: label.map(String::from),
-            created_at: Utc.timestamp_opt(at, 0).unwrap(),
+            created_at: Timestamp::from_unix_seconds(at).unwrap(),
         }
     }
     fn ids(v: &[Edge]) -> Vec<u128> {

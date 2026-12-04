@@ -632,6 +632,7 @@ impl MentionPicker {
 mod tests {
     use super::*;
     use common::person::ContactPoint;
+    use common::when::Timestamp;
     use uuid::Uuid;
 
     fn person(n: u128, name: &str, email: Option<&str>) -> Person {
@@ -657,8 +658,8 @@ mod tests {
             addresses: Vec::new(),
             notes: None,
             birthday: None,
-            created_at: chrono::DateTime::UNIX_EPOCH,
-            updated_at: chrono::DateTime::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
+            updated_at: Timestamp::UNIX_EPOCH,
         }
     }
 

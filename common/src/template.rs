@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -20,8 +20,8 @@ pub struct NodeTemplate {
     pub is_default: bool,
     /// Cognito sub of the creator.
     pub created_by: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Validate)]
@@ -122,7 +122,6 @@ pub fn may_replace_body(current: &str, last_system_body: &str) -> bool {
 #[cfg(test)]
 mod create_body_tests {
     use super::*;
-    use chrono::Utc;
 
     fn tpl(name: &str, nt: NodeType, default: bool) -> NodeTemplate {
         NodeTemplate {
@@ -133,8 +132,8 @@ mod create_body_tests {
             body: format!("## {name}\n"),
             is_default: default,
             created_by: "owner".to_string(),
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
         }
     }
 

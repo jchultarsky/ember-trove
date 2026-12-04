@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::when::Timestamp;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -15,8 +15,8 @@ pub struct Webhook {
     pub secret: Option<String>,
     pub events: Vec<String>,
     pub is_active: bool,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// The most webhooks one account may register. Every change to a node or
@@ -243,5 +243,5 @@ pub struct WebhookPayload {
     pub webhook_id: WebhookId,
     pub node_id: Option<crate::id::NodeId>,
     pub triggered_by: String,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }

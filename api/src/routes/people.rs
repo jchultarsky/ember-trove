@@ -22,6 +22,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use common::when::Date;
 use common::{
     EmberTroveError,
     auth::AuthClaims,
@@ -200,8 +201,8 @@ where
 /// is in the query string; a day is not text a person wrote.
 #[derive(Debug, serde::Deserialize)]
 struct Window {
-    from: chrono::NaiveDate,
-    to: chrono::NaiveDate,
+    from: Date,
+    to: Date,
 }
 
 /// The caller's own People whose birthday falls in a window, with the day
@@ -216,7 +217,7 @@ async fn birthdays(
     Extension(claims): Extension<AuthClaims>,
     Query(window): Query<Window>,
 ) -> Result<Json<Vec<BirthdayOn>>, ApiError> {
-    let days = (window.to - window.from).num_days();
+    let days = (window.to - window.from).whole_days();
     if !(0..=MAX_WINDOW_DAYS).contains(&days) {
         return Err(ApiError::Validation(format!(
             "the days asked for must be in order and at most {MAX_WINDOW_DAYS} apart"

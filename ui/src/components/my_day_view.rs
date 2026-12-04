@@ -39,9 +39,10 @@
 //! by `KanbanTaskRow`) so the user sees how long they've lingered.  They
 //! leave My Day only when completed or tapped/dragged back to the backlog.
 
-use chrono::NaiveDate;
 use common::id::TaskId;
 use common::task::{MyDayTask, UpdateTaskRequest};
+#[allow(unused_imports)]
+use common::when::{Date, Strf};
 use leptos::wasm_bindgen::JsCast;
 use leptos::{ev, prelude::*};
 use leptos_router::hooks::use_navigate;
@@ -65,7 +66,7 @@ pub fn MyDayView() -> impl IntoView {
     let toast_state = use_context::<ToastState>();
 
     let today = crate::components::format_helpers::local_today();
-    let date_label = today.format("%A, %B %-d").to_string();
+    let date_label = today.strf("%A, %B %-d").to_string();
 
     // Two parallel resources — server already filters status, so the
     // client just bins by focus_date.
@@ -476,7 +477,7 @@ fn KanbanZoneRow(
     zone: KanbanZone,
     empty_msg: &'static str,
     tasks: Vec<MyDayTask>,
-    today: NaiveDate,
+    today: Date,
     refresh: RwSignal<u32>,
     accent_class: &'static str,
 ) -> impl IntoView {

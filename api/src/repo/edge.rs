@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use common::when::Timestamp;
 use common::{
     EmberTroveError,
     edge::{CreateEdgeRequest, Edge, EdgeType, EdgeWithTitles},
@@ -118,7 +118,7 @@ struct EdgeRow {
     target_id: Uuid,
     edge_type: String,
     label: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[derive(sqlx::FromRow)]
@@ -130,7 +130,7 @@ struct EdgeWithTitlesRow {
     target_title: String,
     edge_type: String,
     label: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     source_type: String,
     source_status: String,
     source_state: Option<String>,
@@ -495,7 +495,7 @@ impl EdgeRepo for PgEdgeRepo {
         // The type is part of the match: if the link changed since the
         // caller's checks, nothing happens (404) rather than a conversion
         // the checks never saw.
-        let old: Option<(Uuid, Uuid, Option<String>, DateTime<Utc>)> = sqlx::query_as(
+        let old: Option<(Uuid, Uuid, Option<String>, Timestamp)> = sqlx::query_as(
             "DELETE FROM edges WHERE id = $1 AND edge_type = $2::edge_type \
              RETURNING source_id, target_id, label, created_at",
         )

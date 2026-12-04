@@ -1,4 +1,4 @@
-use chrono::{DateTime, SecondsFormat, Utc};
+use common::when::Timestamp;
 use common::{
     brief::{BriefInput, ProjectBrief},
     id::NodeId,
@@ -19,9 +19,9 @@ pub async fn save_brief(node_id: NodeId, input: &BriefInput) -> Result<ProjectBr
 }
 
 /// Remove the Brief at the version `expected`. Its words stay in History.
-pub async fn delete_brief(node_id: NodeId, expected: DateTime<Utc>) -> Result<(), UiError> {
+pub async fn delete_brief(node_id: NodeId, expected: Timestamp) -> Result<(), UiError> {
     // `Z`, never `+00:00`: a `+` in a query string reads as a space.
-    let version = expected.to_rfc3339_opts(SecondsFormat::AutoSi, true);
+    let version = expected.rfc3339();
     delete_empty(&format!(
         "/nodes/{node_id}/brief?expected_updated_at={version}"
     ))
