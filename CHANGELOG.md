@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.43.0] - 2026-12-04
+
 ### Added
 - **How many automatic backups are kept is now a setting** (Admin →
   Backup → Automatic backups): from 1 to 100, or the default of 10. The
