@@ -12,6 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   for 500 projects in one page, and a page holds at most 200: anything
   past that was left off without a word. It now reads every page
   (`repo::node::every_page`).
+- **A shared editor can add a note from the node page.** The API always
+  let an editor of a shared node add notes, but the page offered the box
+  to the node's owner only. The node's answer now says whether its reader
+  may write on it (`may_edit`, the check every write makes), and the box
+  follows that; a viewer still sees none.
 
 ## [3.46.0] - 2026-12-05
 
