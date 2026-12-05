@@ -6,6 +6,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The dashboard shows every project, past 200.** It asked the node list
+  for 500 projects in one page, and a page holds at most 200: anything
+  past that was left off without a word. It now reads every page
+  (`repo::node::every_page`).
+
 ## [3.46.0] - 2026-12-05
 
 ### Added

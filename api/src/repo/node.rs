@@ -20,6 +20,36 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::activity::{ActivityActor, record_in};
 use uuid::Uuid;
 
+/// The most rows one page of [`NodeRepo::list`] holds, whatever is asked.
+pub const MAX_PER_PAGE: u32 = 200;
+
+/// Pages [`every_page`] asks for at most: 10,000 rows at the cap.
+pub const MAX_PAGES: u32 = 50;
+
+/// Every row of a paged list, read a page of [`MAX_PER_PAGE`] at a time.
+/// `fetch(page, per_page)` answers that page and the list's total. It stops
+/// at the total, at a short page, or after [`MAX_PAGES`].
+///
+/// For a reader that wants the whole list (the project dashboard): asking
+/// for more than the cap got the first [`MAX_PER_PAGE`] rows and dropped
+/// the rest without a word.
+pub async fn every_page<T, F, Fut>(mut fetch: F) -> Result<Vec<T>, EmberTroveError>
+where
+    F: FnMut(u32, u32) -> Fut,
+    Fut: std::future::Future<Output = Result<(Vec<T>, u64), EmberTroveError>>,
+{
+    let mut all = Vec::new();
+    for page in 1..=MAX_PAGES {
+        let (rows, total) = fetch(page, MAX_PER_PAGE).await?;
+        let short = rows.len() < MAX_PER_PAGE as usize;
+        all.extend(rows);
+        if short || all.len() as u64 >= total {
+            break;
+        }
+    }
+    Ok(all)
+}
+
 #[async_trait]
 pub trait NodeRepo: Send + Sync {
     async fn create(&self, owner_id: &str, req: CreateNodeRequest)
@@ -1422,7 +1452,7 @@ impl NodeRepo for PgNodeRepo {
 
     async fn list(&self, params: NodeListParams) -> Result<(Vec<Node>, u64), EmberTroveError> {
         let page = params.page.unwrap_or(1).max(1);
-        let per_page = params.per_page.unwrap_or(50).min(200);
+        let per_page = params.per_page.unwrap_or(50).min(MAX_PER_PAGE);
         // Saturating: an absurd ?page= must not overflow.
         let offset = page.saturating_sub(1).saturating_mul(per_page);
 
@@ -2117,5 +2147,67 @@ impl NodeRepo for PgNodeRepo {
             .into_iter()
             .map(|r| (NodeId(r.project_id), NodeId(r.area_id), r.area_title))
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod every_page_tests {
+    use super::*;
+
+    /// A list of `n` rows that caps a page at `cap`, as `list` does.
+    async fn listed(n: u32, page: u32, per_page: u32) -> Result<(Vec<u32>, u64), EmberTroveError> {
+        let cap = per_page.min(MAX_PER_PAGE);
+        let start = (page - 1) * cap;
+        Ok(((start..n.min(start + cap)).collect(), u64::from(n)))
+    }
+
+    #[tokio::test]
+    async fn every_row_is_read_past_one_page() {
+        for n in [0, 1, 199, 200, 201, 450, 600] {
+            let all = every_page(|page, per| listed(n, page, per)).await.unwrap();
+            assert_eq!(all, (0..n).collect::<Vec<_>>(), "{n} rows");
+        }
+    }
+
+    #[tokio::test]
+    async fn it_stops_at_a_short_page_even_if_the_total_says_more() {
+        // A row deleted between the count and the read: no endless loop,
+        // and no page asked for past the short one.
+        let mut asked = Vec::new();
+        let all = every_page(|page, _| {
+            asked.push(page);
+            async move {
+                let rows: Vec<u32> = if page == 1 {
+                    (0..200).collect()
+                } else {
+                    (200..250).collect()
+                };
+                Ok((rows, 300))
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(all.len(), 250);
+        assert_eq!(asked, [1, 2]);
+    }
+
+    #[tokio::test]
+    async fn it_never_asks_past_the_page_limit() {
+        let mut asked = 0;
+        let all = every_page(|_, per| {
+            asked += 1;
+            async move { Ok(((0..per).collect::<Vec<u32>>(), u64::MAX)) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(asked, MAX_PAGES);
+        assert_eq!(all.len(), (MAX_PAGES * MAX_PER_PAGE) as usize);
+    }
+
+    #[tokio::test]
+    async fn an_error_is_passed_on() {
+        let out: Result<Vec<u32>, _> =
+            every_page(|_, _| async { Err(EmberTroveError::Internal("down".into())) }).await;
+        assert!(out.is_err());
     }
 }

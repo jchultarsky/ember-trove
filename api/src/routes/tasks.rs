@@ -629,12 +629,23 @@ async fn project_dashboard(
         tag_id: None,
         owner_id: Some(claims.sub.clone()),
         subject_id: None,
-        page: Some(1),
-        per_page: Some(500),
+        page: None,
+        per_page: None,
         include_archived: false,
         sort: Default::default(),
     };
-    let (projects, _) = state.nodes.list(params).await?;
+    // Every page: one page holds at most `MAX_PER_PAGE`, and a dashboard
+    // that asked for more lost the rest without a word.
+    let projects = crate::repo::node::every_page(|page, per_page| {
+        let params = NodeListParams {
+            page: Some(page),
+            per_page: Some(per_page),
+            ..params.clone()
+        };
+        let nodes = state.nodes.clone();
+        async move { nodes.list(params).await }
+    })
+    .await?;
     let mut entries = dashboard_entries(&state, &claims, projects, reader.today).await?;
 
     // Pinned projects float to the top within their group; among
