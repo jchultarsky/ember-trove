@@ -522,6 +522,15 @@ pub struct NodeDeletionPreview {
     /// exists. Links, not nodes, so batches add up.
     #[serde(default)]
     pub still_used_by: u64,
+    /// Task dependencies the delete drops for a task that stays (S5d;
+    /// 2026-12-05): links where a task still to do on another node waits
+    /// for a live task on these. Read per reader, as `still_used_by` is:
+    /// only a waiting task the caller is shown counts (§14), so it may
+    /// understate and never says a hidden task exists. Part of
+    /// [`Self::warning`], never of [`Self::losses`]. Links, so batches
+    /// add up.
+    #[serde(default)]
+    pub waited_on: u64,
 }
 
 impl NodeDeletionPreview {
@@ -564,12 +573,26 @@ impl NodeDeletionPreview {
     /// the caller can see draws on them.
     #[must_use]
     pub fn warning(&self) -> Option<String> {
-        match self.still_used_by {
+        let used = match self.still_used_by {
             0 => None,
             1 => Some("Still used as a source: 1 link from a node in use will go too.".to_string()),
             n => Some(format!(
                 "Still used as a source: {n} links from nodes in use will go too."
             )),
+        };
+        let waited = match self.waited_on {
+            0 => None,
+            1 => Some(
+                "Still waited on: 1 task on another node waits for a task here, and that link will go too."
+                    .to_string(),
+            ),
+            n => Some(format!(
+                "Still waited on: {n} links from tasks on other nodes to tasks here will go too."
+            )),
+        };
+        match (used, waited) {
+            (Some(a), Some(b)) => Some(format!("{a} {b}")),
+            (a, b) => a.or(b),
         }
     }
 
@@ -593,6 +616,7 @@ impl NodeDeletionPreview {
             briefs: self.briefs + other.briefs,
             events: self.events + other.events,
             still_used_by: self.still_used_by + other.still_used_by,
+            waited_on: self.waited_on + other.waited_on,
         }
     }
 }
@@ -744,8 +768,10 @@ mod deletion_preview_tests {
             briefs: 1,
             events: 2,
             // A link from a node that uses this one is not a loss of
-            // content: it has its own line.
+            // content: it has its own line. Nor is a task elsewhere that
+            // waits for one here.
             still_used_by: 4,
+            waited_on: 2,
         };
         assert_eq!(
             p.losses(),
@@ -781,6 +807,36 @@ mod deletion_preview_tests {
         )
         .expect("an older answer");
         assert_eq!(old.warning(), None);
+        assert_eq!(old.waited_on, 0);
+    }
+
+    #[test]
+    fn the_warning_says_how_many_links_from_waiting_tasks_go() {
+        let waited = |n, used| NodeDeletionPreview {
+            nodes: 1,
+            waited_on: n,
+            still_used_by: used,
+            ..Default::default()
+        };
+        assert_eq!(
+            waited(1, 0).warning().as_deref(),
+            Some(
+                "Still waited on: 1 task on another node waits for a task here, and that link will go too."
+            )
+        );
+        assert_eq!(
+            waited(2, 0).warning().as_deref(),
+            Some("Still waited on: 2 links from tasks on other nodes to tasks here will go too.")
+        );
+        // Both: one line each way, the source first.
+        assert_eq!(
+            waited(2, 1).warning().as_deref(),
+            Some(
+                "Still used as a source: 1 link from a node in use will go too. \
+                 Still waited on: 2 links from tasks on other nodes to tasks here will go too."
+            )
+        );
+        assert!(waited(3, 0).losses().is_empty(), "a warning, not a loss");
     }
 
     #[test]
@@ -818,8 +874,10 @@ mod deletion_preview_tests {
             briefs: 0,
             events: 4,
             still_used_by: 2,
+            waited_on: 1,
         };
         let sum = a.plus(a);
+        assert_eq!(sum.waited_on, 2);
         assert_eq!(sum.events, 8);
         assert_eq!(sum.nodes, 2);
         assert_eq!(sum.still_used_by, 4, "links add up across batches");

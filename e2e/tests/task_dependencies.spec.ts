@@ -512,3 +512,25 @@ test.describe('at phone width', () => {
     expect(over).toBeLessThanOrEqual(1);
   });
 });
+
+test('deleting a Project warns of the tasks elsewhere that wait for its tasks', async ({ page, request }) => {
+  const stamp = Date.now();
+  const doomed = await createProject(request, `${PREFIX}doomed ${stamp}`);
+  const other = await createProject(request, `${PREFIX}other ${stamp}`);
+  const here = await addTask(request, doomed.id, { title: 'here' });
+  const waiting = await addTask(request, other.id, { title: 'waiting' });
+  expect((await waitFor(request, waiting.id, here.id)).status()).toBe(201);
+
+  const preview = await (await request.get(`/api/nodes/deletion-preview?ids=${doomed.id}`)).json();
+  expect(preview.waited_on).toBe(1);
+
+  await page.goto(`/nodes/${doomed.id}`);
+  await page.getByRole('button', { name: 'Delete', exact: true }).first().click();
+  const dialog = page.getByRole('alertdialog', { name: 'Confirm delete' });
+  await expect(dialog.getByTestId('delete-warning')).toHaveText(
+    /Still waited on: 1 task on another node waits for a task here, and that link will go too\./,
+  );
+  // A warning, not a block.
+  await expect(dialog.getByRole('button', { name: 'Delete' })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+});
