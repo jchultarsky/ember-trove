@@ -254,12 +254,14 @@ pub fn sealed_to_hex(sealed: &[u8]) -> String {
 }
 
 /// How many of an archive's account numbers this installation can't
-/// read: stored under another key, or with no key here at all.
+/// read: stored under a key whose fingerprint is not in `readable` (the
+/// installation's key, and during a rotation the previous one too), or
+/// with no key here at all (`readable` empty).
 #[must_use]
-pub fn unreadable_here(records: &[AccountRecord], fingerprint: Option<i32>) -> usize {
+pub fn unreadable_here(records: &[AccountRecord], readable: &[i32]) -> usize {
     records
         .iter()
-        .filter(|r| Some(r.key_fingerprint) != fingerprint)
+        .filter(|r| !readable.contains(&r.key_fingerprint))
         .count()
 }
 
@@ -448,9 +450,11 @@ mod tests {
         let mut other = record(2, 1, "ann");
         other.key_fingerprint = 8;
         let records = vec![record(1, 1, "ann"), other];
-        assert_eq!(unreadable_here(&records, Some(7)), 1);
-        assert_eq!(unreadable_here(&records, Some(9)), 2);
-        assert_eq!(unreadable_here(&records, None), 2);
+        assert_eq!(unreadable_here(&records, &[7]), 1);
+        assert_eq!(unreadable_here(&records, &[9]), 2);
+        assert_eq!(unreadable_here(&records, &[]), 2);
+        // During a rotation both keys read.
+        assert_eq!(unreadable_here(&records, &[8, 7]), 0);
         assert_eq!(how_many(1), "1 account number");
         assert_eq!(how_many(2), "2 account numbers");
         assert_eq!(delete_loss(0), None);
