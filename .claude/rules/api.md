@@ -1601,11 +1601,10 @@ cargo check && cargo clippy -- -D warnings
   account is `Some(sub)`, an admin `None`. A route that passed `None`
   for everyone would show and remove hidden links with every status code
   unchanged. A new dependency read or write joins those assertions.
-- **Not counted in the node deletion preview** (2026-11-16): a link to a
-  task on another node goes with a deleted node's tasks, uncounted. A
-  count would have to be worked out per reader to stay inside what they
-  can see. (S7a's `still_used_by` shows how such a count is done; this
-  one is still not built.)
+- **Counted in the node deletion preview, per reader** (2026-12-05):
+  `NodeDeletionPreview.waited_on` is the links from tasks still to do on
+  nodes that stay to tasks on the nodes going, counted only where the
+  waiting task is `shown_to` the reader. See "Node deletion preview".
 
 ## Node deletion preview (#281)
 
@@ -1629,6 +1628,12 @@ cargo check && cargo clippy -- -D warnings
   bulk delete is counted (it overstates, and still never counts a
   hidden node). A new per-reader count there takes `viewer` the same
   way.
+- **`waited_on` is the second warning count** (2026-12-05): links from
+  tasks still to do (`task::still_to_do()`) on nodes that stay to live
+  tasks on the nodes going. Read per reader the same way: the waiting
+  task must be `shown_to` the viewer (`$3`), so an admin counts all and
+  anyone else never a task they can't see. Not a loss: it goes into
+  `warning()`, beside `still_used_by`.
 
 ## Reverse indexes (S7a, #342)
 

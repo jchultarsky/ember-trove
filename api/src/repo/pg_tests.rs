@@ -6898,6 +6898,91 @@ async fn a_demotion_is_recorded_moves_forward_and_is_swept(pool: PgPool) {
 
 // ── The delete confirmation's counts (#281, owner decision) ──────────────────
 
+/// S5d (2026-12-05): the preview's other warning counts the task
+/// dependencies the delete drops for a task that stays: a task still to
+/// do on another node, waiting for a live task on the doomed one. Per
+/// reader (§14): a waiting task the reader isn't shown is never counted.
+#[allow(clippy::expect_used)]
+#[sqlx::test(migrations = "../migrations")]
+async fn a_deletion_preview_counts_the_tasks_elsewhere_that_wait_for_its_tasks(pool: PgPool) {
+    let repo = PgNodeRepo::new(pool.clone());
+    let doomed = insert_raw_node(&pool, "alice", "project", "doomed", "").await;
+    let mine = insert_raw_node(&pool, "alice", "project", "mine", "").await;
+    let bobs = insert_raw_node(&pool, "bob", "project", "bob's hidden", "").await;
+    let shared = insert_raw_node(&pool, "bob", "project", "bob's shared", "").await;
+    grant(&pool, Nid(shared), "alice", "viewer").await;
+    let task = |node: uuid::Uuid, title: &'static str, status: &'static str, trashed: bool| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, uuid::Uuid>(
+                "INSERT INTO node_tasks (node_id, owner_id, title, status, deleted_at) \
+                 VALUES ($1, 'alice', $2, $3::task_status, \
+                         CASE WHEN $4 THEN now() ELSE NULL END) RETURNING id",
+            )
+            .bind(node)
+            .bind(title)
+            .bind(status)
+            .bind(trashed)
+            .fetch_one(&pool)
+            .await
+            .expect("task")
+        }
+    };
+    let waits = |task: uuid::Uuid, on: uuid::Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("INSERT INTO task_dependencies (task_id, depends_on_id) VALUES ($1, $2)")
+                .bind(task)
+                .bind(on)
+                .execute(&pool)
+                .await
+                .expect("dependency");
+        }
+    };
+    let here = task(doomed, "here", "open", false).await;
+    let here_trashed = task(doomed, "here, trashed", "open", true).await;
+    // Counted: an open and a waiting task of mine, and one on bob's
+    // shared node (alice is shown it).
+    waits(task(mine, "open", "open", false).await, here).await;
+    waits(task(mine, "waiting", "waiting", false).await, here).await;
+    waits(task(shared, "shared", "open", false).await, here).await;
+    // Not counted: bob's hidden node (to alice), done or cancelled tasks,
+    // a waiting task in the trash, a link to a trashed task here, and a
+    // link inside the doomed node.
+    waits(task(bobs, "hidden", "open", false).await, here).await;
+    waits(task(mine, "done", "done", false).await, here).await;
+    waits(task(mine, "cancelled", "cancelled", false).await, here).await;
+    waits(task(mine, "trashed", "open", true).await, here).await;
+    waits(task(mine, "on trashed", "open", false).await, here_trashed).await;
+    waits(task(doomed, "inside", "open", false).await, here).await;
+    // What a task here waits for is deleted with it: not counted.
+    waits(here, task(mine, "prerequisite", "open", false).await).await;
+
+    let ids = [Nid(doomed)];
+    let waited = |viewer: Option<&'static str>| {
+        let repo = &repo;
+        async move {
+            repo.deletion_preview(&ids, "alice", viewer)
+                .await
+                .expect("preview")
+                .waited_on
+        }
+    };
+    assert_eq!(waited(Some("alice")).await, 3);
+    // Bob is shown his two nodes' tasks only, not alice's.
+    assert_eq!(waited(Some("bob")).await, 2);
+    // An admin reads every node.
+    assert_eq!(waited(None).await, 4);
+    // Deleting the waiting node as well leaves nothing behind.
+    let both = [Nid(doomed), Nid(mine)];
+    let left = repo
+        .deletion_preview(&both, "alice", Some("alice"))
+        .await
+        .expect("preview")
+        .waited_on;
+    assert_eq!(left, 1, "only bob's shared task stays");
+}
+
 #[sqlx::test(migrations = "../migrations")]
 async fn a_deletion_preview_counts_what_the_delete_destroys(pool: PgPool) {
     use common::node::NodeDeletionPreview;
@@ -6958,6 +7043,8 @@ async fn a_deletion_preview_counts_what_the_delete_destroys(pool: PgPool) {
             events: 2,
             // Nothing uses it as a source (see the warning's own test).
             still_used_by: 0,
+            // No task waits for one of these (its own test below).
+            waited_on: 0,
         }
     );
     // "Other people" is relative to who asks.
