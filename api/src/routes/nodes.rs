@@ -566,19 +566,24 @@ async fn get_node(
         .into_iter()
         .find(|(id, _)| *id == node.id)
         .map_or(0, |(_, n)| n);
+    // Whether the caller may write on it: the check every write makes.
+    // Only a 403 means "no"; any other error propagates.
+    let may_edit = match require_editor(state.permissions.as_ref(), &claims, node.id).await {
+        Ok(()) => true,
+        Err(ApiError::Forbidden(_)) => false,
+        Err(e) => return Err(e),
+    };
     // Links of its own that neither the caller nor the node's owner can
     // see the other end of (#349). SECURITY: told only to someone who may
     // edit the node (they may clear them); a viewer is told nothing, and
     // the repo isn't asked.
-    let links_not_shown = match require_editor(state.permissions.as_ref(), &claims, node.id).await {
-        Ok(()) => {
-            state
-                .edges
-                .not_shown(node.id, subject_scope(&claims))
-                .await?
-        }
-        Err(ApiError::Forbidden(_)) => 0,
-        Err(e) => return Err(e),
+    let links_not_shown = if may_edit {
+        state
+            .edges
+            .not_shown(node.id, subject_scope(&claims))
+            .await?
+    } else {
+        0
     };
     // The people the body mentions (S9). SECURITY: read after the check
     // above, and for the caller in person, an admin included: a name is
@@ -597,6 +602,7 @@ async fn get_node(
         blocked_by,
         links_not_shown,
         mentions,
+        may_edit,
     }))
 }
 

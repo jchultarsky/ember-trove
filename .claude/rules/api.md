@@ -1724,6 +1724,10 @@ cargo check && cargo clippy -- -D warnings
   answer. `a_chain_of_blockers_is_walked_only_through_what_its_reader_can_see`
   checks that every node of a chain hangs on a link the reader finds in
   that hop's own `list_for_node_with_titles`.
+- **`ViewedNode.may_edit`** (2026-12-05) is `require_editor` read for
+  the caller: only a 403 is "no", any other error propagates. The page
+  offers a write control by it; it grants nothing. `links_not_shown` is
+  asked of the repo only when it is true.
 - **A per-reader count never goes into `Node`.** `GET /nodes/{id}`
   answers `ViewedNode { node, blocked_by }` (the `ListedTask`
   precedent). `Node::edge_count` is the cautionary case: only `list`
