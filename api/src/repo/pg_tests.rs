@@ -21790,6 +21790,84 @@ mod event_tests {
         assert_eq!((event.owner_id.as_str(), event.node_id), ("alice", Some(a)));
         assert!(captures.list("alice").await.unwrap().is_empty());
     }
+
+    /// A person's page (2026-12-05): the events their owner named them on
+    /// and can still see, by the calendar's rule. A share that ended
+    /// hides the event; another account's naming of the same event, and
+    /// another person, are not listed; an admin is not widened.
+    #[allow(clippy::expect_used)]
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_persons_events_follow_the_calendars_rule_of_sight(pool: PgPool) {
+        let repo = PgEventRepo::new(pool.clone());
+        let theirs = project(&pool, "alice", "Alice's").await;
+        let mine = project(&pool, "bob", "Bob's").await;
+        grant(&pool, theirs, "bob", "viewer").await;
+        let bea = a_person(&pool, "bob", "Bea").await;
+        let ben = a_person(&pool, "bob", "Ben").await;
+        let ada = a_person(&pool, "alice", "Ada").await;
+
+        let private = make(&repo, "bob", input("Lunch", 9, None)).await;
+        let shared = make(&repo, "alice", input("Review", 5, Some(theirs))).await;
+        let own = make(&repo, "bob", input("Kickoff", 20, Some(mine))).await;
+        let other = make(&repo, "bob", input("Ben only", 7, None)).await;
+        for e in [&private, &shared, &own] {
+            repo.add_person(e.id, bea.id, "bob").await.expect("name");
+        }
+        repo.add_person(other.id, ben.id, "bob")
+            .await
+            .expect("name");
+        repo.add_person(shared.id, ada.id, "alice")
+            .await
+            .expect("name");
+
+        let listed = |subject: &'static str, person: common::id::PersonId| {
+            let repo = &repo;
+            async move {
+                repo.list_for_person(subject, person)
+                    .await
+                    .expect("list")
+                    .events
+                    .into_iter()
+                    .map(|e| (e.event.title, e.people.len()))
+                    .collect::<Vec<_>>()
+            }
+        };
+        // In calendar order; each with the reader's own people only.
+        assert_eq!(
+            listed("bob", bea.id).await,
+            [
+                ("Review".into(), 1),
+                ("Lunch".into(), 1),
+                ("Kickoff".into(), 1)
+            ]
+        );
+        assert_eq!(listed("bob", ben.id).await, [("Ben only".into(), 1)]);
+        // Alice named Ada on the shared one; Bob's naming is not hers.
+        assert_eq!(listed("alice", ada.id).await, [("Review".into(), 1)]);
+        // Another account asking for Bob's person finds nothing, and so
+        // does an admin: the subject is always a person.
+        assert!(listed("alice", bea.id).await.is_empty());
+        assert!(listed("an-admin", bea.id).await.is_empty());
+
+        // The share ends: the event leaves Bob's list, the row stays.
+        sqlx::query("DELETE FROM permissions WHERE node_id = $1 AND subject_id = 'bob'")
+            .bind(theirs.0)
+            .execute(&pool)
+            .await
+            .expect("revoke");
+        assert_eq!(
+            listed("bob", bea.id).await,
+            [("Lunch".into(), 1), ("Kickoff".into(), 1)]
+        );
+        assert_eq!(
+            count(
+                &pool,
+                "SELECT count(*) FROM event_people WHERE owner_id = 'bob'"
+            )
+            .await,
+            4
+        );
+    }
 }
 
 // ── Birthdays (S11b, #383) ───────────────────────────────────────────────────

@@ -604,6 +604,10 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     differ from the sidebar's, #173).
   - The capture dialog's Event choice sends the same fields; its node
     is optional.
+  - **A person's page lists their events** (`PersonEvents`, 2026-12-05):
+    the shared `EventRows`, from `GET /people/{id}/events`, under a
+    memoised phase like the Events page. A failed read is `LoadError`,
+    and "Not on any event yet" only follows a good read.
   - **People on a row are the reader's own** (`EventPeople`): the row
     shows `ListedEvent.people` as answered and then what each change
     answers, kept in a signal of the row. It is offered to every reader

@@ -69,6 +69,7 @@ pub fn router() -> Router<AppState> {
         .route("/{id}/mentions", get(person_mentions))
         .route("/{id}/merge", get(merge_preview).post(merge_people))
         .route("/{id}/companies", get(person_companies))
+        .route("/{id}/events", get(person_events))
         .route(
             "/{id}/companies/{company_id}",
             axum::routing::put(link_company).delete(unlink_company),
@@ -423,6 +424,23 @@ async fn person_companies(
             .company_links
             .for_person(&claims.sub, PersonId(id))
             .await?,
+    ))
+}
+
+/// GET /people/{id}/events: the events the caller named this person on
+/// and can still see (the calendar's rule: their own on no node, those on
+/// nodes they own or were given). Owner only, no admin bypass: another
+/// account's person is the same 404 as a missing one, and the events are
+/// not read for it.
+async fn person_events(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<common::event::EventList>, ApiError> {
+    let person = PersonId(id);
+    state.people.get(&claims.sub, person).await?;
+    Ok(Json(
+        state.events.list_for_person(&claims.sub, person).await?,
     ))
 }
 
