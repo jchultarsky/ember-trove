@@ -820,6 +820,73 @@ pub fn EventsView() -> impl IntoView {
     }
 }
 
+/// A person's page (2026-12-05): the events their owner named them on and
+/// can still see, in calendar order. The rows are the shared `EventRow`,
+/// so an event is changed or deleted here as anywhere. Who is named is
+/// the reader's own (`EventPeople`), so this list is theirs alone.
+#[component]
+pub fn PersonEvents(id: PersonId) -> impl IntoView {
+    // `None`: not read yet. `Err`: the read failed.
+    let list = RwSignal::new(None::<Result<EventList, ()>>);
+    let version = RwSignal::new(0u32);
+    let asked = StoredValue::new(0u32);
+    Effect::new(move |_| {
+        version.track();
+        asked.update_value(|n| *n += 1);
+        let this = asked.get_value();
+        wasm_bindgen_futures::spawn_local(async move {
+            let read = crate::api::fetch_person_events(id).await.map_err(|_| ());
+            // The page may be gone by now; only the latest read lands.
+            if asked.try_get_value() == Some(this) {
+                list.try_set(Some(read));
+            }
+        });
+    });
+    let busy = RwSignal::new(false);
+    let reread = Callback::new(move |()| {
+        version.try_update(|v| *v += 1);
+    });
+    // Memoised, as on the Events page: a read that brings the same events
+    // redraws no row, so an open form stays.
+    let phase = Memo::new(move |_| list.with(|l| l.as_ref().map(Result::is_ok)));
+    let events = Signal::derive(move || {
+        list.with(|l| match l {
+            Some(Ok(read)) => read.events.clone(),
+            _ => Vec::new(),
+        })
+    });
+    let more = move || list.with(|l| matches!(l, Some(Ok(read)) if read.more));
+
+    view! {
+        <section aria-labelledby="person-events-heading" data-testid="person-events">
+            <h2 id="person-events-heading"
+                class="text-sm font-semibold text-stone-700 dark:text-stone-300 mb-2">"Events"</h2>
+            {move || match phase.get() {
+                None => view! { <p class="text-sm text-stone-400">"Loading\u{2026}"</p> }.into_any(),
+                // Not "not on any event" (#281, 1.7).
+                Some(false) => view! {
+                    <LoadError what="the events they are on" on_retry=reread />
+                }.into_any(),
+                Some(true) => view! {
+                    {move || events.with(Vec::is_empty).then(|| view! {
+                        <p class="text-sm text-stone-400" data-testid="no-person-events">
+                            "Not on any event yet. Add them to one from the event's row."
+                        </p>
+                    })}
+                    {move || (!events.with(Vec::is_empty)).then(|| view! {
+                        <EventRows events=events show_node=true busy=busy on_changed=reread />
+                    })}
+                    {move || more().then(|| view! {
+                        <p class="mt-2 text-xs text-stone-500 dark:text-stone-400" data-testid="person-events-more">
+                            "Only the latest events are shown."
+                        </p>
+                    })}
+                }.into_any(),
+            }}
+        </section>
+    }
+}
+
 /// The Events section of a Project's or an Area's page: what is still to
 /// come. What has occurred is in History, below.
 #[component]

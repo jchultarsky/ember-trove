@@ -7,7 +7,7 @@
 use common::when::{Date, Timestamp};
 use common::{
     event::{EventInput, EventList, EventUpdate, ListedEvent},
-    id::{EventId, NodeId},
+    id::{EventId, NodeId, PersonId},
 };
 
 use super::{delete_empty, get_json, post_json, put_json};
@@ -22,6 +22,12 @@ pub async fn fetch_events(from: Date, to: Date) -> Result<EventList, UiError> {
 /// A node's events, for whoever may view the node.
 pub async fn fetch_node_events(node: NodeId) -> Result<EventList, UiError> {
     get_json(&format!("/nodes/{node}/events")).await
+}
+
+/// The events the caller named this person on and can still see, in
+/// calendar order (the newest `LIST_LIMIT` days when there are more).
+pub async fn fetch_person_events(person: PersonId) -> Result<EventList, UiError> {
+    get_json(&format!("/people/{person}/events")).await
 }
 
 pub async fn create_event(input: &EventInput) -> Result<ListedEvent, UiError> {

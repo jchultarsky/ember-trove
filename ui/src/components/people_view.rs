@@ -2024,6 +2024,8 @@ fn PersonView(id: PersonId) -> impl IntoView {
                     on_changed=Callback::new(move |()| {
                         version.try_update(|v| *v += 1);
                     }) />
+                // The events they are named on (the reader's own naming).
+                <crate::components::events::PersonEvents id=id />
                 <MentionedIn mentioned=mentioned
                     on_retry=Callback::new(move |()| version.update(|n| *n += 1)) />
             </div>
