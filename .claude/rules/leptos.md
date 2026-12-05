@@ -666,7 +666,8 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     does.
   - The tag filter and the orphans lens hide the new kinds.
 - **The Calendar is a view over three reads** (S11b, #383;
-  `calendar_view.rs`): the caller's tasks due (`/calendar`, per month),
+  `calendar_view.rs`): the tasks due on the caller's nodes and those shared
+  with them (`/calendar`, per month; the events' rule since 2026-12-05),
   events (`/events?from=&to=`) and birthdays (`/people/birthdays`),
   both over `common::calendar::two_months`. Each route holds its own
   rule of sight; the page merges by day with `common::calendar::on_day`

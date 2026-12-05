@@ -1504,6 +1504,12 @@ cargo check && cargo clippy -- -D warnings
   an earlier `focus_date` to today only for a task that was carried into
   Today (`asks_for_attention`). A waiting task, or one of a parked
   project, ticked in the Backlog stays where it was.
+- **The Calendar's tasks follow their node** (2026-12-05, #383's
+  follow-up): `list_by_due_range` lists every task due on a node its
+  reader owns or was given (`owned_or_granted("n", "$1::text")`, the
+  events' rule), whoever wrote it. My Day and the Backlog stay the
+  caller's own tasks. The reader is bound as is, with no admin branch:
+  an admin's calendar holds their own nodes, as for events.
 - The three feeds (My Day, Backlog, Calendar) read one column list,
   `feed_cols(n)`, and carry `project_state` from the **same** join as
   `node_title`: the one that checks the reader may see the node. Never

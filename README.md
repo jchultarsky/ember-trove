@@ -505,7 +505,7 @@ details.
 | GET | `/api/tasks/all` | Every open task of the caller, with its node's title (the My Day backlog) |
 | POST | `/api/tasks` | Create a task on the Project its body names in `node_id`. A body that names none is refused (**422**): a task needs a Project, and loose input is a capture |
 | PUT | `/api/tasks/reorder` | Set `sort_order` on several tasks; tasks the caller may not edit are skipped |
-| GET | `/api/calendar?year=YYYY&month=M` | The caller's tasks due in that month |
+| GET | `/api/calendar?year=YYYY&month=M` | The tasks due in that month on nodes the caller owns or was given, whoever wrote them (the events' rule) |
 | GET | `/api/dashboard/projects` | The caller's Projects with task counts (open, waiting, done, cancelled), project status, the current Brief and the top tasks still to do (open before waiting). Also `blocked_by` (the Project's own unmet dependencies) and `blocked_tasks` (its tasks still to do that wait for a task not done), both counted from what the caller can see. With `?today=YYYY-MM-DD` (the caller's own day), `next_milestone`: the project's earliest event labelled `milestone` on that day or later (`title`, `on_day`, `at_time`), else `null`; without it, always `null` |
 | GET | `/api/dashboard/activity?since=&limit=` | Recent activity on the caller's nodes (the dashboard recap) |
 

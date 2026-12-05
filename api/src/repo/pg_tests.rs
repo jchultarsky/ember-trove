@@ -1337,11 +1337,14 @@ async fn task_feeds_drop_a_task_on_a_node_no_longer_shared(pool: PgPool) {
         .await
         .expect("sort order");
     assert_eq!(moved, 9);
-    // An admin (viewer = None) sees every node, so the title stays.
+    // An admin (viewer = None) sees every node, so the title stays in
+    // the feeds of the tasks they wrote. The calendar lists the tasks on
+    // nodes its reader owns or was given (#383's follow-up), and bob has
+    // none here: an admin's calendar is not everyone's.
     let admin = Some(Some("Renamed Secret".to_string()));
     assert_eq!(
         feed_titles(&tasks, "bob", None, today, task.id).await,
-        [admin.clone(), admin.clone(), admin]
+        [admin.clone(), None, admin]
     );
     // The node's owner still sees it on her own tasks.
     let own = tasks
@@ -22895,4 +22898,83 @@ async fn the_automatic_backups_kept_is_one_row_within_its_range(pool: PgPool) {
     assert!(second.is_err(), "no second row");
     repo.set_automatic_kept(None).await.unwrap();
     assert_eq!(repo.automatic_kept().await.unwrap(), None);
+}
+
+/// The calendar's tasks follow their node, as its events do (#383's
+/// follow-up, 2026-12-05): every task due on a node its reader owns or
+/// was given, whoever wrote it, and none on a node they lost. SECURITY:
+/// the rule is the events' (`owned_or_granted`, the reader bound, no
+/// admin branch), so nothing is listed that the node's page doesn't
+/// already show its reader.
+#[sqlx::test(migrations = "../migrations")]
+async fn the_calendar_lists_the_tasks_due_on_every_node_its_reader_sees(pool: PgPool) {
+    let tasks = PgTaskRepo::new(pool.clone());
+    let day = common::when::ymd(2026, 3, 12).expect("date");
+    let due = |title: &'static str| CreateTaskRequest {
+        due_date: Some(day),
+        ..task_req(title)
+    };
+    let shared = a_project(&pool, "alice", "shared plan", None).await;
+    let private = a_project(&pool, "alice", "alice's own", None).await;
+    let theirs = tasks
+        .create(shared.id, "alice", due("alice's, shared"))
+        .await
+        .expect("t");
+    let hidden = tasks
+        .create(private.id, "alice", due("alice's, private"))
+        .await
+        .expect("t");
+    share(&pool, shared.id.0, "bob").await;
+    let by_bob = tasks
+        .create(shared.id, "bob", due("bob's, on hers"))
+        .await
+        .expect("t");
+
+    let calendar = |reader: &'static str, viewer: Option<&'static str>| {
+        let tasks = &tasks;
+        async move {
+            let mut ids: Vec<_> = tasks
+                .list_by_due_range(reader, viewer, day, day)
+                .await
+                .expect("calendar")
+                .into_iter()
+                .map(|t| (t.task.id, t.node_title))
+                .collect();
+            ids.sort();
+            ids
+        }
+    };
+    let titled = |id, title: &str| (id, Some(title.to_string()));
+    let mut want_alice = vec![
+        titled(theirs.id, "shared plan"),
+        titled(hidden.id, "alice's own"),
+        titled(by_bob.id, "shared plan"),
+    ];
+    want_alice.sort();
+    assert_eq!(
+        calendar("alice", Some("alice")).await,
+        want_alice,
+        "hers, and bob's on hers"
+    );
+    let mut want_bob = vec![
+        titled(theirs.id, "shared plan"),
+        titled(by_bob.id, "shared plan"),
+    ];
+    want_bob.sort();
+    assert_eq!(
+        calendar("bob", Some("bob")).await,
+        want_bob,
+        "a viewer's, not her private one"
+    );
+    // An admin reads as themself: nothing of anyone else's.
+    assert!(calendar("admin", None).await.is_empty());
+
+    // The share ends: bob's calendar loses the node, his own task included.
+    sqlx::query("DELETE FROM permissions WHERE node_id = $1 AND subject_id = 'bob'")
+        .bind(shared.id.0)
+        .execute(&pool)
+        .await
+        .expect("revoke");
+    assert!(calendar("bob", Some("bob")).await.is_empty());
+    assert_eq!(calendar("alice", Some("alice")).await, want_alice);
 }

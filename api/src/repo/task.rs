@@ -68,11 +68,14 @@ pub trait TaskRepo: Send + Sync {
         date: Date,
     ) -> Result<Vec<MyDayTask>, EmberTroveError>;
 
-    /// Tasks with a due_date in [from, to] inclusive, ordered by due_date then priority.
-    /// `viewer` scopes `node_title` as in [`TaskRepo::list_my_day`].
+    /// The calendar's tasks: those due in [from, to] inclusive on a node
+    /// `reader` owns or was given, whoever wrote them (the events' rule,
+    /// #383's follow-up), ordered by due date then priority. `reader` is
+    /// bound as is, with no admin branch; `viewer` scopes `node_title` as
+    /// in [`TaskRepo::list_my_day`].
     async fn list_by_due_range(
         &self,
-        owner_id: &str,
+        reader: &str,
         viewer: Option<&str>,
         from: Date,
         to: Date,
@@ -639,7 +642,7 @@ impl TaskRepo for PgTaskRepo {
 
     async fn list_by_due_range(
         &self,
-        owner_id: &str,
+        reader: &str,
         viewer: Option<&str>,
         from: Date,
         to: Date,
@@ -650,7 +653,7 @@ impl TaskRepo for PgTaskRepo {
                 {feed_cols}
             FROM node_tasks t
             LEFT JOIN nodes n ON n.id = t.node_id AND {visible}
-            WHERE t.owner_id = $1
+            WHERE {follows_its_node}
               AND t.deleted_at IS NULL
               AND {on_a_node_they_see}
               AND t.due_date >= $2
@@ -662,8 +665,13 @@ impl TaskRepo for PgTaskRepo {
             feed_cols = feed_cols(4),
             visible = super::visible_to("n", 4),
             on_a_node_they_see = ON_A_NODE_THEY_SEE,
+            // The events' rule (#383's follow-up): every task due on a
+            // node the reader owns or was given, whoever wrote it.
+            // SECURITY: the reader is bound, never the viewer scope, so an
+            // admin's calendar holds their own nodes only.
+            follows_its_node = super::owned_or_granted("n", "$1::text"),
         ))
-        .bind(owner_id)
+        .bind(reader)
         .bind(from)
         .bind(to)
         .bind(viewer)
