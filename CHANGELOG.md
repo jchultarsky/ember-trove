@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.43.2] - 2026-12-05
+
 ### Security
 
 - `jsonwebtoken` 11 → 12 (#402). It now rejects tokens with unknown
