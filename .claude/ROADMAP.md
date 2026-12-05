@@ -17,6 +17,12 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **v3.47.0 shipped: three follow-ups** (PRs #407, #408, #409;
+  2026-12-05): a shared editor can add a note from the node page
+  (`ViewedNode.may_edit`); the dashboard reads every page of projects
+  (`repo::node::every_page`, past the list's 200 cap); the Calendar's
+  tasks follow their node like its events (`owned_or_granted`). History
+  paging decided against for now (see S6d's entry). No migration.
 - **v3.46.0 shipped: the deletion preview counts waiting tasks** (PR #406;
   2026-12-05): `NodeDeletionPreview.waited_on`, links from tasks still to
   do on other nodes to the node's tasks, per reader (`shown_to`). Closes
