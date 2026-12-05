@@ -15,8 +15,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   Security: nothing new is shown; these tasks were already on the
   Project's page for you. A share that ends takes them off. An admin's
   calendar still holds only their own nodes.
+
 ### Fixed
 
+- **The dashboard shows every project, past 200.** It asked the node list
+  for 500 projects in one page, and a page holds at most 200: anything
+  past that was left off without a word. It now reads every page
+  (`repo::node::every_page`).
 - **A shared editor can add a note from the node page.** The API always
   let an editor of a shared node add notes, but the page offered the box
   to the node's owner only. The node's answer now says whether its reader

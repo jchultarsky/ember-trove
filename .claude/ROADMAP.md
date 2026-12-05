@@ -430,9 +430,9 @@ Keep it current as part of each change (see `POLICY.md` §10).
   existed. Also open there: "no active child under a closed master"
   (S6c), and whether parking should ever reach sub-projects (owner said
   no for now; production has none).
-  Follow-up noted, not done: the dashboard asks the node list for 500
-  rows and the list caps at 200 (`repo::node::list`); fine at 64
-  projects, wrong past 200.
+  Follow-up noted, ~~not done~~ fixed 2026-12-05: the dashboard asked the
+  node list for 500 rows and the list caps at 200; it now reads every
+  page (`repo::node::every_page`).
 
 - **v3.20.0 shipped: S5a, task states** (#314, PRs #316 and #319;
   ONTOLOGY §9.3). PR 1 (data and API): migrations 049 (`waiting`) and 050 (`in_progress` → open,
