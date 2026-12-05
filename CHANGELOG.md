@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.46.0] - 2026-12-05
+
 ### Added
 
 - **The delete confirmation says when tasks elsewhere wait for this

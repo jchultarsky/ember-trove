@@ -17,6 +17,10 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **v3.46.0 shipped: the deletion preview counts waiting tasks** (PR #406;
+  2026-12-05): `NodeDeletionPreview.waited_on`, links from tasks still to
+  do on other nodes to the node's tasks, per reader (`shown_to`). Closes
+  S5d's "not counted in the node deletion preview".
 - **v3.45.0 shipped: a person's events** (PR #405; 2026-12-05): `GET /people/{id}/events` and the
   person page's Events section (`PersonEvents`). Closes S11a's "a
   person's page does not list the events they are named on".
