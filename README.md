@@ -257,6 +257,7 @@ All API configuration is provided via environment variables.
 | `DATABASE_URL` | Always | PostgreSQL connection string |
 | `COOKIE_KEY` | Always | 128 hex chars (64 bytes) for cookie encryption; must be a real random key (rejected if weak/all-identical) — `openssl rand -hex 64` |
 | `DATA_KEY` | No | 64 hex chars (32 bytes) that encrypt companies' account numbers at rest — `openssl rand -hex 32`. Unset: account numbers are switched off (nothing is stored unencrypted instead). A value that is set and malformed stops startup. **Keep a copy elsewhere**: backups hold the numbers encrypted and restore them only where the same key is set. Never reuse `COOKIE_KEY` |
+| `DATA_KEY_PREVIOUS` | No | Only while rotating the data key: the key being replaced. Numbers made with it are still read, and everything is written with `DATA_KEY`. Same format and checks; set without `DATA_KEY`, or equal to it, it stops startup. See [Rotating the data key](#rotating-the-data-key) |
 | `COOKIE_SECURE` | No | Cookies are `Secure` (HTTPS only) by default. Set `false` only for local HTTP development; the dev `docker-compose.yml` does |
 | `FRONTEND_URL` | Always | Browser-facing URL of the UI |
 | `API_EXTERNAL_URL` | Always | Browser-facing URL of the API |
@@ -676,6 +677,42 @@ docker exec deploy-api-1 ember-trove-api backup create --comment "Daily"
 - If storage refuses to delete an old archive, its key goes to the
   `object_deletions` queue, which the daily task retries, so no archive
   outlives its row unnoticed.
+
+### Rotating the data key
+
+`DATA_KEY` encrypts companies' account numbers. Never just replace it:
+numbers stored under the old key would become unreadable. Rotate instead.
+At no point is a number unreadable in the app.
+
+1. **Snapshot the server** and make sure you hold a copy of the current
+   key.
+2. In `deploy/.env.prod`, move the current key to `DATA_KEY_PREVIOUS` and
+   put a new one (`openssl rand -hex 32`) in `DATA_KEY`. **Keep a copy of
+   the new key** off the machine. Then recreate the API:
+
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --force-recreate api
+   ```
+
+   The app now reads numbers made with either key and writes with the new
+   one.
+3. Re-encrypt, then check:
+
+   ```bash
+   docker exec deploy-api-1 ember-trove-api data-key rotate
+   docker exec deploy-api-1 ember-trove-api data-key status
+   ```
+
+   `rotate` prints counts only. It writes a row only if it still holds
+   what was read, so a number edited meanwhile is left to that edit; run it
+   again until `status` says `0 under the previous key`. It fails, and
+   keeps the row, for a number the previous key can't open.
+4. Empty `DATA_KEY_PREVIOUS` and recreate the API again.
+
+Backups made before the rotation hold numbers under the old key. A
+restore of one shows them as unreadable (the preview counts them) until
+the old key is put back in `DATA_KEY_PREVIOUS` and `data-key rotate` is
+run once more. So keep the old key as long as you keep those backups.
 
 ---
 

@@ -680,9 +680,28 @@ cargo check && cargo clippy -- -D warnings
   the rows this installation can't read.
 - **Purge**: with the account's companies (cascade); the sweep test
   covers `company_accounts.owner_id`.
-- **Not built**: rotating the key (re-encrypt by fingerprint). A key
-  changed by hand makes every stored number unreadable until it is put
-  back.
+- **Rotation** (2026-12-05; README, "Rotating the data key"):
+  `DATA_KEY_PREVIOUS` holds the key being replaced. `state.data_key` is
+  a `Keyring`: it **writes with the current key only** (`seal` in the
+  routes takes `keys.current()`) and reads with whichever key's
+  fingerprint the row carries (`for_fingerprint`, `reads`). A previous
+  key set alone, or equal to the current one, stops startup.
+  - `ember-trove-api data-key rotate` (`key_rotation::rotate`), a
+    server command, never a route: each row of the previous key is
+    opened and sealed again **for the same place**
+    (`routes::companies::account_place`, shared so the two can't
+    differ), the plain number in a `Zeroizing` buffer. `reseal` writes
+    only where the row still holds the bytes read (an edit meanwhile
+    wins) and leaves `updated_at`. Bytes that don't open are kept,
+    counted, and fail the run. `data-key status` counts rows by key.
+  - Its three repo reads cross accounts (`count_by_key`,
+    `sealed_under`, `reseal`): keep them out of every route.
+  - A backup from before a rotation holds the old key's ciphertext. Its
+    restore reads as another key's until the old key is put back as
+    the previous one and `rotate` is run again. The restore preview
+    counts with every key the installation holds (`Keyring::fingerprints`).
+- A key changed by hand, not rotated, makes every stored number
+  unreadable until it is put back.
 - An older image does not start on a database that has 061
   (`VersionMissing`), as for every migration.
 

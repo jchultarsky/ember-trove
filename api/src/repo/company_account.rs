@@ -3,7 +3,9 @@
 //! SECURITY:
 //! - Every statement is scoped to `owner_id = $owner`, with no admin
 //!   bypass. The owner is a `&str`, never an `Option`. Only
-//!   [`list_all_on`] (the backup) crosses accounts.
+//!   [`list_all_on`] (the backup) and the key rotation's three
+//!   (`count_by_key`, `sealed_under`, `reseal`; a server command, never a
+//!   route) cross accounts.
 //! - **This module never holds a number.** It is given and gives back
 //!   the bytes the route sealed with the data key
 //!   (`crate::data_key`): `Sealed`. Nothing here can log one.
@@ -210,6 +212,81 @@ pub(crate) async fn list_all_on(
             updated_at: r.updated_at,
         })
         .collect())
+}
+
+/// A stored number as the key rotation reads it: what it is sealed for,
+/// and the bytes. Never a number in the clear.
+#[derive(Debug, Clone)]
+pub struct StoredNumber {
+    pub id: CompanyAccountId,
+    pub company_id: CompanyId,
+    pub owner_id: String,
+    pub sealed: Sealed,
+}
+
+/// How many rows each key made, by fingerprint (the rotation's status).
+pub(crate) async fn count_by_key(pool: &PgPool) -> Result<Vec<(i32, i64)>, EmberTroveError> {
+    sqlx::query_as(
+        "SELECT key_fingerprint, count(*) FROM company_accounts \
+         GROUP BY key_fingerprint ORDER BY key_fingerprint",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(internal("count account numbers by key"))
+}
+
+/// Every row the key with `fingerprint` made, in every account.
+pub(crate) async fn sealed_under(
+    pool: &PgPool,
+    fingerprint: i32,
+) -> Result<Vec<StoredNumber>, EmberTroveError> {
+    let rows: Vec<(Uuid, Uuid, String, Vec<u8>, i32)> = sqlx::query_as(
+        "SELECT id, company_id, owner_id, number, key_fingerprint FROM company_accounts \
+         WHERE key_fingerprint = $1 ORDER BY id",
+    )
+    .bind(fingerprint)
+    .fetch_all(pool)
+    .await
+    .map_err(internal("read account numbers to re-encrypt"))?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, company_id, owner_id, bytes, key_fingerprint)| StoredNumber {
+                id: CompanyAccountId(id),
+                company_id: CompanyId(company_id),
+                owner_id,
+                sealed: Sealed {
+                    bytes,
+                    key_fingerprint,
+                },
+            },
+        )
+        .collect())
+}
+
+/// Replace a row's number with `new`, only if it still holds `old`
+/// exactly: a number changed or removed since it was read is left to
+/// that change. `updated_at` stays: re-encrypting is not an edit.
+/// Whether the row was written.
+pub(crate) async fn reseal(
+    pool: &PgPool,
+    id: CompanyAccountId,
+    old: &Sealed,
+    new: &Sealed,
+) -> Result<bool, EmberTroveError> {
+    let done = sqlx::query(
+        "UPDATE company_accounts SET number = $4, key_fingerprint = $5 \
+         WHERE id = $1 AND key_fingerprint = $2 AND number = $3",
+    )
+    .bind(id.0)
+    .bind(old.key_fingerprint)
+    .bind(old.bytes.as_slice())
+    .bind(new.bytes.as_slice())
+    .bind(new.key_fingerprint)
+    .execute(pool)
+    .await
+    .map_err(internal("re-encrypt an account number"))?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// Put one of an archive's account numbers back, as stored. The caller

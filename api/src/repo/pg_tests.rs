@@ -20847,6 +20847,148 @@ mod company_account_tests {
             0
         );
     }
+
+    /// The key rotation (2026-12-05): every row the previous key made, in
+    /// every account, is sealed again under the new key for the same
+    /// place; another key's rows and the new key's are left alone, and
+    /// so is `updated_at`. A row that changed after it was read is not
+    /// written over, and bytes that don't open are kept and counted.
+    #[allow(clippy::expect_used)]
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_rotation_moves_the_previous_keys_numbers_to_the_new_key(pool: PgPool) {
+        use crate::data_key::Keyring;
+        use crate::key_rotation::{KeyCounts, Rotated, counts, rotate};
+        const NEW: &str = "ff0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+        const OTHER: &str = "aa0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+        let old = repos(&pool);
+        let acme = old.company("alice", "Acme").await;
+        let bobco = old.company("bob", "Bobco").await;
+        let a = old.add("alice", acme.id, "Customer no.", NUMBER).await;
+        let b = old.add("bob", bobco.id, "Member", "M-77").await;
+        // A row of another installation's key, and one whose bytes were
+        // moved from another row (the previous key's, but not for here).
+        let stranger = Repos {
+            key: DataKey::from_hex(OTHER).expect("key"),
+            ..repos(&pool)
+        };
+        let c = stranger.add("alice", acme.id, "Elsewhere", "E-1").await;
+        let moved = old.add("alice", acme.id, "Moved", "X-1").await;
+        sqlx::query(
+            "UPDATE company_accounts SET number = (SELECT number FROM company_accounts WHERE id = $1) \
+             WHERE id = $2",
+        )
+        .bind(b.0)
+        .bind(moved.0)
+        .execute(&pool)
+        .await
+        .expect("move bytes");
+        let stamp = |id: CompanyAccountId| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, common::when::Timestamp>(
+                    "SELECT updated_at FROM company_accounts WHERE id = $1",
+                )
+                .bind(id.0)
+                .fetch_one(&pool)
+                .await
+                .expect("stamp")
+            }
+        };
+        let before = stamp(a).await;
+
+        let keys = Keyring::new(
+            DataKey::from_hex(NEW).expect("key"),
+            Some(DataKey::from_hex(KEY).expect("key")),
+        )
+        .expect("keys");
+        assert_eq!(
+            counts(&pool, &keys).await.expect("counts"),
+            KeyCounts {
+                current: 0,
+                previous: 3,
+                other: 1
+            }
+        );
+        assert_eq!(
+            rotate(&pool, &keys).await.expect("rotate"),
+            Rotated {
+                rotated: 2,
+                unopened: 1,
+                changed: 0
+            }
+        );
+        assert_eq!(
+            counts(&pool, &keys).await.expect("counts"),
+            KeyCounts {
+                current: 2,
+                previous: 1,
+                other: 1
+            }
+        );
+
+        // The new key alone opens them, each for its own place only.
+        let new = Repos {
+            key: DataKey::from_hex(NEW).expect("key"),
+            ..repos(&pool)
+        };
+        let read = |owner: &'static str, company: CompanyId, id: CompanyAccountId| {
+            let new = &new;
+            async move {
+                let s = new
+                    .accounts
+                    .sealed(owner, company, id)
+                    .await
+                    .expect("sealed");
+                assert_eq!(s.key_fingerprint, new.key.fingerprint());
+                new.open(owner, company, id, &s)
+            }
+        };
+        assert_eq!(read("alice", acme.id, a).await, NUMBER);
+        assert_eq!(read("bob", bobco.id, b).await, "M-77");
+        assert_eq!(stamp(a).await, before, "re-encrypting is not an edit");
+        let elsewhere = new.accounts.sealed("alice", acme.id, c).await.expect("c");
+        assert_eq!(elsewhere.key_fingerprint, stranger.key.fingerprint());
+
+        // Run again: nothing left that opens; the moved bytes stay put.
+        assert_eq!(
+            rotate(&pool, &keys).await.expect("again"),
+            Rotated {
+                rotated: 0,
+                unopened: 1,
+                changed: 0
+            }
+        );
+
+        // A row changed after it was read is left to that change.
+        let fresh = old.add("alice", acme.id, "Fresh", "F-1").await;
+        let read_then = old
+            .accounts
+            .sealed("alice", acme.id, fresh)
+            .await
+            .expect("f");
+        let edited = old.seal("alice", acme.id, fresh, "F-2");
+        old.accounts
+            .update("alice", acme.id, fresh, "Fresh", Some(&edited))
+            .await
+            .expect("edit");
+        let resealed = new.seal("alice", acme.id, fresh, "F-1");
+        assert!(
+            !crate::repo::company_account::reseal(&pool, fresh, &read_then, &resealed)
+                .await
+                .expect("reseal")
+        );
+        let kept = old
+            .accounts
+            .sealed("alice", acme.id, fresh)
+            .await
+            .expect("kept");
+        assert_eq!(old.open("alice", acme.id, fresh, &kept), "F-2");
+
+        // Without a previous key there is nothing to rotate from.
+        let alone = Keyring::new(DataKey::from_hex(NEW).expect("key"), None).expect("keys");
+        assert!(rotate(&pool, &alone).await.is_err());
+    }
 }
 
 // ── Events (S11a, #379) ───────────────────────────────────────────────────────

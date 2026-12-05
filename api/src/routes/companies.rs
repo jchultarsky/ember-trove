@@ -47,7 +47,7 @@ use common::{
 use uuid::Uuid;
 
 use crate::{
-    data_key::{DataKey, Place},
+    data_key::{Keyring, Place},
     error::ApiError,
     repo::company_account::{AccountRow, Sealed},
     state::AppState,
@@ -239,7 +239,7 @@ fn invalid_account(e: AccountError) -> ApiError {
 /// The installation's data key, or the refusal that says the feature is
 /// off. Decided from the installation alone: it says nothing about a
 /// company.
-fn data_key(state: &AppState) -> Result<&DataKey, ApiError> {
+fn data_key(state: &AppState) -> Result<&Keyring, ApiError> {
     state
         .data_key
         .as_deref()
@@ -249,22 +249,17 @@ fn data_key(state: &AppState) -> Result<&DataKey, ApiError> {
 /// What a number is sealed for: this account, this company, this row.
 /// Bytes copied to another row or account do not open.
 fn seal(
-    key: &DataKey,
+    keys: &Keyring,
     owner: &str,
     company: CompanyId,
     account: CompanyAccountId,
     number: &str,
 ) -> Result<Sealed, ApiError> {
     let ids = [company.0, account.0];
+    // Always with the current key: the previous one only reads.
+    let key = keys.current();
     let bytes = key
-        .seal(
-            Place {
-                kind: ACCOUNT_KIND,
-                owner,
-                ids: &ids,
-            },
-            number,
-        )
+        .seal(account_place(owner, &ids), number)
         .map_err(|_| ApiError::Internal("sealing an account number failed".to_string()))?;
     Ok(Sealed {
         bytes,
@@ -275,17 +270,26 @@ fn seal(
 /// Part of every stored number's associated data: never change it.
 const ACCOUNT_KIND: &str = "company_account";
 
-fn listed(row: AccountRow, fingerprint: Option<i32>) -> CompanyAccount {
-    CompanyAccount {
-        id: row.id,
-        label: row.label,
-        readable: Some(row.key_fingerprint) == fingerprint,
-        updated_at: row.updated_at,
+/// What a number is sealed for: `ids` are its company's and its own.
+/// Shared with the rotation (`crate::key_rotation`), which must open and
+/// seal each number for exactly the place the routes do.
+pub(crate) fn account_place<'a>(owner: &'a str, ids: &'a [Uuid; 2]) -> Place<'a> {
+    Place {
+        kind: ACCOUNT_KIND,
+        owner,
+        ids,
     }
 }
 
-fn fingerprint(state: &AppState) -> Option<i32> {
-    state.data_key.as_deref().map(DataKey::fingerprint)
+/// `readable`: one of this installation's keys made it (during a
+/// rotation, the previous key too).
+fn listed(row: AccountRow, keys: Option<&Keyring>) -> CompanyAccount {
+    CompanyAccount {
+        id: row.id,
+        label: row.label,
+        readable: keys.is_some_and(|k| k.reads(row.key_fingerprint)),
+        updated_at: row.updated_at,
+    }
 }
 
 /// GET /companies/{id}/accounts: the labels of the company's account
@@ -299,10 +303,10 @@ async fn list_accounts(
         .company_accounts
         .list(&claims.sub, CompanyId(id))
         .await?;
-    let fp = fingerprint(&state);
+    let keys = state.data_key.as_deref();
     Ok(Json(CompanyAccounts {
-        available: fp.is_some(),
-        accounts: rows.into_iter().map(|r| listed(r, fp)).collect(),
+        available: keys.is_some(),
+        accounts: rows.into_iter().map(|r| listed(r, keys)).collect(),
     }))
 }
 
@@ -329,10 +333,7 @@ async fn add_account(
         .company_accounts
         .create(&claims.sub, company, account, &label, &sealed)
         .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(listed(row, Some(key.fingerprint()))),
-    ))
+    Ok((StatusCode::CREATED, Json(listed(row, Some(key)))))
 }
 
 /// PUT /companies/{id}/accounts/{account_id}: the label, and the number
@@ -363,7 +364,7 @@ async fn update_account(
         .company_accounts
         .update(&claims.sub, company, account, &label, sealed.as_ref())
         .await?;
-    Ok(Json(listed(row, fingerprint(&state))))
+    Ok(Json(listed(row, state.data_key.as_deref())))
 }
 
 /// POST /companies/{id}/accounts/{account_id}/reveal: the number.
@@ -384,19 +385,13 @@ async fn reveal_account(
         .sealed(&claims.sub, company, account)
         .await?;
     let unreadable = || ApiError::Validation(UNREADABLE.to_string());
-    if sealed.key_fingerprint != key.fingerprint() {
-        return Err(unreadable());
-    }
+    // The key that made it: during a rotation, maybe the previous one.
+    let opener = key
+        .for_fingerprint(sealed.key_fingerprint)
+        .ok_or_else(unreadable)?;
     let ids = [company.0, account.0];
-    let number = key
-        .open(
-            Place {
-                kind: ACCOUNT_KIND,
-                owner: &claims.sub,
-                ids: &ids,
-            },
-            &sealed.bytes,
-        )
+    let number = opener
+        .open(account_place(&claims.sub, &ids), &sealed.bytes)
         .map_err(|_| {
             // This key's fingerprint, and still it does not open: the
             // bytes were changed or moved. The id only: nothing else.

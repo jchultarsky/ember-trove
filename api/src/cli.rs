@@ -2,7 +2,14 @@
 //!
 //! ```text
 //! docker exec deploy-api-1 ember-trove-api backup create [--comment TEXT]
+//! docker exec deploy-api-1 ember-trove-api data-key status
+//! docker exec deploy-api-1 ember-trove-api data-key rotate
 //! ```
+//!
+//! `data-key status` counts the stored account numbers by key (current,
+//! previous, another); `data-key rotate` re-encrypts the previous key's
+//! under the current one (`crate::key_rotation`, 2026-12-05). Counts
+//! only, never a number.
 //!
 //! `backup create` makes the same backup as the admin's button
 //! (`backup::create_backup`), recorded as made by
@@ -17,14 +24,17 @@
 
 use common::backup::{AUTOMATIC_ACTOR, BackupSettings};
 
-use crate::{backup, state::AppState};
+use crate::{backup, key_rotation, state::AppState};
 
-const USAGE: &str = "usage: ember-trove-api [backup create [--comment TEXT]]";
+const USAGE: &str =
+    "usage: ember-trove-api [backup create [--comment TEXT] | data-key status | data-key rotate]";
 
 /// What to run instead of the server.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     BackupCreate { comment: Option<String> },
+    DataKeyStatus,
+    DataKeyRotate,
 }
 
 /// The command in the arguments (without the program name). `Ok(None)`
@@ -40,6 +50,8 @@ pub fn parse(args: &[String]) -> Result<Option<Command>, String> {
                 comment: Some(c.trim().to_string()),
             }))
         }
+        ["data-key", "status"] => Ok(Some(Command::DataKeyStatus)),
+        ["data-key", "rotate"] => Ok(Some(Command::DataKeyRotate)),
         _ => Err(USAGE.to_string()),
     }
 }
@@ -81,7 +93,47 @@ pub async fn run(command: Command, state: &AppState) -> anyhow::Result<()> {
             println!("deleted {pruned} automatic backup(s) past the newest {kept}");
             Ok(())
         }
+        Command::DataKeyStatus => {
+            let keys = keys(state)?;
+            let c = key_rotation::counts(&state.pool, keys).await?;
+            println!(
+                "account numbers: {} under the current key, {} under the previous key{}, {} under another key",
+                c.current,
+                c.previous,
+                if keys.previous().is_some() {
+                    ""
+                } else {
+                    " (none set)"
+                },
+                c.other
+            );
+            Ok(())
+        }
+        Command::DataKeyRotate => {
+            let keys = keys(state)?;
+            let r = key_rotation::rotate(&state.pool, keys).await?;
+            println!(
+                "re-encrypted {} account number(s) under the current key; {} changed meanwhile (run again)",
+                r.rotated, r.changed
+            );
+            // A number the previous key can't open is kept, and the run
+            // fails, so the owner hears of it before taking the key out.
+            if r.unopened > 0 {
+                anyhow::bail!(
+                    "{} account number(s) did not open with the previous key and were kept as they are",
+                    r.unopened
+                );
+            }
+            Ok(())
+        }
     }
+}
+
+fn keys(state: &AppState) -> anyhow::Result<&crate::data_key::Keyring> {
+    state
+        .data_key
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("{} is not set", crate::data_key::VAR))
 }
 
 #[cfg(test)]
@@ -117,6 +169,18 @@ mod tests {
     }
 
     #[test]
+    fn the_data_key_commands() {
+        assert_eq!(
+            parse(&args(&["data-key", "status"])),
+            Ok(Some(Command::DataKeyStatus))
+        );
+        assert_eq!(
+            parse(&args(&["data-key", "rotate"])),
+            Ok(Some(Command::DataKeyRotate))
+        );
+    }
+
+    #[test]
     fn anything_else_is_refused_with_the_usage() {
         for bad in [
             &["backup"][..],
@@ -126,6 +190,9 @@ mod tests {
             &["backup", "create", "extra"],
             &["serve"],
             &["--help"],
+            &["data-key"],
+            &["data-key", "rotate", "--force"],
+            &["data-key", "show"],
         ] {
             assert_eq!(parse(&args(bad)), Err(USAGE.to_string()), "{bad:?}");
         }
