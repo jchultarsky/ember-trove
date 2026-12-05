@@ -21,6 +21,7 @@ Keep it current as part of each change (see `POLICY.md` §10).
   rotation, `ember-trove-api data-key rotate` / `status` (`key_rotation`),
   README "Rotating the data key". No migration. Not done on production:
   rotating there is the owner's call (a new key to keep a copy of).
+- **v3.43.2 shipped: dependency updates** (PR #403): jsonwebtoken 12 (stricter header checks), gloo-net 0.8, minor bumps.
 - **v3.43.1 shipped: the macOS build is its own daily workflow** (PR #398), so GitHub's macOS capacity no longer reddens CI on a release.
 - **v3.43.0 shipped: how many automatic backups are kept is a setting** (PR #397; migration 066).
 - **Automatic backups kept: a setting** (2026-12-04, owner request): Admin → Backup,
