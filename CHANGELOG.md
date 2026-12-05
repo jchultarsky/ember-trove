@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.45.0] - 2026-12-05
+
 ### Added
 
 - **A person's page lists the events they are named on**: the events you
