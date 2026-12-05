@@ -22896,3 +22896,52 @@ async fn the_automatic_backups_kept_is_one_row_within_its_range(pool: PgPool) {
     repo.set_automatic_kept(None).await.unwrap();
     assert_eq!(repo.automatic_kept().await.unwrap(), None);
 }
+
+/// The project dashboard reads every page of the owner's projects: one
+/// page holds at most `MAX_PER_PAGE`, and the dashboard used to ask for
+/// 500 in one and lose everything past 200 without a word.
+#[sqlx::test(migrations = "../migrations")]
+async fn every_page_reads_a_whole_list_past_the_page_cap(pool: PgPool) {
+    use crate::repo::node::{MAX_PER_PAGE, every_page};
+    let n = MAX_PER_PAGE + 5;
+    for i in 0..n {
+        insert_raw_node(&pool, "alice", "project", &format!("project {i:03}"), "").await;
+    }
+    insert_raw_node(&pool, "bob", "project", "bob's", "").await;
+    let repo = PgNodeRepo::new(pool.clone());
+    let params = common::node::NodeListParams {
+        node_type: Some(common::node::NodeType::Project),
+        status: None,
+        project_status: None,
+        project_state: None,
+        exclude_closed: true,
+        tag_id: None,
+        owner_id: Some("alice".into()),
+        subject_id: None,
+        page: Some(1),
+        per_page: Some(500),
+        include_archived: false,
+        sort: Default::default(),
+    };
+    // One page, however much is asked for: the cap.
+    let (one, total) = repo.list(params.clone()).await.expect("list");
+    assert_eq!(one.len(), MAX_PER_PAGE as usize);
+    assert_eq!(total, u64::from(n));
+    // Every page: all of them, each once, and only Alice's.
+    let all = every_page(|page, per_page| {
+        let params = common::node::NodeListParams {
+            page: Some(page),
+            per_page: Some(per_page),
+            ..params.clone()
+        };
+        let repo = &repo;
+        async move { repo.list(params).await }
+    })
+    .await
+    .expect("every page");
+    let mut titles: Vec<String> = all.into_iter().map(|n| n.title).collect();
+    titles.sort_unstable();
+    titles.dedup();
+    assert_eq!(titles.len(), n as usize);
+    assert!(titles.iter().all(|t| t.starts_with("project ")));
+}

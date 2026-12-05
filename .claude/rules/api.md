@@ -1110,6 +1110,10 @@ cargo check && cargo clippy -- -D warnings
   `ProjectState::asks_for_attention` (active only). Focus reads it:
   `focus_refusal` / `holds_focus` in Rust, and `shows()` builds its SQL
   from the same method. So does a task: see "Task rules".
+- **A reader that wants a whole node list reads every page**
+  (`repo::node::every_page`, 2026-12-05): `list` holds at most
+  `MAX_PER_PAGE` (200) a page, whatever is asked, and the dashboard's
+  500 lost everything past 200 without a word.
 - **The dashboard shows what is not closed**: active and parked. It asks
   the node list with `exclude_closed`, whose SQL (`not_closed`) is built
   from `ProjectState::is_terminal`, and runs in SQL so closed projects
