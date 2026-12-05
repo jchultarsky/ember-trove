@@ -372,8 +372,8 @@ Keep it current as part of each change (see `POLICY.md` §10).
   and the History bullet in `.claude/rules/leptos.md`. Owner decisions, 2026-11-14: Notes becomes
   History, Versions, Activity is the audit trail only, existing "edited"
   marks kept, publishing and archiving recorded.
-  Follow-ups noted, not done: a non-owner editor can't add a note from
-  the node page (needs the reader's role on the node); History is not
+  Follow-ups noted, not done: ~~a non-owner editor can't add a note from
+  the node page~~ (fixed 2026-12-05, `ViewedNode.may_edit`); History is not
   paged (one node has 123 notes); Events join History in S11a.
 
 - **v3.22.0 shipped: S6b and S6c, the cascade** (#326, PRs #327 and

@@ -224,6 +224,8 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                             // Links this reader isn't shown (#349): the
                             // header's marker and Connections share it.
                             let links_not_shown = RwSignal::new(n.links_not_shown);
+                            // The server's answer to "may this reader write on it".
+                            let may_edit = n.may_edit;
                             let lifecycle_status = n.status.clone();
                             let has_brief = allows(&n.node_type, Capability::Brief);
                             let body_class = if has_brief && n.body.as_deref().is_some_and(|b| !b.trim().is_empty()) {
@@ -645,7 +647,7 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                                                 <crate::components::events::NodeEventsSection node_id=id events=events />
                                             }.into_any()
                                         })}
-                                        <HistoryPanel node_id=id is_owner=is_owner
+                                        <HistoryPanel node_id=id may_add_note=may_edit
                                             changes_refresh=history_writes events=node_events />
                                         </crate::components::task_row::EditorPrefsScope>
                                         // People (#147): only the node's own owner may change them.

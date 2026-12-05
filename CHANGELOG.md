@@ -6,6 +6,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A shared editor can add a note from the node page.** The API always
+  let an editor of a shared node add notes, but the page offered the box
+  to the node's owner only. The node's answer now says whether its reader
+  may write on it (`may_edit`, the check every write makes), and the box
+  follows that; a viewer still sees none.
+
 ## [3.46.0] - 2026-12-05
 
 ### Added

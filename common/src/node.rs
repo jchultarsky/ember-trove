@@ -151,6 +151,13 @@ pub struct ViewedNode {
     /// unresolved.
     #[serde(default)]
     pub mentions: Vec<crate::mention::MentionName>,
+    /// Whether this reader may write on the node: `require_editor`, the
+    /// check every write on it makes (an owner or editor grant, or an
+    /// admin). The page offers a write control only where this says so
+    /// (adding a note), so a shared editor is offered what they may do
+    /// and a viewer nothing. It grants nothing: each write checks again.
+    #[serde(default)]
+    pub may_edit: bool,
 }
 
 impl std::ops::Deref for ViewedNode {
@@ -191,6 +198,7 @@ mod viewed_node_tests {
             node: node.clone(),
             blocked_by: 2,
             links_not_shown: 3,
+            may_edit: true,
         };
         let wire = serde_json::to_value(&viewed).expect("json");
         assert_eq!(wire["blocked_by"], 2);
@@ -212,6 +220,10 @@ mod viewed_node_tests {
         // Nor does it claim a link not shown.
         assert_eq!(old.links_not_shown, 0);
         assert_eq!(back.links_not_shown, 3);
+        // Nor that its reader may write on it: an older answer offers no
+        // control that needs it.
+        assert!(!old.may_edit);
+        assert!(back.may_edit);
     }
 }
 

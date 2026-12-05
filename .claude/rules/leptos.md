@@ -214,7 +214,10 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     (`on_changed`). A new control that changes a node's status, state or
     Brief does the same.
   - **A note's buttons come from its flags** (`ReaderNote.may_edit`,
-    `may_remove`), never from who owns the node. The "edited" mark is
+    `may_remove`), never from who owns the node.
+    The add-note box follows `ViewedNode::may_edit` (2026-12-05): an
+    owner, a shared editor or an admin. It was the owner's alone, and a
+    shared editor, whom the API lets add notes, had no way to. The "edited" mark is
     `edited_at`; nothing reads a note's `updated_at` except the list key.
   - **A change line is text.** `activity_lines.rs` words every log entry
     for both History and Activity (`action_detail`, `change_details`).
