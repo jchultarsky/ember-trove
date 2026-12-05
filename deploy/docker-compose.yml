@@ -91,6 +91,8 @@ services:
       # 64-char hex key (32 bytes) that encrypts account numbers at rest.
       # Optional: blank switches account numbers off. `openssl rand -hex 32`
       DATA_KEY: "${DATA_KEY:-}"
+      # During a rotation only: the key being replaced.
+      DATA_KEY_PREVIOUS: "${DATA_KEY_PREVIOUS:-}"
       FRONTEND_URL: "http://localhost:8003"
       API_EXTERNAL_URL: "http://localhost:8003"
       # Local dev is plain http — opt out of Secure cookies (prod defaults on).

@@ -439,6 +439,12 @@ mod tests {
             compose.contains("DATA_KEY: ${DATA_KEY:-}"),
             "deploy/docker-compose.prod.yml must pass DATA_KEY to the api"
         );
+        // And the key being replaced, during a rotation (2026-12-05):
+        // without it the server can't read the old numbers meanwhile.
+        assert!(
+            compose.contains("DATA_KEY_PREVIOUS: ${DATA_KEY_PREVIOUS:-}"),
+            "deploy/docker-compose.prod.yml must pass DATA_KEY_PREVIOUS to the api"
+        );
         for file in [
             compose,
             include_str!("../../../deploy/docker-compose.yml"),

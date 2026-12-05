@@ -167,13 +167,13 @@ fn company_accounts_warning(data: &BackupData) -> Option<String> {
 /// The restore preview's line about account numbers this installation
 /// can't read (S10c): stored under another data key, or there is no key
 /// here. They are restored all the same, as ciphertext. A count only.
-fn unreadable_accounts_warning(data: &BackupData, key_fingerprint: Option<i32>) -> Option<String> {
+fn unreadable_accounts_warning(data: &BackupData, readable: &[i32]) -> Option<String> {
     let n = common::company_account::unreadable_here(
         data.company_accounts.as_deref().unwrap_or_default(),
-        key_fingerprint,
+        readable,
     );
     (n > 0).then(|| {
-        let why = if key_fingerprint.is_some() {
+        let why = if !readable.is_empty() {
             "were stored under another data key than this installation's"
         } else {
             "are encrypted, and this installation has no data key"
@@ -186,15 +186,16 @@ fn unreadable_accounts_warning(data: &BackupData, key_fingerprint: Option<i32>) 
     })
 }
 
-/// `key_fingerprint` is this installation's data key's, if it has one.
-fn warnings_about(data: &BackupData, key_fingerprint: Option<i32>) -> Vec<String> {
+/// `readable`: the fingerprints of this installation's data keys (none
+/// without one; two during a rotation).
+fn warnings_about(data: &BackupData, readable: &[i32]) -> Vec<String> {
     let mut warnings = Vec::new();
     warnings.extend(loose_tasks_warning(&data.tasks));
     warnings.extend(shared_emails_warning(&data.people));
     warnings.extend(companies_warning(data));
     warnings.extend(company_links_warning(data));
     warnings.extend(company_accounts_warning(data));
-    warnings.extend(unreadable_accounts_warning(data, key_fingerprint));
+    warnings.extend(unreadable_accounts_warning(data, readable));
     warnings.extend(restorable_dependencies(data).warning());
     warnings.extend(edge_rules_warning(data));
     warnings.extend(folded_links_warnings(data));
@@ -682,10 +683,12 @@ pub async fn preview_restore(
     match extract_data(&archive_bytes) {
         Ok(data) => {
             entity_counts = counts_as_restored(entity_counts, &data.notes, &data.tasks);
-            warnings.extend(warnings_about(
-                &data,
-                state.data_key.as_deref().map(|k| k.fingerprint()),
-            ));
+            let readable: Vec<i32> = state
+                .data_key
+                .as_deref()
+                .map(crate::data_key::Keyring::fingerprints)
+                .unwrap_or_default();
+            warnings.extend(warnings_about(&data, &readable));
         }
         Err(e) => {
             // `extract_data`'s error holds no archive value (`parse_error`).
@@ -2326,12 +2329,12 @@ mod tests {
             }
             serde_json::from_value(json).expect("backup data")
         };
-        let said = warnings_about(&data(serde_json::Value::Null), None);
+        let said = warnings_about(&data(serde_json::Value::Null), &[]);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].contains("stay as they are"), "{said:?}");
         // S10b: companies and no links is format 16. The links made since
         // are kept where they fit, and the preview says that instead.
-        let said = warnings_about(&data(serde_json::json!([])), None);
+        let said = warnings_about(&data(serde_json::json!([])), &[]);
         assert_eq!(said.len(), 2, "{said:?}");
         assert!(said[0].contains("linked to Companies"), "{said:?}");
         assert!(said[1].contains("account numbers"), "{said:?}");
@@ -2340,12 +2343,12 @@ mod tests {
         current.person_companies = Some(Vec::new());
         // Formats 16 and 17 hold no account numbers: the preview says the
         // ones here now are kept.
-        let said = warnings_about(&current, None);
+        let said = warnings_about(&current, &[]);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].contains("account numbers"), "{said:?}");
         // Format 18 carries all three lists, even empty: nothing is said.
         current.company_accounts = Some(Vec::new());
-        assert!(warnings_about(&current, None).is_empty());
+        assert!(warnings_about(&current, &[]).is_empty());
     }
 
     /// S8a (§7.1): an archive may hold people who share an address, from
@@ -2376,9 +2379,9 @@ mod tests {
             person(2, "b", "Bea", &["ada@example.com"]),
         ]);
         assert!(
-            warnings_about(&apart, None).is_empty(),
+            warnings_about(&apart, &[]).is_empty(),
             "{:?}",
-            warnings_about(&apart, None)
+            warnings_about(&apart, &[])
         );
         // Two of one account do: the preview, as a whole, says so.
         let pair = data(vec![
@@ -2386,7 +2389,7 @@ mod tests {
             person(2, "a", "A. L.", &[" ADA@example.com"]),
             person(3, "a", "Charles", &["cb@example.com"]),
         ]);
-        let said = warnings_about(&pair, None);
+        let said = warnings_about(&pair, &[]);
         assert_eq!(
             said,
             vec![
@@ -2696,7 +2699,7 @@ mod tests {
         }))
         .expect("backup data");
         // This installation's key made two of the three.
-        let said = warnings_about(&data, Some(7));
+        let said = warnings_about(&data, &[7]);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(
             said[0].starts_with("1 account number in this backup"),
@@ -2704,7 +2707,7 @@ mod tests {
         );
         assert!(said[0].contains("another data key"), "{said:?}");
         // No key here: none can be read.
-        let said = warnings_about(&data, None);
+        let said = warnings_about(&data, &[]);
         assert!(
             said[0].starts_with("3 account numbers in this backup"),
             "{said:?}"
@@ -2721,6 +2724,6 @@ mod tests {
         for a in same.company_accounts.iter_mut().flatten() {
             a.key_fingerprint = 7;
         }
-        assert!(warnings_about(&same, Some(7)).is_empty());
+        assert!(warnings_about(&same, &[7]).is_empty());
     }
 }

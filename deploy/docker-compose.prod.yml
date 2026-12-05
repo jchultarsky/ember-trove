@@ -61,6 +61,9 @@ services:
       # KEEP A COPY OFF THIS MACHINE: without it, stored numbers and the
       # ones in backups can't be read again.
       DATA_KEY: ${DATA_KEY:-}
+      # During a rotation only: the key being replaced (README, "Rotating
+      # the data key"). Leave it unset otherwise.
+      DATA_KEY_PREVIOUS: ${DATA_KEY_PREVIOUS:-}
       COOKIE_SECURE: "true"
       # URLs
       FRONTEND_URL: https://trove.chultarsky.me

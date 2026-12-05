@@ -10187,8 +10187,18 @@ async fn a_line_is_linked_for_the_caller_and_checked_from_the_request_alone() {
 const ACCOUNT_KEY_A: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const ACCOUNT_KEY_B: &str = "ff0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 
-fn account_key(hex: &str) -> crate::data_key::DataKey {
-    crate::data_key::DataKey::from_hex(hex).unwrap()
+fn account_key(hex: &str) -> crate::data_key::Keyring {
+    crate::data_key::Keyring::new(crate::data_key::DataKey::from_hex(hex).unwrap(), None).unwrap()
+}
+
+/// An installation in the middle of a rotation: `current` writes, both
+/// read.
+fn rotating_keys(current: &str, previous: &str) -> crate::data_key::Keyring {
+    crate::data_key::Keyring::new(
+        crate::data_key::DataKey::from_hex(current).unwrap(),
+        Some(crate::data_key::DataKey::from_hex(previous).unwrap()),
+    )
+    .unwrap()
 }
 
 /// An admin who is not the owner: the role must open nothing here.
@@ -10691,6 +10701,65 @@ async fn a_number_of_another_key_or_another_row_is_not_answered() {
     // The row they were sealed for still opens.
     let (_, _, shown) = app.call(fake_claims(), reveal_req(1, &id)).await;
     assert_eq!(shown["number"], ACCOUNT_NUMBER);
+}
+
+/// During a rotation (2026-12-05) a number the previous key made is
+/// listed as readable and is revealed, and anything written is sealed
+/// with the new key. Once the previous key is gone it is another key's.
+#[tokio::test]
+async fn during_a_rotation_both_keys_read_and_only_the_new_one_writes() {
+    let app = AccountsApp::with_key(Some(ACCOUNT_KEY_A));
+    let old = app.add(1, "Customer no.", ACCOUNT_NUMBER).await;
+
+    let rotating = AccountsApp {
+        state: AppState {
+            data_key: Some(Arc::new(rotating_keys(ACCOUNT_KEY_B, ACCOUNT_KEY_A))),
+            ..app.state.clone()
+        },
+        repo: app.repo.clone(),
+    };
+    let (_, _, list) = rotating
+        .call(fake_claims(), bare("GET", &accounts_path(1)))
+        .await;
+    assert_eq!(list["accounts"][0]["readable"], true);
+    let (status, _, shown) = rotating.call(fake_claims(), reveal_req(1, &old)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(shown["number"], ACCOUNT_NUMBER);
+
+    // A new number, and a changed one, are the new key's.
+    let added = rotating.add(1, "Second", "N-2").await;
+    let (status, _, _) = rotating
+        .call(
+            fake_claims(),
+            json_req(
+                "PUT",
+                &account_path(1, &old),
+                serde_json::json!({ "label": "Customer no.", "number": ACCOUNT_NUMBER }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let b = crate::data_key::DataKey::from_hex(ACCOUNT_KEY_B)
+        .unwrap()
+        .fingerprint();
+    assert!(
+        app.repo
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| r.number.key_fingerprint == b)
+    );
+
+    // With the new key alone, both still open; with the old alone, neither.
+    let after = app.rekeyed(Some(ACCOUNT_KEY_B));
+    for id in [&old, &added] {
+        let (status, _, _) = after.call(fake_claims(), reveal_req(1, id)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let before = app.rekeyed(Some(ACCOUNT_KEY_A));
+    let (status, _, _) = before.call(fake_claims(), reveal_req(1, &added)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 /// A bad field is refused from the request alone: the same 422 for

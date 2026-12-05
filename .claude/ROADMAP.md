@@ -17,6 +17,10 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **Data key rotation** (2026-12-05): `DATA_KEY_PREVIOUS` reads during a
+  rotation, `ember-trove-api data-key rotate` / `status` (`key_rotation`),
+  README "Rotating the data key". No migration. Not done on production:
+  rotating there is the owner's call (a new key to keep a copy of).
 - **v3.43.1 shipped: the macOS build is its own daily workflow** (PR #398), so GitHub's macOS capacity no longer reddens CI on a release.
 - **v3.43.0 shipped: how many automatic backups are kept is a setting** (PR #397; migration 066).
 - **Automatic backups kept: a setting** (2026-12-04, owner request): Admin → Backup,
@@ -83,8 +87,8 @@ Keep it current as part of each change (see `POLICY.md` §10).
   `common::company_account`, `repo/company_account.rs`, the routes,
   backup format 18; the Account numbers section on a company's page
   (applied at once, hidden until shown, never in a draft). `DATA_KEY`
-  is set on the server and the owner keeps a copy. Not built: key
-  rotation. **Next:** S11a. Rules: "Company account numbers" in
+  is set on the server and the owner keeps a copy. Key rotation came
+  later (2026-12-05: `DATA_KEY_PREVIOUS`, `data-key rotate`). **Next:** S11a. Rules: "Company account numbers" in
   `.claude/rules/api.md`, "Account numbers" in
   `.claude/rules/leptos.md`.
 - **v3.36.0 shipped: S10b, People linked to Companies** (#373, PRs

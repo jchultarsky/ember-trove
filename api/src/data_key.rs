@@ -18,6 +18,13 @@
 //!   written under another key is told apart without trying to open it
 //!   (a restore on another installation; a later rotation).
 //!
+//! - **Rotation** (2026-12-05): `DATA_KEY_PREVIOUS` holds the key being
+//!   replaced. While it is set the app reads numbers made with either
+//!   key and writes with `DATA_KEY` only (`Keyring`), and
+//!   `ember-trove-api data-key rotate` re-encrypts the old key's rows
+//!   under the new one (`crate::key_rotation`). Then the variable is
+//!   taken out again.
+//!
 //! What this protects: a value in a backup archive, a database dump, a
 //! read through an SQL flaw, the database's log. What it does not:
 //! someone who holds the running machine, who has the key too.
@@ -35,6 +42,10 @@ use zeroize::Zeroizing;
 
 /// The environment variable that holds the key.
 pub const VAR: &str = "DATA_KEY";
+
+/// The environment variable that holds the key being replaced, during a
+/// rotation only.
+pub const PREVIOUS_VAR: &str = "DATA_KEY_PREVIOUS";
 
 /// The key's length in bytes, and so half its length in hex.
 pub const KEY_LEN: usize = 32;
@@ -140,12 +151,12 @@ impl DataKey {
         })
     }
 
-    /// The key from the environment: `None` when it is unset or blank.
+    /// The key in the variable `name`: `None` when it is unset or blank.
     /// The text read is wiped once it is decoded. (The process's own
     /// environment still holds it: removing a variable is unsound once
     /// the runtime's threads are up.)
-    pub fn from_env() -> Result<Option<Self>, DataKeyError> {
-        match std::env::var(VAR).map(Zeroizing::new) {
+    fn from_var(name: &str) -> Result<Option<Self>, DataKeyError> {
+        match std::env::var(name).map(Zeroizing::new) {
             Ok(v) if !v.trim().is_empty() => Self::from_hex(&v).map(Some),
             _ => Ok(None),
         }
@@ -189,6 +200,89 @@ impl DataKey {
             .open_in_place(nonce, Aad::from(place.bytes()), &mut buf)
             .map_err(|_| SealError::Unreadable)?;
         String::from_utf8(plain.to_vec()).map_err(|_| SealError::Unreadable)
+    }
+}
+
+/// The installation's keys: the one that writes, and during a rotation
+/// the one being replaced, which only reads. `Debug` shows fingerprints.
+#[derive(Debug)]
+pub struct Keyring {
+    current: DataKey,
+    previous: Option<DataKey>,
+}
+
+/// The two variables don't make a keyring. The message names variables
+/// and rules, never a value.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum KeyringError {
+    #[error("invalid value for {0}: {1}")]
+    Invalid(&'static str, DataKeyError),
+    #[error("{PREVIOUS_VAR} is set and {VAR} is not: a rotation needs the new key in {VAR}")]
+    PreviousAlone,
+    #[error("{PREVIOUS_VAR} is the same key as {VAR}")]
+    Same,
+}
+
+impl Keyring {
+    /// The keys, refusing a "previous" that is the current one: a
+    /// rotation onto the same key would be a no-op that says it worked.
+    pub fn new(current: DataKey, previous: Option<DataKey>) -> Result<Self, KeyringError> {
+        if previous
+            .as_ref()
+            .is_some_and(|p| p.fingerprint() == current.fingerprint())
+        {
+            return Err(KeyringError::Same);
+        }
+        Ok(Self { current, previous })
+    }
+
+    /// `DATA_KEY` and `DATA_KEY_PREVIOUS`. `None` when neither is set.
+    /// A value that is set and wrong stops startup, as for `DATA_KEY`.
+    pub fn from_env() -> Result<Option<Self>, KeyringError> {
+        let current = DataKey::from_var(VAR).map_err(|e| KeyringError::Invalid(VAR, e))?;
+        let previous =
+            DataKey::from_var(PREVIOUS_VAR).map_err(|e| KeyringError::Invalid(PREVIOUS_VAR, e))?;
+        match (current, previous) {
+            (None, None) => Ok(None),
+            (None, Some(_)) => Err(KeyringError::PreviousAlone),
+            (Some(current), previous) => Self::new(current, previous).map(Some),
+        }
+    }
+
+    /// The key that writes.
+    #[must_use]
+    pub fn current(&self) -> &DataKey {
+        &self.current
+    }
+
+    /// The key being replaced, during a rotation.
+    #[must_use]
+    pub fn previous(&self) -> Option<&DataKey> {
+        self.previous.as_ref()
+    }
+
+    /// The key that made a value stored with `fingerprint`, if this
+    /// installation holds it.
+    #[must_use]
+    pub fn for_fingerprint(&self, fingerprint: i32) -> Option<&DataKey> {
+        std::iter::once(&self.current)
+            .chain(self.previous.as_ref())
+            .find(|k| k.fingerprint() == fingerprint)
+    }
+
+    /// The fingerprints of the keys that read here: the current one first.
+    #[must_use]
+    pub fn fingerprints(&self) -> Vec<i32> {
+        std::iter::once(&self.current)
+            .chain(self.previous.as_ref())
+            .map(DataKey::fingerprint)
+            .collect()
+    }
+
+    /// Whether a value stored with `fingerprint` can be read here.
+    #[must_use]
+    pub fn reads(&self, fingerprint: i32) -> bool {
+        self.for_fingerprint(fingerprint).is_some()
     }
 }
 
@@ -339,5 +433,51 @@ mod tests {
         let shown = format!("{key:?}");
         assert!(!shown.contains("0001"));
         assert!(shown.contains("fingerprint"));
+    }
+
+    #[test]
+    fn a_keyring_reads_with_both_keys_and_writes_with_the_new_one() {
+        let ids = [Uuid::from_u128(1), Uuid::from_u128(2)];
+        let old = DataKey::from_hex(KEY_A).unwrap();
+        let sealed_old = old.seal(place("ann", &ids), "N-1").unwrap();
+        let ring = Keyring::new(
+            DataKey::from_hex(KEY_B).unwrap(),
+            Some(DataKey::from_hex(KEY_A).unwrap()),
+        )
+        .unwrap();
+        let fp_a = DataKey::from_hex(KEY_A).unwrap().fingerprint();
+        let fp_b = DataKey::from_hex(KEY_B).unwrap().fingerprint();
+        assert_eq!(ring.current().fingerprint(), fp_b);
+        assert!(ring.reads(fp_a) && ring.reads(fp_b));
+        assert!(!ring.reads(fp_a ^ 1));
+        let opener = ring.for_fingerprint(fp_a).unwrap();
+        assert_eq!(opener.open(place("ann", &ids), &sealed_old).unwrap(), "N-1");
+
+        // Without the previous key, the old value is another key's.
+        let alone = Keyring::new(DataKey::from_hex(KEY_B).unwrap(), None).unwrap();
+        assert!(alone.for_fingerprint(fp_a).is_none());
+        assert!(format!("{ring:?}").contains("fingerprint"));
+        assert!(!format!("{ring:?}").contains("0001"));
+    }
+
+    #[test]
+    fn the_same_key_twice_is_not_a_rotation() {
+        assert_eq!(
+            Keyring::new(
+                DataKey::from_hex(KEY_A).unwrap(),
+                Some(DataKey::from_hex(KEY_A).unwrap())
+            )
+            .unwrap_err(),
+            KeyringError::Same
+        );
+        // The messages name variables, never a value.
+        for e in [
+            KeyringError::Same,
+            KeyringError::PreviousAlone,
+            KeyringError::Invalid(PREVIOUS_VAR, DataKeyError::Shape),
+        ] {
+            let said = e.to_string();
+            assert!(said.contains(PREVIOUS_VAR), "{said}");
+        }
     }
 }
