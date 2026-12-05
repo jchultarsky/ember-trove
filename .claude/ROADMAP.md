@@ -85,7 +85,7 @@ Keep it current as part of each change (see `POLICY.md` §10).
   format 21; `common::calendar`, three reads merged by day in the
   page, `DayComposer`. **Next:** S12 (Project Plan). Left open: the
   calendar's tasks are the caller's own while events follow their node
-  (#383). Rules: "Birthdays" in `.claude/rules/api.md`, the Calendar
+  (#383); closed 2026-12-05, the tasks follow their node too. Rules: "Birthdays" in `.claude/rules/api.md`, the Calendar
   in `.claude/rules/leptos.md`.
 - **v3.37.0 shipped: S10c, Company account numbers** (#376, PRs #377
   and #378; ONTOLOGY §8.1, §14; owner decisions of 2026-11-29: a data
@@ -374,7 +374,10 @@ Keep it current as part of each change (see `POLICY.md` §10).
   marks kept, publishing and archiving recorded.
   Follow-ups noted, not done: ~~a non-owner editor can't add a note from
   the node page~~ (fixed 2026-12-05, `ViewedNode.may_edit`); History is not
-  paged (one node has 123 notes); Events join History in S11a.
+  paged (one node has 123 notes; decided 2026-12-05 not to build yet: the
+  section shows five and folds the rest, and the notes read is tens of
+  KB. Revisit past ~1,000 notes on one node, with a cursor over the
+  merged notes, changes and events); Events join History in S11a.
 
 - **v3.22.0 shipped: S6b and S6c, the cascade** (#326, PRs #327 and
   #328; ONTOLOGY §4.1). No migration, backup format unchanged. PR 1

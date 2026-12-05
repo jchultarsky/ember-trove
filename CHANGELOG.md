@@ -6,6 +6,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The Calendar shows the tasks due on shared Projects**, as it already
+  showed their events: every task due on a node you own or were given,
+  whoever wrote it. It showed only the tasks you wrote, so a shared
+  Project's events were on your calendar and its deadlines were not.
+  Security: nothing new is shown; these tasks were already on the
+  Project's page for you. A share that ends takes them off. An admin's
+  calendar still holds only their own nodes.
+
 ### Fixed
 
 - **The dashboard shows every project, past 200.** It asked the node list
