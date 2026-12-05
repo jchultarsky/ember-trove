@@ -17,7 +17,7 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
-- **Data key rotation** (2026-12-05): `DATA_KEY_PREVIOUS` reads during a
+- **v3.44.0 shipped: data key rotation** (PR #404; 2026-12-05): `DATA_KEY_PREVIOUS` reads during a
   rotation, `ember-trove-api data-key rotate` / `status` (`key_rotation`),
   README "Rotating the data key". No migration. Not done on production:
   rotating there is the owner's call (a new key to keep a copy of).
