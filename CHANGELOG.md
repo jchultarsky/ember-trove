@@ -6,6 +6,23 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.43.2] - 2026-12-05
+
+### Security
+
+- `jsonwebtoken` 11 → 12 (#402). It now rejects tokens with unknown
+  critical header extensions and fixes a remaining type confusion in
+  `sub`/`iss`/`aud`. Our use is unchanged: Cognito tokens are checked
+  with RS256 against the pool's JWKs, with no HMAC key and no encoding
+  outside tests, so the breaking changes (empty HMAC keys refused, new
+  crypto dependencies) don't reach us. Still built on `aws_lc_rs`.
+
+### Tooling
+
+- Dependency updates: `sha2` 0.11.3, `aws-lc-rs` 1.19.0, `zeroize`
+  1.9.2, `time` 0.3.55, `zip` 9.9.0 (#400); `gloo-net` 0.8 in the UI
+  (#401); `taiki-e/install-action` 2.90.12 in CI (#399).
+
 ## [3.43.1] - 2026-12-04
 
 ### Tooling

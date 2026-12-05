@@ -57,7 +57,7 @@ utoipa            = { version = "6", features = ["axum_extras"] }
 # We pin `aws_lc_rs` — the provider rustls/the AWS SDK already use (.claude/rules/api.md),
 # so the tree stays single-crypto — and deliberately NOT `rust_crypto`, which would
 # pull the pure-Rust `rsa` crate (RUSTSEC-2023-0071, Marvin timing). (v2.20.2)
-jsonwebtoken = { version = "11", features = ["aws_lc_rs"] }
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
 reqwest      = { version = "0.13", features = ["json", "form"] }
 axum-extra   = { version = "0.12", features = ["cookie-private"] }
 urlencoding  = "2"
