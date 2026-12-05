@@ -1623,8 +1623,12 @@ impl NodeRepo for PgNodeRepo {
         // counted, so the number can understate and never says that a
         // hidden node exists. A link from a node that is itself being
         // deleted here is not counted: it is not left behind.
+        //
+        // The other warning (S5d): dependencies the delete drops for a
+        // task that stays, still to do, and is shown to `viewer`. The
+        // states are the enum's own words, never request text.
         let ids: Vec<Uuid> = ids.iter().map(|id| id.0).collect();
-        let row: (i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(&format!(
+        let row: (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(&format!(
             "SELECT
                (SELECT COUNT(*) FROM nodes WHERE id = ANY($1)),
                (SELECT COUNT(*) FROM node_tasks
@@ -1641,9 +1645,25 @@ impl NodeRepo for PgNodeRepo {
                (SELECT COUNT(*) FROM edges e JOIN nodes src ON src.id = e.source_id
                  WHERE e.edge_type = 'references' AND e.target_id = ANY($1)
                    AND NOT (e.source_id = ANY($1))
-                   AND {live} AND {visible})",
+                   AND {live} AND {visible}),
+               (SELECT COUNT(*) FROM task_dependencies d
+                  JOIN node_tasks p ON p.id = d.depends_on_id
+                  JOIN node_tasks t ON t.id = d.task_id
+                  JOIN nodes tn ON tn.id = t.node_id
+                 WHERE p.node_id = ANY($1) AND p.deleted_at IS NULL
+                   AND NOT (t.node_id = ANY($1))
+                   AND t.status::text IN ({to_do})
+                   AND {shown})",
             live = live("src"),
             visible = super::visible_to("src", 3),
+            // S5d: a task that stays and still waits for one of these.
+            // Shown to the reader only (§14): never a hidden task.
+            to_do = super::task::still_to_do()
+                .iter()
+                .map(|s| format!("'{s}'"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            shown = super::task_dependency::shown_to("t", "tn", 3),
         ))
         .bind(&ids)
         .bind(caller)
@@ -1662,6 +1682,7 @@ impl NodeRepo for PgNodeRepo {
             briefs: n(row.6),
             events: n(row.7),
             still_used_by: n(row.8),
+            waited_on: n(row.9),
         })
     }
 

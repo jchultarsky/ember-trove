@@ -6,6 +6,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.46.0] - 2026-12-05
+
+### Added
+
+- **The delete confirmation says when tasks elsewhere wait for this
+  node's tasks.** Deleting a node takes its tasks, and with them every
+  "waits for" link from a task on another node. The preview now counts
+  those links (`waited_on`) and the dialog warns of them. Counted only
+  for waiting tasks the reader can see, as the "still used" warning is.
+
 ## [3.45.0] - 2026-12-05
 
 ### Added
