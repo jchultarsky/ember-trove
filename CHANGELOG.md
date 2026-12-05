@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.44.0] - 2026-12-05
+
 ### Added
 
 - **Rotating the data key.** `DATA_KEY_PREVIOUS` holds the key being
