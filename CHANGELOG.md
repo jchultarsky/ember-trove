@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.47.0] - 2026-12-05
+
 ### Changed
 
 - **The Calendar shows the tasks due on shared Projects**, as it already
