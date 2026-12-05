@@ -584,8 +584,10 @@ type Changes = Option<Result<(Vec<ActivityEntry>, bool), ()>>;
 #[component]
 pub fn HistoryPanel(
     node_id: NodeId,
-    /// Whether to offer the add-note box (the node's owner, or an admin).
-    is_owner: bool,
+    /// Whether to offer the add-note box: the server's `ViewedNode::may_edit`
+    /// (an owner, a shared editor, an admin), the rule the note write
+    /// checks. Never worked out here from who owns the node.
+    may_add_note: bool,
     /// Bumped by the page when something on it changed the node's History
     /// (its state, its status label, its Brief), so the changes read again.
     #[prop(into)]
@@ -841,7 +843,7 @@ pub fn HistoryPanel(
                         </span>
                     </button>
                 })}
-                {move || (is_owner && open.get()).then(|| view! {
+                {move || (may_add_note && open.get()).then(|| view! {
                     <button
                         type="button"
                         class="p-1.5 rounded-lg text-stone-400 hover:text-stone-600 dark:hover:text-stone-300
@@ -862,8 +864,8 @@ pub fn HistoryPanel(
 
     view! {
         <SectionShell section=NodeSection::History open=open count=count actions=header_actions>
-            // Add note form (owner only, toggled)
-            {move || (is_owner && show_form.get()).then(|| view! {
+            // Add note form (whoever may write on the node, toggled)
+            {move || (may_add_note && show_form.get()).then(|| view! {
                 <div class="mb-4 rounded-lg bg-stone-50 dark:bg-stone-900/50
                     border border-stone-200 dark:border-stone-700 p-3">
                     <ResizableEditor

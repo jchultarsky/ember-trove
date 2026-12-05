@@ -1110,6 +1110,10 @@ cargo check && cargo clippy -- -D warnings
   `ProjectState::asks_for_attention` (active only). Focus reads it:
   `focus_refusal` / `holds_focus` in Rust, and `shows()` builds its SQL
   from the same method. So does a task: see "Task rules".
+- **A reader that wants a whole node list reads every page**
+  (`repo::node::every_page`, 2026-12-05): `list` holds at most
+  `MAX_PER_PAGE` (200) a page, whatever is asked, and the dashboard's
+  500 lost everything past 200 without a word.
 - **The dashboard shows what is not closed**: active and parked. It asks
   the node list with `exclude_closed`, whose SQL (`not_closed`) is built
   from `ProjectState::is_terminal`, and runs in SQL so closed projects
@@ -1504,6 +1508,12 @@ cargo check && cargo clippy -- -D warnings
   an earlier `focus_date` to today only for a task that was carried into
   Today (`asks_for_attention`). A waiting task, or one of a parked
   project, ticked in the Backlog stays where it was.
+- **The Calendar's tasks follow their node** (2026-12-05, #383's
+  follow-up): `list_by_due_range` lists every task due on a node its
+  reader owns or was given (`owned_or_granted("n", "$1::text")`, the
+  events' rule), whoever wrote it. My Day and the Backlog stay the
+  caller's own tasks. The reader is bound as is, with no admin branch:
+  an admin's calendar holds their own nodes, as for events.
 - The three feeds (My Day, Backlog, Calendar) read one column list,
   `feed_cols(n)`, and carry `project_state` from the **same** join as
   `node_title`: the one that checks the reader may see the node. Never
@@ -1724,6 +1734,10 @@ cargo check && cargo clippy -- -D warnings
   answer. `a_chain_of_blockers_is_walked_only_through_what_its_reader_can_see`
   checks that every node of a chain hangs on a link the reader finds in
   that hop's own `list_for_node_with_titles`.
+- **`ViewedNode.may_edit`** (2026-12-05) is `require_editor` read for
+  the caller: only a 403 is "no", any other error propagates. The page
+  offers a write control by it; it grants nothing. `links_not_shown` is
+  asked of the repo only when it is true.
 - **A per-reader count never goes into `Node`.** `GET /nodes/{id}`
   answers `ViewedNode { node, blocked_by }` (the `ListedTask`
   precedent). `Node::edge_count` is the cautionary case: only `list`

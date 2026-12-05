@@ -5351,6 +5351,7 @@ async fn links_not_shown_are_told_to_and_cleared_by_an_editor_alone() {
         let (status, body) = call(fake_claims(), "GET", node, "").await;
         assert_eq!(status, StatusCode::OK, "{node:#x}");
         assert_eq!(body["links_not_shown"], 2, "{node:#x}: {body}");
+        assert_eq!(body["may_edit"], true, "{node:#x}: {body}");
         assert_eq!(asked(&viewers_seen(), "not_shown"), vec![me()], "{node:#x}");
     }
     // ... and nothing for a viewer: 0, and the repo is not asked.
@@ -5359,11 +5360,14 @@ async fn links_not_shown_are_told_to_and_cleared_by_an_editor_alone() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["links_not_shown"], 0, "{body}");
     assert!(asked(&viewers_seen(), "not_shown").is_empty());
+    // A viewer may not write on it, so no control to (an add-note box).
+    assert_eq!(body["may_edit"], false, "{body}");
     // An admin reads every node: asked as nobody in particular (the real
     // repo then finds nothing hidden).
-    let (status, _) = call(admin_claims(), "GET", AZ_FOREIGN_NODE, "").await;
+    let (status, body) = call(admin_claims(), "GET", AZ_FOREIGN_NODE, "").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(asked(&viewers_seen(), "not_shown"), vec![None]);
+    assert_eq!(body["may_edit"], true, "an admin may write on every node");
 
     // The remove: an editor's, as themself, and the fresh count after it.
     for node in [AZ_OWNED_NODE, AZ_EDIT_NODE] {

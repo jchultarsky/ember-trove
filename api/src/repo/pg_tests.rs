@@ -1337,11 +1337,14 @@ async fn task_feeds_drop_a_task_on_a_node_no_longer_shared(pool: PgPool) {
         .await
         .expect("sort order");
     assert_eq!(moved, 9);
-    // An admin (viewer = None) sees every node, so the title stays.
+    // An admin (viewer = None) sees every node, so the title stays in
+    // the feeds of the tasks they wrote. The calendar lists the tasks on
+    // nodes its reader owns or was given (#383's follow-up), and bob has
+    // none here: an admin's calendar is not everyone's.
     let admin = Some(Some("Renamed Secret".to_string()));
     assert_eq!(
         feed_titles(&tasks, "bob", None, today, task.id).await,
-        [admin.clone(), admin.clone(), admin]
+        [admin.clone(), None, admin]
     );
     // The node's owner still sees it on her own tasks.
     let own = tasks
@@ -22895,4 +22898,132 @@ async fn the_automatic_backups_kept_is_one_row_within_its_range(pool: PgPool) {
     assert!(second.is_err(), "no second row");
     repo.set_automatic_kept(None).await.unwrap();
     assert_eq!(repo.automatic_kept().await.unwrap(), None);
+}
+
+/// The calendar's tasks follow their node, as its events do (#383's
+/// follow-up, 2026-12-05): every task due on a node its reader owns or
+/// was given, whoever wrote it, and none on a node they lost. SECURITY:
+/// the rule is the events' (`owned_or_granted`, the reader bound, no
+/// admin branch), so nothing is listed that the node's page doesn't
+/// already show its reader.
+#[sqlx::test(migrations = "../migrations")]
+async fn the_calendar_lists_the_tasks_due_on_every_node_its_reader_sees(pool: PgPool) {
+    let tasks = PgTaskRepo::new(pool.clone());
+    let day = common::when::ymd(2026, 3, 12).expect("date");
+    let due = |title: &'static str| CreateTaskRequest {
+        due_date: Some(day),
+        ..task_req(title)
+    };
+    let shared = a_project(&pool, "alice", "shared plan", None).await;
+    let private = a_project(&pool, "alice", "alice's own", None).await;
+    let theirs = tasks
+        .create(shared.id, "alice", due("alice's, shared"))
+        .await
+        .expect("t");
+    let hidden = tasks
+        .create(private.id, "alice", due("alice's, private"))
+        .await
+        .expect("t");
+    share(&pool, shared.id.0, "bob").await;
+    let by_bob = tasks
+        .create(shared.id, "bob", due("bob's, on hers"))
+        .await
+        .expect("t");
+
+    let calendar = |reader: &'static str, viewer: Option<&'static str>| {
+        let tasks = &tasks;
+        async move {
+            let mut ids: Vec<_> = tasks
+                .list_by_due_range(reader, viewer, day, day)
+                .await
+                .expect("calendar")
+                .into_iter()
+                .map(|t| (t.task.id, t.node_title))
+                .collect();
+            ids.sort();
+            ids
+        }
+    };
+    let titled = |id, title: &str| (id, Some(title.to_string()));
+    let mut want_alice = vec![
+        titled(theirs.id, "shared plan"),
+        titled(hidden.id, "alice's own"),
+        titled(by_bob.id, "shared plan"),
+    ];
+    want_alice.sort();
+    assert_eq!(
+        calendar("alice", Some("alice")).await,
+        want_alice,
+        "hers, and bob's on hers"
+    );
+    let mut want_bob = vec![
+        titled(theirs.id, "shared plan"),
+        titled(by_bob.id, "shared plan"),
+    ];
+    want_bob.sort();
+    assert_eq!(
+        calendar("bob", Some("bob")).await,
+        want_bob,
+        "a viewer's, not her private one"
+    );
+    // An admin reads as themself: nothing of anyone else's.
+    assert!(calendar("admin", None).await.is_empty());
+
+    // The share ends: bob's calendar loses the node, his own task included.
+    sqlx::query("DELETE FROM permissions WHERE node_id = $1 AND subject_id = 'bob'")
+        .bind(shared.id.0)
+        .execute(&pool)
+        .await
+        .expect("revoke");
+    assert!(calendar("bob", Some("bob")).await.is_empty());
+    assert_eq!(calendar("alice", Some("alice")).await, want_alice);
+}
+
+/// The project dashboard reads every page of the owner's projects: one
+/// page holds at most `MAX_PER_PAGE`, and the dashboard used to ask for
+/// 500 in one and lose everything past 200 without a word.
+#[sqlx::test(migrations = "../migrations")]
+async fn every_page_reads_a_whole_list_past_the_page_cap(pool: PgPool) {
+    use crate::repo::node::{MAX_PER_PAGE, every_page};
+    let n = MAX_PER_PAGE + 5;
+    for i in 0..n {
+        insert_raw_node(&pool, "alice", "project", &format!("project {i:03}"), "").await;
+    }
+    insert_raw_node(&pool, "bob", "project", "bob's", "").await;
+    let repo = PgNodeRepo::new(pool.clone());
+    let params = common::node::NodeListParams {
+        node_type: Some(common::node::NodeType::Project),
+        status: None,
+        project_status: None,
+        project_state: None,
+        exclude_closed: true,
+        tag_id: None,
+        owner_id: Some("alice".into()),
+        subject_id: None,
+        page: Some(1),
+        per_page: Some(500),
+        include_archived: false,
+        sort: Default::default(),
+    };
+    // One page, however much is asked for: the cap.
+    let (one, total) = repo.list(params.clone()).await.expect("list");
+    assert_eq!(one.len(), MAX_PER_PAGE as usize);
+    assert_eq!(total, u64::from(n));
+    // Every page: all of them, each once, and only Alice's.
+    let all = every_page(|page, per_page| {
+        let params = common::node::NodeListParams {
+            page: Some(page),
+            per_page: Some(per_page),
+            ..params.clone()
+        };
+        let repo = &repo;
+        async move { repo.list(params).await }
+    })
+    .await
+    .expect("every page");
+    let mut titles: Vec<String> = all.into_iter().map(|n| n.title).collect();
+    titles.sort_unstable();
+    titles.dedup();
+    assert_eq!(titles.len(), n as usize);
+    assert!(titles.iter().all(|t| t.starts_with("project ")));
 }

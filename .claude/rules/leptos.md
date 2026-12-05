@@ -214,7 +214,10 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     (`on_changed`). A new control that changes a node's status, state or
     Brief does the same.
   - **A note's buttons come from its flags** (`ReaderNote.may_edit`,
-    `may_remove`), never from who owns the node. The "edited" mark is
+    `may_remove`), never from who owns the node.
+    The add-note box follows `ViewedNode::may_edit` (2026-12-05): an
+    owner, a shared editor or an admin. It was the owner's alone, and a
+    shared editor, whom the API lets add notes, had no way to. The "edited" mark is
     `edited_at`; nothing reads a note's `updated_at` except the list key.
   - **A change line is text.** `activity_lines.rs` words every log entry
     for both History and Activity (`action_detail`, `change_details`).
@@ -666,7 +669,8 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     does.
   - The tag filter and the orphans lens hide the new kinds.
 - **The Calendar is a view over three reads** (S11b, #383;
-  `calendar_view.rs`): the caller's tasks due (`/calendar`, per month),
+  `calendar_view.rs`): the tasks due on the caller's nodes and those shared
+  with them (`/calendar`, per month; the events' rule since 2026-12-05),
   events (`/events?from=&to=`) and birthdays (`/people/birthdays`),
   both over `common::calendar::two_months`. Each route holds its own
   rule of sight; the page merges by day with `common::calendar::on_day`

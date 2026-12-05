@@ -6,6 +6,30 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.47.0] - 2026-12-05
+
+### Changed
+
+- **The Calendar shows the tasks due on shared Projects**, as it already
+  showed their events: every task due on a node you own or were given,
+  whoever wrote it. It showed only the tasks you wrote, so a shared
+  Project's events were on your calendar and its deadlines were not.
+  Security: nothing new is shown; these tasks were already on the
+  Project's page for you. A share that ends takes them off. An admin's
+  calendar still holds only their own nodes.
+
+### Fixed
+
+- **The dashboard shows every project, past 200.** It asked the node list
+  for 500 projects in one page, and a page holds at most 200: anything
+  past that was left off without a word. It now reads every page
+  (`repo::node::every_page`).
+- **A shared editor can add a note from the node page.** The API always
+  let an editor of a shared node add notes, but the page offered the box
+  to the node's owner only. The node's answer now says whether its reader
+  may write on it (`may_edit`, the check every write makes), and the box
+  follows that; a viewer still sees none.
+
 ## [3.46.0] - 2026-12-05
 
 ### Added

@@ -360,6 +360,46 @@ test('Edit is offered to a note\'s author and Delete to those who may remove it'
   }
 });
 
+test('a shared editor adds a note from the page, and a viewer is offered none', async ({
+  page,
+  request,
+  otherRequest,
+}) => {
+  const node = await createNode(request, `${PREFIX}shared add ${Date.now()}`, {
+    node_type: 'project',
+  });
+  const add = page.locator('button[title="Add note"]');
+
+  // An editor of a shared node: the page offers the box, and the note saves.
+  await shareNode(request, node.id, OTHER_SUBJECT, 'editor');
+  expect((await (await otherRequest.get(`/api/nodes/${node.id}`)).json()).may_edit).toBe(true);
+  await page.setExtraHTTPHeaders({ 'x-e2e-subject': 'other' });
+  try {
+    await page.goto(`/nodes/${node.id}`);
+    await add.click();
+    await page.getByPlaceholder('Write a note… (Ctrl+Enter to save)').fill('added by a shared editor');
+    await page.locator('button[title="Save note"]').click();
+    await expect(history(page).getByText('added by a shared editor')).toBeVisible();
+  } finally {
+    await page.setExtraHTTPHeaders({});
+  }
+  const notes = await notesOf(request, node.id);
+  expect(notes.map((n) => n.body)).toEqual(['added by a shared editor']);
+
+  // Made a viewer (a grant is an upsert): nothing to add with, as the API
+  // would refuse it.
+  await shareNode(request, node.id, OTHER_SUBJECT, 'viewer');
+  expect((await (await otherRequest.get(`/api/nodes/${node.id}`)).json()).may_edit).toBe(false);
+  await page.setExtraHTTPHeaders({ 'x-e2e-subject': 'other' });
+  try {
+    await page.goto(`/nodes/${node.id}`);
+    await expect(history(page).getByText('added by a shared editor')).toBeVisible();
+    await expect(add).toHaveCount(0);
+  } finally {
+    await page.setExtraHTTPHeaders({});
+  }
+});
+
 test('the notes still show when the changes fail to load', async ({ page, request }) => {
   const project = await createNode(request, `${PREFIX}half ${Date.now()}`, { node_type: 'project' });
   const note = await addNote(request, project.id, 'a note that must still show');

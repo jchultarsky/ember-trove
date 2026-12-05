@@ -4,6 +4,7 @@ import {
   createNode,
   createProject,
   addTask,
+  shareNode,
   localISO,
   deleteNodesByPrefix,
   type APIRequestContext,
@@ -220,6 +221,39 @@ test('a day shows birthdays, then events by time, then tasks due', async ({ page
   expect((await eventsOf(request)).some((e) => e.title.includes('Ada'))).toBe(false);
   await birthday.click();
   await expect(page).toHaveURL(new RegExp(`/people/${person.id}$`));
+});
+
+test('a task due on a shared Project is on its viewer’s calendar, as its events are', async ({
+  page,
+  request,
+  otherRequest,
+}) => {
+  const stamp = Date.now();
+  const project = await createProject(request, `${NODE_PREFIX}shared ${stamp}`);
+  await addTask(request, project.id, { title: `${MARK} shared due ${stamp}`, due_date: localISO(0) });
+  const now = new Date();
+  const month = `/api/calendar?year=${now.getFullYear()}&month=${now.getMonth() + 1}`;
+  const titles = async () =>
+    ((await (await otherRequest.get(month)).json()) as { title: string }[]).map((t) => t.title);
+
+  // Not shared: not theirs to see.
+  expect(await titles()).not.toContain(`${MARK} shared due ${stamp}`);
+  await shareNode(request, project.id, 'e2e-other-user', 'viewer');
+  expect(await titles()).toContain(`${MARK} shared due ${stamp}`);
+
+  await page.setExtraHTTPHeaders({ 'x-e2e-subject': 'other' });
+  try {
+    await page.goto('/tasks/calendar');
+    const chip = cellOf(page, localISO(0))
+      .getByTestId('calendar-task')
+      .filter({ hasText: `${stamp}` });
+    await expect(chip).toHaveText(`${MARK} shared due ${stamp}`);
+    // It opens the Project, which they may read.
+    await chip.click();
+    await expect(page).toHaveURL(new RegExp(`/nodes/${project.id}$`));
+  } finally {
+    await page.setExtraHTTPHeaders({});
+  }
 });
 
 test('a read that failed says so for its own kind, and the rest stays on screen', async ({ page, request }) => {

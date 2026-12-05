@@ -17,6 +17,12 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **v3.47.0 shipped: three follow-ups** (PRs #407, #408, #409;
+  2026-12-05): a shared editor can add a note from the node page
+  (`ViewedNode.may_edit`); the dashboard reads every page of projects
+  (`repo::node::every_page`, past the list's 200 cap); the Calendar's
+  tasks follow their node like its events (`owned_or_granted`). History
+  paging decided against for now (see S6d's entry). No migration.
 - **v3.46.0 shipped: the deletion preview counts waiting tasks** (PR #406;
   2026-12-05): `NodeDeletionPreview.waited_on`, links from tasks still to
   do on other nodes to the node's tasks, per reader (`shown_to`). Closes
@@ -85,7 +91,7 @@ Keep it current as part of each change (see `POLICY.md` §10).
   format 21; `common::calendar`, three reads merged by day in the
   page, `DayComposer`. **Next:** S12 (Project Plan). Left open: the
   calendar's tasks are the caller's own while events follow their node
-  (#383). Rules: "Birthdays" in `.claude/rules/api.md`, the Calendar
+  (#383); closed 2026-12-05, the tasks follow their node too. Rules: "Birthdays" in `.claude/rules/api.md`, the Calendar
   in `.claude/rules/leptos.md`.
 - **v3.37.0 shipped: S10c, Company account numbers** (#376, PRs #377
   and #378; ONTOLOGY §8.1, §14; owner decisions of 2026-11-29: a data
@@ -372,9 +378,12 @@ Keep it current as part of each change (see `POLICY.md` §10).
   and the History bullet in `.claude/rules/leptos.md`. Owner decisions, 2026-11-14: Notes becomes
   History, Versions, Activity is the audit trail only, existing "edited"
   marks kept, publishing and archiving recorded.
-  Follow-ups noted, not done: a non-owner editor can't add a note from
-  the node page (needs the reader's role on the node); History is not
-  paged (one node has 123 notes); Events join History in S11a.
+  Follow-ups noted, not done: ~~a non-owner editor can't add a note from
+  the node page~~ (fixed 2026-12-05, `ViewedNode.may_edit`); History is not
+  paged (one node has 123 notes; decided 2026-12-05 not to build yet: the
+  section shows five and folds the rest, and the notes read is tens of
+  KB. Revisit past ~1,000 notes on one node, with a cursor over the
+  merged notes, changes and events); Events join History in S11a.
 
 - **v3.22.0 shipped: S6b and S6c, the cascade** (#326, PRs #327 and
   #328; ONTOLOGY §4.1). No migration, backup format unchanged. PR 1
@@ -427,9 +436,9 @@ Keep it current as part of each change (see `POLICY.md` §10).
   existed. Also open there: "no active child under a closed master"
   (S6c), and whether parking should ever reach sub-projects (owner said
   no for now; production has none).
-  Follow-up noted, not done: the dashboard asks the node list for 500
-  rows and the list caps at 200 (`repo::node::list`); fine at 64
-  projects, wrong past 200.
+  Follow-up noted, ~~not done~~ fixed 2026-12-05: the dashboard asked the
+  node list for 500 rows and the list caps at 200; it now reads every
+  page (`repo::node::every_page`).
 
 - **v3.20.0 shipped: S5a, task states** (#314, PRs #316 and #319;
   ONTOLOGY §9.3). PR 1 (data and API): migrations 049 (`waiting`) and 050 (`in_progress` → open,
