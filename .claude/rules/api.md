@@ -887,9 +887,17 @@ cargo check && cargo clippy -- -D warnings
     Don't write `label = 'milestone'` in a query.
   - The earliest by day, then time (none first), then `created_at`,
     then id: the Plan's order for one day's milestones is by time too.
-- Not built: a person's page does not list the events they are named
-  on; a calendar view (S11b); milestones (S12). Recurrence is not
-  planned (§11).
+- **A person's events** (2026-12-05): `GET /people/{id}/events`
+  (`EventRepo::list_for_person`). The person is read by id **and
+  owner** first (`PersonRepo::get`, `&claims.sub`): another account's,
+  an admin's included, is the same 404 as a missing one, and no event is
+  read. Then the calendar's rule of sight (`list`'s: their own on no
+  node, `owned_or_granted` on a node, no admin branch) and a row of the
+  caller's own (`ep.owner_id = $subject`). An event whose share ended
+  leaves the list; its row stays. Newest `LIST_LIMIT` days, answered
+  in calendar order, `may_add` false.
+- The calendar view (S11b) and milestones (S12) are built. Recurrence
+  is not planned (§11).
 
 ## Captures (#234)
 

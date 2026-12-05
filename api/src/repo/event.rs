@@ -122,6 +122,19 @@ pub trait EventRepo: Send + Sync {
         subject: &str,
         edits_all: bool,
     ) -> Result<EventList, EmberTroveError>;
+    /// The events `subject` named their person `person` on, that
+    /// `subject` can still see: the calendar's rule (their own on no
+    /// node, those on nodes they own or were given; no admin branch).
+    /// The newest [`LIST_LIMIT`] by day when there are more, in calendar
+    /// order. Only `subject`'s own `event_people` rows count, so another
+    /// account naming the same id finds nothing here.
+    ///
+    /// SECURITY: the route checks first that the person is `subject`'s.
+    async fn list_for_person(
+        &self,
+        subject: &str,
+        person: PersonId,
+    ) -> Result<EventList, EmberTroveError>;
     /// Each node's next milestone (S12b): its earliest event labelled
     /// `milestone` on `from` or later, a day with no time before a time.
     /// A node with none is left out.
@@ -584,6 +597,47 @@ impl EventRepo for PgEventRepo {
             events: rows.into_iter().map(ListedEvent::from).collect(),
             more,
             may_add,
+        })
+    }
+
+    async fn list_for_person(
+        &self,
+        subject: &str,
+        person: PersonId,
+    ) -> Result<EventList, EmberTroveError> {
+        // The calendar's rule of sight (`list`), and a row of the
+        // subject's own naming this person. Newest first for the cut,
+        // then in calendar order.
+        let rows: Vec<ListedRow> = sqlx::query_as(&format!(
+            "SELECT {cols}, n.title AS node_title, \
+                    (e.node_id IS NULL OR {edits}) AS may_edit, \
+                    {people} AS people \
+             FROM events e LEFT JOIN nodes n ON n.id = e.node_id \
+             WHERE EXISTS (SELECT 1 FROM event_people ep \
+                           WHERE ep.event_id = e.id AND ep.person_id = $2 \
+                             AND ep.owner_id = $1::text) \
+               AND ((e.node_id IS NULL AND e.owner_id = $1::text) \
+                 OR (e.node_id IS NOT NULL AND {sees})) \
+             ORDER BY e.on_day DESC, e.at_time DESC NULLS LAST, e.id DESC \
+             LIMIT {limit}",
+            cols = cols("e"),
+            edits = editable_by("e.node_id", 1),
+            people = people_json(1),
+            sees = owned_or_granted("n", "$1::text"),
+            limit = LIST_LIMIT + 1,
+        ))
+        .bind(subject)
+        .bind(person.0)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal("list a person's events"))?;
+        let (mut rows, more) = cut(rows);
+        rows.reverse();
+        Ok(EventList {
+            events: rows.into_iter().map(ListedEvent::from).collect(),
+            more,
+            // Events are made on the Events page or a node's, not here.
+            may_add: false,
         })
     }
 

@@ -10948,6 +10948,46 @@ impl crate::repo::event::EventRepo for StubEventRepo {
             may_add: edits && common::event::kind_holds_events(&kind),
         })
     }
+    async fn list_for_person(
+        &self,
+        subject: &str,
+        person: common::id::PersonId,
+    ) -> Result<common::event::EventList, EmberTroveError> {
+        self.asked_for.lock().unwrap().push(subject.to_string());
+        let grants = authz_permissions();
+        let named: Vec<common::id::EventId> = self
+            .named
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, p, o)| *p == person && o == subject)
+            .map(|(e, _, _)| *e)
+            .collect();
+        let events = self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| named.contains(&e.id))
+            .filter(|e| match e.node_id {
+                None => e.owner_id == subject,
+                Some(n) => grants
+                    .iter()
+                    .any(|p| p.node_id == n && p.subject_id == subject),
+            })
+            .map(|e| common::event::ListedEvent {
+                event: e.clone(),
+                node_title: None,
+                may_edit: true,
+                people: self.people(e.id, subject),
+            })
+            .collect();
+        Ok(common::event::EventList {
+            events,
+            more: false,
+            may_add: false,
+        })
+    }
     async fn next_milestones(
         &self,
         nodes: &[NodeId],
@@ -11208,6 +11248,63 @@ async fn an_events_people_are_each_readers_own_and_shown_to_nobody_else() {
     assert_eq!(again.0, StatusCode::NOT_FOUND);
 }
 
+/// A person's page lists the events its owner named them on and can
+/// still see: their own private ones and those on nodes they own or were
+/// given. Not another account's naming, not an event the owner can't see,
+/// not another person's. Someone else's person is the same 404 as a
+/// missing one, an admin's included, and nothing is read for it.
+#[tokio::test]
+async fn a_persons_events_are_those_their_owner_named_them_on_and_still_sees() {
+    let app = EventsApp::new();
+    app.seed(1, "test-sub", None);
+    app.seed(2, "someone-else", Some(AZ_VIEW_PROJECT));
+    app.seed(3, "someone-else", None);
+    app.seed(4, "someone-else", Some(AZ_FOREIGN_NODE));
+    app.seed(5, "test-sub", None);
+    app.seed(6, "test-sub", None);
+    let ada = common::id::PersonId(Uuid::from_u128(AZ_PERSON));
+    let bea = common::id::PersonId(Uuid::from_u128(AZ_SECOND_PERSON));
+    let ev = |n: u128| common::id::EventId(Uuid::from_u128(n));
+    {
+        let mut named = app.repo.named.lock().unwrap();
+        for n in [1, 2, 3, 4] {
+            named.push((ev(n), ada, "test-sub".to_string()));
+        }
+        // Another account's row with the same id, and another person.
+        named.push((ev(5), ada, "someone-else".to_string()));
+        named.push((ev(6), bea, "test-sub".to_string()));
+    }
+    let path = |p: u128| format!("/people/{}/events", Uuid::from_u128(p));
+
+    let (status, body) = app.call(fake_claims(), bare("GET", &path(AZ_PERSON))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ids: Vec<String> = body["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        ids,
+        [Uuid::from_u128(1), Uuid::from_u128(2)].map(|u| u.to_string())
+    );
+    assert_eq!(body["may_add"], false);
+    assert_eq!(
+        app.repo.asked_for.lock().unwrap().as_slice(),
+        ["test-sub".to_string()]
+    );
+
+    // Someone else's person, a missing one, and an admin who is not the
+    // owner: one 404, and the events are not read.
+    let missing = app.call(fake_claims(), bare("GET", &path(0xdead))).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    let admins = app
+        .call(another_admin(), bare("GET", &path(AZ_PERSON)))
+        .await;
+    assert_eq!(admins.0, StatusCode::NOT_FOUND, "{}", admins.1);
+    assert_eq!(app.repo.asked_for.lock().unwrap().len(), 1);
+}
+
 /// Naming a person needs only sight of the event (a viewer names their
 /// own people, for themself), and an event the caller can't see is a
 /// missing event before any person is looked at.
@@ -11272,6 +11369,7 @@ impl EventsApp {
         let resp = Router::new()
             .nest("/events", crate::routes::events::router())
             .nest("/nodes", crate::routes::nodes::router())
+            .nest("/people", crate::routes::people::router())
             .layer(axum::Extension(claims))
             .with_state(self.state.clone())
             .oneshot(req)
@@ -11374,6 +11472,7 @@ async fn the_event_routes_are_registered() {
         &format!("/nodes/{}/events", az_node(AZ_MY_PROJECT).0),
     )
     .await;
+    assert_route_registered("GET", &format!("/people/{}/events", Uuid::new_v4())).await;
 }
 
 /// SECURITY: an event on no node is its author's alone. To anyone else,
