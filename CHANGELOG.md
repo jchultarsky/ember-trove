@@ -14,6 +14,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   those links (`waited_on`) and the dialog warns of them. Counted only
   for waiting tasks the reader can see, as the "still used" warning is.
 
+## [3.45.0] - 2026-12-05
+
+### Added
+
+- **A person's page lists the events they are named on**: the events you
+  added them to that you can still see (your own, and those on nodes you
+  own or were given), in calendar order, with the usual controls. A share
+  that ends takes its event off the list. New route
+  `GET /people/{id}/events`, owner only: someone else's person is a 404,
+  for an admin too.
+
 ## [3.44.0] - 2026-12-05
 
 ### Added

@@ -17,6 +17,9 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **v3.45.0 shipped: a person's events** (PR #405; 2026-12-05): `GET /people/{id}/events` and the
+  person page's Events section (`PersonEvents`). Closes S11a's "a
+  person's page does not list the events they are named on".
 - **v3.44.0 shipped: data key rotation** (PR #404; 2026-12-05): `DATA_KEY_PREVIOUS` reads during a
   rotation, `ember-trove-api data-key rotate` / `status` (`key_rotation`),
   README "Rotating the data key". No migration. Not done on production:

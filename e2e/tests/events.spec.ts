@@ -316,6 +316,58 @@ test('the people on an event are each reader\u2019s own', async ({ page, request
   expect(await theirs()).toHaveLength(1);
 });
 
+test('a person\u2019s page lists the events they are on, and only while their owner sees them', async ({
+  page,
+  request,
+  otherRequest,
+}) => {
+  const stamp = `${Date.now()}`;
+  const made = await request.post('/api/people', { data: { display_name: `${MARK} Cy ${stamp}` } });
+  expect(made.status(), await made.text()).toBe(201);
+  const cy = (await made.json()) as { id: string };
+
+  // Nothing yet: said, not a blank.
+  await page.goto(`/people/${cy.id}`);
+  const section = page.getByTestId('person-events');
+  await expect(section.getByTestId('no-person-events')).toBeVisible();
+
+  // One of mine on no node, one on a node someone shares with me.
+  const lunch = await addEvent(request, { title: `${MARK} lunch ${stamp}`, on_day: localISO(2) });
+  const theirs = await createProject(otherRequest, `${NODE_PREFIX}theirs ${stamp}`);
+  await shareNode(otherRequest, theirs.id, E2E_SUBJECT, 'viewer');
+  const review = await addEvent(otherRequest, {
+    title: `${MARK} review ${stamp}`,
+    on_day: localISO(-3),
+    node_id: theirs.id,
+  });
+  for (const e of [lunch, review]) {
+    expect((await request.put(`/api/events/${e.id}/people/${cy.id}`)).status()).toBe(200);
+  }
+
+  await page.goto(`/people/${cy.id}`);
+  const rows = section.getByTestId('event-row');
+  // In calendar order: the earlier one first.
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0).getByTestId('event-title')).toHaveText(`${MARK} review ${stamp}`);
+  await expect(rows.nth(1).getByTestId('event-title')).toHaveText(`${MARK} lunch ${stamp}`);
+  // Someone else's event on a node I only view: no controls for me.
+  await expect(rows.nth(0).getByRole('button', { name: `Edit ${MARK} review ${stamp}` })).toHaveCount(0);
+
+  // Not another account's: the same 404 as a missing person.
+  expect((await otherRequest.get(`/api/people/${cy.id}/events`)).status()).toBe(404);
+
+  // The share ends: the event leaves my list.
+  const grants: { id: string; subject_id: string }[] = await (
+    await otherRequest.get(`/api/nodes/${theirs.id}/permissions`)
+  ).json();
+  for (const g of grants.filter((g) => g.subject_id === E2E_SUBJECT)) {
+    expect((await otherRequest.delete(`/api/nodes/${theirs.id}/permissions/${g.id}`)).ok()).toBeTruthy();
+  }
+  await page.reload();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0).getByTestId('event-title')).toHaveText(`${MARK} lunch ${stamp}`);
+});
+
 test('a capture becomes an event', async ({ page, request }) => {
   const stamp = `${Date.now()}`;
   const text = `${MARK} call the notary ${stamp}\nask about the deed`;
