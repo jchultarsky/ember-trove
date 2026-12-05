@@ -6,6 +6,7 @@ mod cli;
 mod config;
 mod data_key;
 mod error;
+mod key_rotation;
 mod notify;
 mod object_store;
 mod repo;
@@ -63,11 +64,18 @@ async fn main() -> anyhow::Result<()> {
     // The data key (S10c). Unset: account numbers are off. Set and wrong:
     // stop, so a typo can't switch encryption off quietly. The error
     // names the variable and the rule, never the value.
-    let data_key = data_key::DataKey::from_env()
-        .map_err(|e| anyhow::anyhow!("invalid value for {}: {e}", data_key::VAR))?
+    // `DATA_KEY_PREVIOUS` is set during a rotation only (2026-12-05).
+    let data_key = data_key::Keyring::from_env()
+        .map_err(|e| anyhow::anyhow!("{e}"))?
         .map(Arc::new);
-    if data_key.is_some() {
+    if let Some(keys) = &data_key {
         tracing::info!("data key set: account numbers are encrypted at rest");
+        if keys.previous().is_some() {
+            tracing::info!(
+                "{} set: numbers made with it are still read; run `data-key rotate`",
+                data_key::PREVIOUS_VAR
+            );
+        }
     } else {
         tracing::info!("DATA_KEY not set: account numbers are switched off");
     }

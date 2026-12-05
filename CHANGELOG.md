@@ -6,6 +6,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Rotating the data key.** `DATA_KEY_PREVIOUS` holds the key being
+  replaced. While it is set the app reads account numbers made with either
+  key and writes with the new one, so nothing is unreadable during a
+  rotation. `ember-trove-api data-key rotate` re-encrypts every number the
+  previous key made under the new one, for the same row and account, and
+  `data-key status` counts the numbers by key. Steps in the README,
+  "Rotating the data key".
+
+### Security
+
+- The rotation runs only as a server command, never through a route. It
+  prints and logs counts and row ids only, holds each number in the clear
+  for one row at a time in a buffer that is wiped, writes a row only if it
+  still holds what was read (an owner's edit meanwhile wins), and keeps and
+  reports any number the previous key can't open. A previous key set
+  without `DATA_KEY`, or equal to it, stops startup.
+
 ## [3.43.2] - 2026-12-05
 
 ### Security

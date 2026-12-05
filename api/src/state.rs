@@ -48,9 +48,10 @@ pub struct AppState {
     /// A company's account numbers (S10c, #376), as ciphertext.
     /// Owner-scoped, no admin bypass.
     pub company_accounts: Arc<dyn crate::repo::company_account::CompanyAccountRepo>,
-    /// The key that encrypts fields at rest (S10c). `None` when
-    /// `DATA_KEY` is not set: account numbers are then switched off.
-    pub data_key: Option<Arc<crate::data_key::DataKey>>,
+    /// The keys that encrypt fields at rest (S10c; rotation 2026-12-05).
+    /// `None` when `DATA_KEY` is not set: account numbers are then
+    /// switched off.
+    pub data_key: Option<Arc<crate::data_key::Keyring>>,
     /// Events (S11a, #379). On a node an event follows the node's
     /// rights; on none it is its owner's alone, no admin bypass. The
     /// routes decide which.
