@@ -47,6 +47,7 @@ test.afterEach(async ({ request }) => {
 async function makeToken(
   page: Page,
   name: string,
+  // peopleRead makes a token with people:read alone.
   opts: { notesWrite?: boolean; nodesWrite?: boolean; peopleRead?: boolean } = {},
 ): Promise<string> {
   await page.goto('/tokens');
@@ -54,7 +55,11 @@ async function makeToken(
   await page.getByRole('textbox', { name: 'Name' }).fill(name);
   if (opts.notesWrite) await page.getByRole('checkbox', { name: /notes:write/ }).check();
   if (opts.nodesWrite) await page.getByRole('checkbox', { name: /nodes:write/ }).check();
-  if (opts.peopleRead) await page.getByRole('checkbox', { name: /people:read/ }).check();
+  // Anchored: nodes:read's words mention people:read.
+  if (opts.peopleRead) {
+    await page.getByRole('checkbox', { name: /^people:read/ }).check();
+    await page.getByRole('checkbox', { name: /^nodes:read/ }).uncheck();
+  }
   await page.getByRole('button', { name: 'Create token' }).click();
   const reveal = page.getByTestId('token-reveal');
   await expect(reveal).toBeVisible();
