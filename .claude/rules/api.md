@@ -1932,6 +1932,42 @@ cargo check && cargo clippy -- -D warnings
     the deploy recreate its container (`api` depends on it): a restart
     of a few seconds. Take the VM snapshot first, as for a migration.
 
+## Personal API tokens (#412; `common::api_token`, migration 068)
+
+- **The token path comes first in `require_auth`**: a bearer value that
+  starts with `et_pat_` is checked as a token (`auth/api_token.rs`) and
+  never falls back to the cookie or the e2e bypass. A refusal is a 401
+  whose message is `Refusal::code` (`token_invalid`, `token_expired`,
+  `token_revoked`), never the value.
+- **SECURITY: no role.** `claims_for` builds the claims with
+  `roles: []`, so an admin's token is an ordinary account
+  (`subject_scope` is `Some`, `require_admin` refuses). Never copy the
+  owner's groups onto a token.
+- **SECURITY: deny by default.** The route must be in
+  `common::api_token::ROUTES` (method and matched pattern) for a scope
+  the token holds, or it is 403 before the handler runs. A new route is
+  closed to tokens until it is added there, after asking what it
+  answers. Never add the export, people, companies, events,
+  attachments, webhooks, permissions, admin, metrics, backups, auth,
+  usage or token routes to `nodes:read`. `every_open_route_reads` holds
+  the scope to reads.
+- The token routes (`routes/api_tokens.rs`) are owner only, no admin
+  bypass (`&claims.sub`), and refuse a call that carries `TokenCaller`
+  (a token's) even though the gate already did.
+- **Storage**: the SHA-256 of the whole secret (256 random bits from
+  `aws-lc-rs`), looked up by hash; no pepper (a 256-bit secret can't be
+  brute-forced from its hash, and a pepper's rotation would end every
+  token). Never `DATA_KEY`. The secret is in `CreatedToken` alone, whose
+  `Debug` hides it; it is never logged. The log names the token's id.
+- `touch` writes the last-used snapshot at most once a minute per token.
+- **Purge, backup**: `api_tokens` is in `SETTINGS` (the purge deletes an
+  account's tokens and the preview counts them). Tokens are in no backup
+  (no credential goes into an archive) and a restore leaves them alone.
+- Suspension: the token path runs inside `reject_suspended`, so a
+  suspended account's tokens stop at once.
+- **Write scopes (later stages)**: a token's body save must require
+  `expected_updated_at`, and its writes are marked in History.
+
 ## Usage counters (2026-12-05; `common::usage`, migration 067)
 
 - **Anonymous by construction.** `usage_daily(day, event, count)` and

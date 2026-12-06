@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod api_tokens;
 pub mod attachments;
 pub mod auth;
 pub mod backup;
@@ -196,6 +197,7 @@ pub fn build_router(state: AppState) -> anyhow::Result<Router> {
         .nest("/admin/usage", usage::admin_router())
         .nest("/metrics", metrics::router())
         .nest("/usage", usage::router())
+        .nest("/tokens", api_tokens::router())
         .nest("/editor-prefs", editor_prefs::router())
         .nest("/data-health", data_health::router())
         // Inner layer: runs after `require_auth` has put the claims in place.

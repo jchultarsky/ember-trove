@@ -178,6 +178,15 @@ pub fn Sidebar(
                                 >
                                     <span aria-hidden="true" class="material-symbols-outlined">"lock_reset"</span>
                                 </button>
+                                <a href="/tokens"
+                                    class="flex items-center justify-center w-full p-2 rounded-lg
+                                        text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800
+                                        dark:text-stone-400 cursor-pointer"
+                                    title="API tokens"
+                                    aria-label="API tokens"
+                                >
+                                    <span aria-hidden="true" class="material-symbols-outlined">"key"</span>
+                                </a>
                                 <button
                                     on:click=on_logout
                                     class="flex items-center justify-center w-full p-2 rounded-lg
@@ -195,6 +204,15 @@ pub fn Sidebar(
                                 <span class="block text-xs text-stone-500 dark:text-stone-400 truncate">
                                     {name}
                                 </span>
+                                <a href="/tokens"
+                                    class="text-xs text-stone-400 hover:text-amber-500
+                                           dark:hover:text-amber-400 flex items-center gap-1 transition-colors"
+                                >
+                                    <span class="material-symbols-outlined" style="font-size: 13px;" aria-hidden="true">
+                                        "key"
+                                    </span>
+                                    "API tokens"
+                                </a>
                                 <div class="flex items-center justify-between">
                                     <button
                                         class="text-xs text-stone-400 hover:text-amber-500

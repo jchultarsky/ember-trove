@@ -82,6 +82,8 @@ pub struct AppState {
     pub editor_prefs: Arc<dyn EditorPrefRepo>,
     /// Anonymous usage counters (`common::usage`): no account in any row.
     pub usage: Arc<dyn crate::repo::usage::UsageRepo>,
+    /// Personal API tokens (#412): hashes only, owner-scoped.
+    pub api_tokens: Arc<dyn crate::repo::api_token::ApiTokenRepo>,
     pub object_store: Arc<dyn ObjectStore>,
     /// Stored files waiting to be deleted (#239).
     pub object_deletions: Arc<dyn ObjectDeletionRepo>,

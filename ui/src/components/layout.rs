@@ -498,6 +498,7 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                         <Route path=path!("/admin/permissions") view=BulkPermissionsView />
                         <Route path=path!("/admin/backup")      view=BackupView />
                         <Route path=path!("/admin/performance") view=PerformanceView />
+                        <Route path=path!("/tokens")            view=crate::components::api_tokens_view::ApiTokensView />
                         <Route path=path!("/admin/usage")       view=crate::components::usage_view::UsageView />
                     </Routes>
                 </main>

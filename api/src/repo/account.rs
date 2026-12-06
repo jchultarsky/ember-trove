@@ -428,7 +428,9 @@ fn demotion_second(at: Timestamp) -> i64 {
 
 /// Per-account settings: table and the column naming the account. Fixed
 /// identifiers only; the subject is always a bind parameter.
-const SETTINGS: [(&str, &str); 8] = [
+const SETTINGS: [(&str, &str); 9] = [
+    // Personal API tokens (#412): the account's credentials go first.
+    ("api_tokens", "owner_id"),
     ("tags", "owner_id"),
     ("node_templates", "created_by"),
     ("search_presets", "owner_id"),

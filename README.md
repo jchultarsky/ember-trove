@@ -636,6 +636,31 @@ change them. They are in backups, and not in search, export or webhooks.
 | GET | `/api/admin/usage?days=N` | The anonymous usage counts of the last N days (1 to 400, default 90): pages opened, steps between pages, actions done. Shown on **Admin → Usage** (`/admin/usage`) |
 | GET | `/api/metrics/db` | The database's 15 slowest statements by total time, from `pg_stat_statements` (`enabled: false` when it isn't preloaded or created). Reading and writing statements only, as Postgres normalised them (`$1` for every value), with comments stripped |
 
+### API tokens (#412)
+
+A person can make a **personal API token** on the **API tokens** page
+(`/tokens`) for a script or an assistant. Send it as
+`Authorization: Bearer et_pat_…`. A token acts as its owner **with no
+role** (an admin's token is an ordinary account) and only on the routes
+of its scopes; every other route answers 403.
+
+| Scope | Routes |
+|-------|--------|
+| `nodes:read` | `GET /api/nodes`, `/nodes/titles`, `/nodes/slug/{slug}`, `/nodes/{id}` and its `neighbors`, `backlinks`, `edges`, `blockers`, `home`, `tags`, `activity`, `versions`, `notes`, `tasks`, `brief`; `POST /api/search`, `/nodes/lookup`, `/nodes/resolve-titles`; `GET /api/graph`, `/api/tags` |
+
+A refused token answers 401 with `token_invalid`, `token_expired` or
+`token_revoked`. Tokens expire after 7, 30 or 90 days; at most 10 are
+active per account. Only the SHA-256 of the secret is stored, and the
+secret is shown once. Tokens are managed with a session only:
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET / POST | `/api/tokens` | The caller's tokens (never a secret), or make one `{name, note?, scopes, days}`; the answer holds the secret once |
+| GET | `/api/tokens/{id}` | One token |
+| POST | `/api/tokens/{id}/revoke` | Revoke it (instant) |
+| POST | `/api/tokens/revoke-all` | Revoke every active token of the caller |
+| DELETE | `/api/tokens/{id}` | Delete the record of a revoked or expired token |
+
 ### Usage counters
 
 The app counts, per day, how often each page is opened (by its route:

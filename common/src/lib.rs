@@ -31,6 +31,7 @@ macro_rules! wire_enum {
 
 pub mod activity;
 pub mod admin;
+pub mod api_token;
 pub mod attachment;
 pub mod auth;
 pub mod backup;
