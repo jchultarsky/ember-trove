@@ -27,6 +27,7 @@ use common::{
 use uuid::Uuid;
 
 use crate::{
+    auth::api_token::TokenCaller,
     auth::permissions::{require_editor, require_viewer},
     error::ApiError,
     repo::activity::ActivityActor,
@@ -47,15 +48,25 @@ async fn get_brief(
 ) -> Result<Json<Option<ProjectBrief>>, ApiError> {
     let node = NodeId(node_id);
     require_viewer(state.permissions.as_ref(), &claims, node).await?;
-    Ok(Json(state.briefs.get(node).await?))
+    let mut brief = state.briefs.get(node).await?;
+    if let Some(b) = &mut brief {
+        b.for_reader(&claims.sub);
+    }
+    Ok(Json(brief))
 }
 
 /// Save the Brief. Within the coalesce window the author's own Brief is
 /// updated in place; otherwise the old one is superseded into History
 /// (owner decision 2 on #282, `common::brief::save_mode`).
+///
+/// With a token (`nodes:write`, #412 stage 3) the save is marked, and it
+/// always supersedes: the Brief it replaces goes to History. Its version
+/// rule is the app's: `expected_updated_at` must name the Brief as it is,
+/// and may be left out only when there is none yet.
 async fn save_brief(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<TokenCaller>>,
     Path(node_id): Path<Uuid>,
     Json(input): Json<BriefInput>,
 ) -> Result<Json<ProjectBrief>, ApiError> {
@@ -63,15 +74,18 @@ async fn save_brief(
     require_editor(state.permissions.as_ref(), &claims, node).await?;
     require_capability(&state, node, Capability::Brief).await?;
     let fields = normalize(&input).map_err(|e| ApiError::Validation(e.to_string()))?;
-    let (brief, _) = state
+    let via = caller.map(|Extension(c)| c.via());
+    let (mut brief, _) = state
         .briefs
-        .save(
+        .save_via(
             node,
             &fields,
             input.expected_updated_at,
             &ActivityActor::from_claims(&claims),
+            via.as_ref(),
         )
         .await?;
+    brief.for_reader(&claims.sub);
     Ok(Json(brief))
 }
 

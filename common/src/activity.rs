@@ -341,6 +341,20 @@ pub fn lifecycle_change_summary(from: Option<&str>, to: Option<&str>) -> String 
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+/// How a change made with a personal API token is said in History and the
+/// audit trail (#412, stage 3). Never the token's name: every viewer of a
+/// node reads its log.
+pub const VIA_TOKEN_WORDS: &str = "via an API token";
+
+/// Whether a log entry's metadata says a token made the change.
+#[must_use]
+pub fn made_with_token(metadata: &serde_json::Value) -> bool {
+    metadata
+        .get("via_token")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

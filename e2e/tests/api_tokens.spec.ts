@@ -34,11 +34,16 @@ test.afterEach(async ({ request }) => {
   await deleteNodesByPrefix(request, NOTE_NODES);
 });
 
-async function makeToken(page: Page, name: string, opts: { notesWrite?: boolean } = {}): Promise<string> {
+async function makeToken(
+  page: Page,
+  name: string,
+  opts: { notesWrite?: boolean; nodesWrite?: boolean } = {},
+): Promise<string> {
   await page.goto('/tokens');
   await expect(page.getByTestId('token-create')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('textbox', { name: 'Name' }).fill(name);
   if (opts.notesWrite) await page.getByRole('checkbox', { name: /notes:write/ }).check();
+  if (opts.nodesWrite) await page.getByRole('checkbox', { name: /nodes:write/ }).check();
   await page.getByRole('button', { name: 'Create token' }).click();
   const reveal = page.getByTestId('token-reveal');
   await expect(reveal).toBeVisible();
@@ -170,4 +175,74 @@ test('a notes:write token adds a note that History marks, and changes none', asy
   const plain = page.getByTestId('history-note').filter({ hasText: 'e2e tok typed' });
   await expect(plain).toBeVisible();
   await expect(plain.getByTestId('note-via-token')).toHaveCount(0);
+});
+
+test('a nodes:write token saves a body or a Brief at the version it read, marked, and nothing else', async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, `${NOTE_NODES}${Date.now()}`);
+  const secret = await makeToken(page, 'e2e tok editor', { nodesWrite: true });
+  await page.getByTestId('token-reveal').getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Done' }).click();
+
+  const read = await (await request.get(`/api/nodes/${project.id}`, asToken(secret))).json();
+  const version = read.updated_at;
+  const saved = await request.put(`/api/nodes/${project.id}`, {
+    ...asToken(secret),
+    data: { body: 'e2e tok body from the agent', expected_updated_at: version },
+  });
+  expect(saved.status()).toBe(200);
+  // The version it read is gone now: a second save from it is refused.
+  const stale = await request.put(`/api/nodes/${project.id}`, {
+    ...asToken(secret),
+    data: { body: 'e2e tok stale', expected_updated_at: version },
+  });
+  expect(stale.status()).toBe(412);
+  const fresh = (await saved.json()).updated_at;
+  for (const data of [
+    { body: 'x' },
+    { title: 'renamed', body: 'x', expected_updated_at: fresh },
+    { status: 'archived', body: 'x', expected_updated_at: fresh },
+  ]) {
+    const resp = await request.put(`/api/nodes/${project.id}`, { ...asToken(secret), data });
+    expect(resp.status(), JSON.stringify(data)).toBe(422);
+  }
+  for (const [method, path] of [
+    ['DELETE', `/api/nodes/${project.id}`],
+    ['DELETE', `/api/nodes/${project.id}/brief`],
+    ['PUT', `/api/nodes/${project.id}/project-state`],
+    ['POST', `/api/nodes/${project.id}/notes`],
+  ] as const) {
+    const resp = await request.fetch(path, { method, ...asToken(secret), data: {} });
+    expect(resp.status(), `${method} ${path}`).toBe(403);
+  }
+
+  // A Brief: the one written in the app goes to History when the token's replaces it.
+  const typed = await request.put(`/api/nodes/${project.id}/brief`, {
+    data: { headline: 'e2e tok typed brief', pitch: '', points: [] },
+  });
+  expect(typed.ok()).toBeTruthy();
+  const brief = await request.put(`/api/nodes/${project.id}/brief`, {
+    ...asToken(secret),
+    data: {
+      headline: 'e2e tok agent brief',
+      pitch: '',
+      points: [],
+      expected_updated_at: (await typed.json()).updated_at,
+    },
+  });
+  expect(brief.status()).toBe(200);
+  expect((await brief.json()).via_token).toBe(true);
+
+  await page.goto(`/nodes/${project.id}`);
+  await expect(page.getByTestId('node-body')).toHaveText('e2e tok body from the agent');
+  await expect(page.getByTestId('brief-via-token')).toHaveText('via API token \u201ce2e tok editor\u201d');
+  await expect(
+    page.getByTestId('history-change').filter({ hasText: 'via an API token' }),
+  ).not.toHaveCount(0);
+  const versions = page.getByTestId('node-versions');
+  await versions.getByRole('button', { name: /Versions/ }).click();
+  await expect(versions.getByTestId('version-via-token')).toHaveCount(1);
+  await expect(versions.getByTestId('version-via-token')).toContainText('e2e tok editor');
 });

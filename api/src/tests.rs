@@ -1660,6 +1660,8 @@ impl crate::repo::brief::BriefRepo for StubBriefRepo {
                 author_id: actor.subject_id.clone(),
                 stated_at: now,
                 updated_at: now,
+                via_token: false,
+                via_token_name: None,
             },
             common::brief::BriefSave::Create,
         ))
@@ -13082,4 +13084,91 @@ async fn a_tokens_name_is_told_to_the_notes_author_only() {
     let theirs = by("someone-else");
     assert_eq!(theirs["via_token"], true);
     assert!(theirs.get("via_token_name").is_none(), "{theirs}");
+}
+
+// ── nodes:write (#412, stage 3) ──────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_nodes_write_token_saves_a_body_only_and_only_at_a_stated_version() {
+    use common::api_token::Scope;
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesRead, Scope::NodesWrite],
+    );
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens);
+    let edit = az_node(AZ_EDIT_NODE).0;
+    let at = serde_json::to_string(&Timestamp::now()).unwrap();
+    // Refused from the request alone: 422, before anything is read (the
+    // stub node repo is never asked to write).
+    for (body, says) in [
+        (
+            format!(r#"{{"title":"New","body":"x","expected_updated_at":{at}}}"#),
+            "body only",
+        ),
+        (
+            format!(r#"{{"status":"archived","body":"x","expected_updated_at":{at}}}"#),
+            "body only",
+        ),
+        (r#"{"body":"x"}"#.to_string(), "expected_updated_at"),
+        (
+            format!(r#"{{"expected_updated_at":{at}}}"#),
+            "carry the body",
+        ),
+    ] {
+        let (status, answer) = token_call_with(
+            state.clone(),
+            "PUT",
+            &format!("/nodes/{edit}"),
+            TOKEN_A,
+            &body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {answer}");
+        assert!(answer.contains(says), "{body}: {answer}");
+    }
+    // Everything else that writes a node stays closed to it.
+    let id = Uuid::new_v4();
+    for (m, uri) in [
+        ("DELETE", format!("/nodes/{edit}")),
+        ("POST", "/nodes".to_string()),
+        ("PUT", format!("/nodes/{edit}/project-state")),
+        ("PUT", format!("/nodes/{edit}/home")),
+        ("DELETE", format!("/nodes/{edit}/brief")),
+        ("POST", format!("/nodes/{edit}/versions/{id}/restore")),
+        ("POST", format!("/nodes/{edit}/duplicate")),
+        ("POST", format!("/nodes/{edit}/tasks")),
+        ("POST", format!("/nodes/{edit}/notes")),
+        ("POST", "/edges".to_string()),
+    ] {
+        let (status, answer) = token_call_with(state.clone(), m, &uri, TOKEN_A, "{}").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}");
+        assert!(answer.contains("token's scopes"), "{m} {uri}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_without_nodes_write_changes_no_body_or_brief() {
+    use common::api_token::Scope;
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesRead, Scope::NotesWrite],
+    );
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens);
+    let edit = az_node(AZ_EDIT_NODE).0;
+    for uri in [format!("/nodes/{edit}"), format!("/nodes/{edit}/brief")] {
+        let (status, answer) =
+            token_call_with(state.clone(), "PUT", &uri, TOKEN_A, r#"{"body":"x"}"#).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+        assert!(answer.contains("token's scopes"), "{uri}: {answer}");
+    }
 }

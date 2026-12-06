@@ -724,7 +724,14 @@ pub(crate) async fn dashboard_entries(
         .collect();
 
     let mut brief_map: std::collections::HashMap<NodeId, common::brief::ProjectBrief> =
-        brief_result?.into_iter().map(|b| (b.node_id, b)).collect();
+        brief_result?
+            .into_iter()
+            .map(|mut b| {
+                // A token's name is its author's (#412).
+                b.for_reader(&claims.sub);
+                (b.node_id, b)
+            })
+            .collect();
 
     // Blockers (S7b): each project's own unmet dependencies, and how
     // many of its tasks say "Blocked". SECURITY: both counted as the

@@ -6,6 +6,35 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.51.0] - 2026-12-06
+
+### Added
+
+- **API tokens may save a node's body or its Brief (#412, stage 3).** A
+  new scope, `nodes:write`, opens `PUT /api/nodes/{id}` and
+  `PUT /api/nodes/{id}/brief` on nodes the token's owner may edit. A
+  body save must carry the body and `expected_updated_at` (the version
+  it read), and nothing else: a title, status, metadata or project
+  status is refused (422); a version that is no longer current is 412.
+  The body before the save is kept in Versions, and the new one is
+  marked there "via API token “name”". A Brief saved with a token always
+  replaces the old one into History (never in place), and is marked
+  under its age line. Every token save writes an "edited" line to the
+  node's Activity, "via an API token". Migration 070 adds the marks to
+  `node_versions` and `project_briefs`.
+
+### Security
+
+- `nodes:write` writes a body or a Brief, nothing else: creating,
+  deleting, renaming, changing a status, state or home, links, a
+  restore of a version and a Brief's removal all stay closed to every
+  token (`nodes:delete` is not built). Each write is reversible by its
+  owner: the old body is in Versions, the old Brief in History. The mark
+  comes from the authenticated token, never the request; the token's
+  name is shown only to the one who made the change (the version's
+  saver, the Brief's author), and History and Activity say only "via an
+  API token". Backups leave the marks out.
+
 ## [3.50.0] - 2026-12-06
 
 ### Added

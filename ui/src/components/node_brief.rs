@@ -124,6 +124,9 @@ pub fn BriefBody(brief: ProjectBrief, #[prop(optional)] compact: bool) -> impl I
             <p class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs
                 text-stone-500 dark:text-stone-400" data-testid="brief-age">
                 <span>{format!("Updated {age}")}</span>
+                // #412 stage 3: stated with an API token (text, never HTML).
+                {common::api_token::via_words(brief.via_token, brief.via_token_name.as_deref())
+                    .map(|words| view! { <span data-testid="brief-via-token">{words}</span> })}
                 {stale.then(|| view! {
                     <span class="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400"
                         data-testid="brief-stale"
