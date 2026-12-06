@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.48.0] - 2026-12-06
+
 ### Added
 
 - **Anonymous usage counters and Admin → Usage.** The app counts, per

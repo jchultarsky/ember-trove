@@ -5,7 +5,7 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-11-30)
 
-- **Usage counters** (unreleased; migration 067; owner decision of
+- **v3.48.0 shipped: usage counters** (PR #411; migration 067; owner decision of
   2026-12-05: anonymous is fine). Pages by route, steps between pages
   and a short list of actions, per day, no account. Admin → Usage. The
   question it should answer over time: does the journal-and-people use
