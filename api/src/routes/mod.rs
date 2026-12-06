@@ -225,6 +225,9 @@ pub fn build_router(state: AppState) -> anyhow::Result<Router> {
         // (Nested under /api, this router's missing fallback meant the outer
         // router's, which has no layers.)
         .fallback(|| async { StatusCode::NOT_FOUND })
+        // A refusal in plain text (an extractor's, the rate limiter's) is
+        // answered as `{"error": …}`, like every other error (#412).
+        .layer(middleware::from_fn(crate::error::json_refusals))
         .layer(cors)
         // 30-second request timeout — returns 408 Request Timeout.
         .layer(TimeoutLayer::with_status_code(
