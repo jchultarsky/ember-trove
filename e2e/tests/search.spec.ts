@@ -88,6 +88,39 @@ test('header search keeps the query on /search and clears it on leaving', async 
   }
 });
 
+// #420: the last word is read as the start of a word, and an answer with
+// nothing in it says so instead of closing the dropdown.
+test('the header search finds a word while it is typed and says when nothing matches', async ({
+  page,
+  request,
+}) => {
+  const word = `zqx${Date.now()}reconciliation`;
+  const resp = await request.post('/api/nodes', {
+    data: { title: `e2e typeahead ${word}`, node_type: 'article', body: '', metadata: {}, status: 'draft' },
+  });
+  expect(resp.ok()).toBeTruthy();
+  const node = await resp.json();
+  try {
+    await page.goto('/tasks/captures');
+    await expect(page.locator('main')).toBeVisible({ timeout: 15_000 });
+    const box = page.getByPlaceholder('Search… (Enter)');
+    const dropdown = page.getByTestId('search-bar-dropdown');
+
+    // A finished word, then the unfinished one.
+    await box.fill(`typeahead ${word.slice(0, -4)}`);
+    await expect(dropdown.getByRole('button', { name: new RegExp(word) })).toBeVisible();
+    await expect(dropdown).toHaveAttribute('aria-busy', 'false');
+
+    // Nothing matches: the dropdown stays and says so.
+    const nothing = `${word}qqqq`;
+    await box.fill(nothing);
+    await expect(dropdown.getByTestId('search-bar-empty')).toHaveText(`No results for \u201c${nothing}\u201d`);
+    await expect(dropdown.getByRole('button', { name: new RegExp(word) })).toHaveCount(0);
+  } finally {
+    await request.delete(`/api/nodes/${node.id}`);
+  }
+});
+
 // ── Result cards: full titles, metadata line, match badges (#107, #108) ─────
 
 test('result headings are full titles, with type/updated meta and no slug', async ({
