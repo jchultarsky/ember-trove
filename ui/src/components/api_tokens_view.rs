@@ -1,0 +1,411 @@
+//! API tokens (#412): a person makes, sees and revokes their own tokens.
+//!
+//! SECURITY: the secret is on the page only between the create answer and
+//! Done, in one signal of this page (never a draft, storage, URL, title or
+//! toast). The list shows prefixes. Revoke and Revoke all ask first; a
+//! record is deleted only once its token is revoked or expired.
+
+use common::api_token::{
+    CreateToken, DEFAULT_DAYS, EXPIRY_DAYS, MAX_NAME, MAX_NOTE, Scope, TokenStatus, TokenSummary,
+    expires_soon, expiry_hint, normalize,
+};
+use common::when::{Duration, Timestamp};
+use leptos::prelude::*;
+
+use crate::api;
+use crate::components::data_health_view::InlineConfirm;
+use crate::components::format_helpers::{copy_to_clipboard, format_timestamp};
+use crate::components::load_error::LoadError;
+use crate::components::page_header::PageHeader;
+use crate::components::people_view::{INPUT_CLASS, LABEL_CLASS};
+use crate::components::toast::{ToastLevel, push_toast};
+
+/// The page's icon (in the font subset).
+pub const TOKENS_ICON: &str = "key";
+
+const COMMIT_CLASS: &str = "inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg \
+     bg-amber-600 text-white hover:bg-amber-700 cursor-pointer aria-disabled:opacity-60";
+const QUIET_CLASS: &str = "px-2 py-1 text-xs rounded-lg text-stone-600 dark:text-stone-400 \
+     hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer";
+const DANGER_CLASS: &str = "px-2 py-1 text-xs rounded-lg text-red-700 dark:text-red-400 \
+     border border-red-200 dark:border-red-900 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer";
+
+#[component]
+pub fn ApiTokensView() -> impl IntoView {
+    let refresh = RwSignal::new(0u32);
+    let tokens = LocalResource::new(move || {
+        refresh.track();
+        api::list_tokens()
+    });
+    // The secret just made: shown once, dropped on Done or when the page goes.
+    let secret = RwSignal::new(None::<String>);
+    let reread = Callback::new(move |()| refresh.update(|n| *n += 1));
+
+    view! {
+        <div class="flex flex-col h-full" data-testid="tokens-page">
+            <PageHeader
+                icon=TOKENS_ICON
+                title="API tokens"
+                subtitle="A token lets a script or an assistant act as you, with less than you can do. \
+                          Treat it like a password. Revoking it is instant and can't be undone.".into_any()
+            />
+            <div class="flex-1 overflow-y-auto px-4 md:px-6 py-4 space-y-6 max-w-3xl">
+                {move || match secret.get() {
+                    Some(s) => view! {
+                        <Reveal secret=s on_done=Callback::new(move |()| secret.set(None)) />
+                    }.into_any(),
+                    None => view! {
+                        <CreateForm on_created=Callback::new(move |s: String| {
+                            secret.set(Some(s));
+                            reread.run(());
+                        }) />
+                    }.into_any(),
+                }}
+                <Transition fallback=|| view! {
+                    <p class="text-sm text-stone-400 animate-pulse">"Loading tokens\u{2026}"</p>
+                }>
+                    {move || tokens.get().map(|r| match r {
+                        Err(_) => view! { <LoadError what="your tokens" on_retry=reread /> }.into_any(),
+                        Ok(list) => view! { <TokenList list=list on_changed=reread /> }.into_any(),
+                    })}
+                </Transition>
+            </div>
+        </div>
+    }
+}
+
+/// Make a token: name, note, scopes, expiry.
+#[component]
+fn CreateForm(on_created: Callback<String>) -> impl IntoView {
+    let name = RwSignal::new(String::new());
+    let note = RwSignal::new(String::new());
+    let scopes = RwSignal::new(vec![Scope::NodesRead]);
+    let days = RwSignal::new(DEFAULT_DAYS);
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+
+    let submit = move || {
+        if busy.get_untracked() {
+            return;
+        }
+        let req = CreateToken {
+            name: name.get_untracked(),
+            note: Some(note.get_untracked()),
+            scopes: scopes.get_untracked(),
+            days: days.get_untracked(),
+        };
+        if let Err(e) = normalize(&req) {
+            error.set(Some(e.to_string()));
+            return;
+        }
+        error.set(None);
+        busy.set(true);
+        wasm_bindgen_futures::spawn_local(async move {
+            match api::create_token(&req).await {
+                Ok(made) => {
+                    let _ = name.try_set(String::new());
+                    let _ = note.try_set(String::new());
+                    on_created.run(made.secret);
+                }
+                Err(e) => {
+                    let _ = error.try_set(Some(e.to_string()));
+                }
+            }
+            let _ = busy.try_set(false);
+        });
+    };
+
+    view! {
+        <section class="space-y-3 rounded-lg border border-stone-200 dark:border-stone-800 p-4"
+            data-testid="token-create">
+            <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-200">"New token"</h2>
+            <label class="block space-y-1">
+                <span class=LABEL_CLASS>"Name"</span>
+                <input class=INPUT_CLASS type="text" maxlength=MAX_NAME autocomplete="off"
+                    placeholder="Assistant \u{2014} read-only"
+                    prop:value=move || name.get()
+                    on:input=move |ev| name.set(event_target_value(&ev)) />
+            </label>
+            <label class="block space-y-1">
+                <span class=LABEL_CLASS>"What it is for (optional)"</span>
+                <textarea class=INPUT_CLASS rows="2" maxlength=MAX_NOTE autocomplete="off"
+                    prop:value=move || note.get()
+                    on:input=move |ev| note.set(event_target_value(&ev)) />
+            </label>
+            <fieldset class="space-y-1">
+                <legend class=LABEL_CLASS>"What it may do"</legend>
+                {Scope::ALL.iter().map(|s| {
+                    let s = *s;
+                    view! {
+                        <label class="flex items-start gap-2 text-sm">
+                            <input type="checkbox" class="mt-1"
+                                prop:checked=move || scopes.get().contains(&s)
+                                on:change=move |ev| {
+                                    let on = event_target_checked(&ev);
+                                    scopes.update(|v| {
+                                        v.retain(|x| *x != s);
+                                        if on { v.push(s); }
+                                    });
+                                } />
+                            <span>
+                                <span class="font-mono text-xs">{s.as_str()}</span>
+                                <span class="block text-xs text-stone-500 dark:text-stone-400">{s.describes()}</span>
+                            </span>
+                        </label>
+                    }
+                }).collect_view()}
+            </fieldset>
+            <fieldset class="space-y-1">
+                <legend class=LABEL_CLASS>"Expires after"</legend>
+                <div class="flex flex-wrap gap-3 text-sm">
+                    {EXPIRY_DAYS.iter().map(|d| {
+                        let d = *d;
+                        view! {
+                            <label class="inline-flex items-center gap-1">
+                                <input type="radio" name="token-days"
+                                    prop:checked=move || days.get() == d
+                                    on:change=move |_| days.set(d) />
+                                {if d == DEFAULT_DAYS { format!("{d} days (default)") } else { format!("{d} days") }}
+                            </label>
+                        }
+                    }).collect_view()}
+                </div>
+                <p class="text-xs text-stone-500 dark:text-stone-400" data-testid="token-expires-on">
+                    {move || format!(
+                        "Expires {}",
+                        format_timestamp(&(Timestamp::now() + Duration::days(i64::from(days.get()))))
+                    )}
+                </p>
+            </fieldset>
+            {move || error.get().map(|e| view! {
+                <p role="alert" class="text-sm text-red-600 dark:text-red-400">{e}</p>
+            })}
+            <button type="button" class=COMMIT_CLASS
+                aria-disabled=move || busy.get().to_string()
+                on:click=move |_| submit()>
+                <span class="material-symbols-outlined" style="font-size: 16px;" aria-hidden="true">"add"</span>
+                "Create token"
+            </button>
+        </section>
+    }
+}
+
+/// The secret, once. Done waits for the "stored it" box.
+#[component]
+fn Reveal(secret: String, on_done: Callback<()>) -> impl IntoView {
+    let stored = RwSignal::new(false);
+    let copy = secret.clone();
+    view! {
+        <section class="space-y-3 rounded-lg border border-amber-300 dark:border-amber-800 p-4"
+            data-testid="token-reveal">
+            <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-200">"Your new token"</h2>
+            <p class="text-sm text-amber-800 dark:text-amber-300" role="alert">
+                "You won't be able to see this token again. Copy it now and keep it somewhere safe."
+            </p>
+            <div class="flex items-center gap-2">
+                <code class="flex-1 min-w-0 break-all font-mono text-xs bg-stone-100 dark:bg-stone-800 \
+                             rounded-lg px-3 py-2" data-testid="token-secret">{secret}</code>
+                <button type="button" class=QUIET_CLASS on:click=move |_| {
+                    copy_to_clipboard(&copy);
+                    push_toast(ToastLevel::Success, "Copied.");
+                }>"Copy"</button>
+            </div>
+            <label class="flex items-center gap-2 text-sm">
+                <input type="checkbox" prop:checked=move || stored.get()
+                    on:change=move |ev| stored.set(event_target_checked(&ev)) />
+                "I've stored this token in a safe place"
+            </label>
+            <button type="button" class=COMMIT_CLASS
+                aria-disabled=move || (!stored.get()).to_string()
+                on:click=move |_| if stored.get_untracked() { on_done.run(()) }>
+                <span class="material-symbols-outlined" style="font-size: 16px;" aria-hidden="true">"check"</span>
+                "Done"
+            </button>
+        </section>
+    }
+}
+
+fn status_chip(s: TokenStatus) -> impl IntoView {
+    let (words, class) = match s {
+        TokenStatus::Active => (
+            "Active",
+            "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+        ),
+        TokenStatus::Expired => (
+            "Expired",
+            "bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-400",
+        ),
+        TokenStatus::Revoked => (
+            "Revoked",
+            "bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-400",
+        ),
+    };
+    view! {
+        <span class=format!("px-2 py-0.5 rounded-full text-xs font-medium {class}") data-testid="token-status">{words}</span>
+    }
+}
+
+#[component]
+fn TokenList(list: Vec<TokenSummary>, on_changed: Callback<()>) -> impl IntoView {
+    if list.is_empty() {
+        return view! {
+            <p class="text-sm text-stone-500 dark:text-stone-400" data-testid="no-tokens">
+                "You have no tokens. Make one above when a script or an assistant needs to read Trove."
+            </p>
+        }
+        .into_any();
+    }
+    let any_active = list.iter().any(|t| t.status == TokenStatus::Active);
+    let confirm_all = RwSignal::new(false);
+    view! {
+        <section class="space-y-2">
+            <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-200">"Your tokens"</h2>
+            {(!any_active).then(|| view! {
+                <p class="text-xs text-stone-500 dark:text-stone-400">
+                    "None of your tokens is active: every one below is revoked or expired."
+                </p>
+            })}
+            <ul class="divide-y divide-stone-100 dark:divide-stone-800 rounded-lg border border-stone-200 dark:border-stone-800">
+                {list.into_iter().map(|t| view! { <TokenRow token=t on_changed=on_changed /> }).collect_view()}
+            </ul>
+        </section>
+        {any_active.then(|| view! {
+            <section class="space-y-2 rounded-lg border border-red-200 dark:border-red-900 p-4" data-testid="token-danger">
+                <h2 class="text-sm font-semibold text-red-700 dark:text-red-400">"Danger zone"</h2>
+                <p class="text-xs text-stone-500 dark:text-stone-400">
+                    "If a token may have leaked, revoke them all. Anything using them stops at once."
+                </p>
+                {move || if confirm_all.get() {
+                    view! {
+                        <InlineConfirm
+                            question="Revoke every active token? This can't be undone.".to_string()
+                            commit="Revoke all"
+                            on_confirm=Callback::new(move |()| {
+                                confirm_all.set(false);
+                                wasm_bindgen_futures::spawn_local(async move {
+                                    match api::revoke_all_tokens().await {
+                                        Ok(r) => push_toast(ToastLevel::Success, format!("Revoked {} tokens.", r.revoked)),
+                                        Err(e) => push_toast(ToastLevel::Error, format!("Couldn't revoke them: {e}")),
+                                    }
+                                    on_changed.run(());
+                                });
+                            })
+                            on_cancel=Callback::new(move |()| confirm_all.set(false))
+                        />
+                    }.into_any()
+                } else {
+                    view! {
+                        <button type="button" class=DANGER_CLASS on:click=move |_| confirm_all.set(true)>
+                            "Revoke all tokens"
+                        </button>
+                    }.into_any()
+                }}
+            </section>
+        })}
+    }
+    .into_any()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    No,
+    Revoke,
+    Delete,
+}
+
+#[component]
+fn TokenRow(token: TokenSummary, on_changed: Callback<()>) -> impl IntoView {
+    let now = Timestamp::now();
+    let asking = RwSignal::new(Asking::No);
+    let id = token.id;
+    let name = token.name.clone();
+    let soon = token.status == TokenStatus::Active && expires_soon(token.expires_at, now);
+    let expiry_class = if soon {
+        "text-amber-700 dark:text-amber-400 font-medium"
+    } else {
+        ""
+    };
+    let last_used = match (&token.last_used_at, &token.last_used_route) {
+        (Some(at), route) => format!(
+            "Last used {}{}{}",
+            format_timestamp(at),
+            route
+                .as_deref()
+                .map(|r| format!(" \u{b7} {r}"))
+                .unwrap_or_default(),
+            token
+                .last_used_status
+                .map(|s| format!(" \u{b7} {s}"))
+                .unwrap_or_default(),
+        ),
+        (None, _) => "Never used".to_string(),
+    };
+    let ended = token
+        .revoked_at
+        .map(|at| format!("Revoked {}", format_timestamp(&at)));
+    let status = token.status;
+    let act = move |what: Asking| {
+        asking.set(Asking::No);
+        wasm_bindgen_futures::spawn_local(async move {
+            let done = match what {
+                Asking::Revoke => api::revoke_token(id).await.map(|_| "Revoked."),
+                Asking::Delete => api::delete_token(id).await.map(|()| "Deleted."),
+                Asking::No => return,
+            };
+            match done {
+                Ok(words) => push_toast(ToastLevel::Success, words),
+                Err(e) => push_toast(ToastLevel::Error, format!("That didn't work: {e}")),
+            }
+            on_changed.run(());
+        });
+    };
+    view! {
+        <li class="p-3 space-y-1 text-sm" data-testid="token-row" data-token-id=id.to_string()>
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="font-medium text-stone-800 dark:text-stone-100">{token.name.clone()}</span>
+                <code class="font-mono text-xs text-stone-500" data-testid="token-prefix">{token.prefix.clone()}</code>
+                {status_chip(status)}
+                {token.scopes.iter().map(|s| view! {
+                    <span class="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 font-mono text-xs">{s.as_str()}</span>
+                }).collect_view()}
+            </div>
+            {token.note.clone().map(|n| view! {
+                <p class="text-xs text-stone-600 dark:text-stone-300 whitespace-pre-wrap">{n}</p>
+            })}
+            <p class="text-xs text-stone-500 dark:text-stone-400">
+                {format!("Created {} \u{b7} ", format_timestamp(&token.created_at))}
+                <span class=expiry_class data-testid="token-expiry">
+                    {format!("Expires {} ({})", format_timestamp(&token.expires_at), expiry_hint(token.expires_at, now))}
+                </span>
+            </p>
+            <p class="text-xs text-stone-500 dark:text-stone-400" data-testid="token-last-used">{last_used}</p>
+            {ended.map(|e| view! { <p class="text-xs text-stone-500 dark:text-stone-400">{e}</p> })}
+            <div class="pt-1">
+                {move || match asking.get() {
+                    Asking::Revoke => view! {
+                        <InlineConfirm
+                            question=format!("Anything using \u{201c}{name}\u{201d} loses access at once. This can't be undone.")
+                            commit="Revoke"
+                            on_confirm=Callback::new(move |()| act(Asking::Revoke))
+                            on_cancel=Callback::new(move |()| asking.set(Asking::No))
+                        />
+                    }.into_any(),
+                    Asking::Delete => view! {
+                        <InlineConfirm
+                            question="Delete this token's record? It leaves the list for good.".to_string()
+                            commit="Delete record"
+                            on_confirm=Callback::new(move |()| act(Asking::Delete))
+                            on_cancel=Callback::new(move |()| asking.set(Asking::No))
+                        />
+                    }.into_any(),
+                    Asking::No if status == TokenStatus::Active => view! {
+                        <button type="button" class=DANGER_CLASS on:click=move |_| asking.set(Asking::Revoke)>"Revoke"</button>
+                    }.into_any(),
+                    Asking::No => view! {
+                        <button type="button" class=QUIET_CLASS on:click=move |_| asking.set(Asking::Delete)>"Delete record"</button>
+                    }.into_any(),
+                }}
+            </div>
+        </li>
+    }
+}

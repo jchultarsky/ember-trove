@@ -2551,6 +2551,192 @@ impl crate::repo::usage::UsageRepo for StubUsageRepo {
     }
 }
 
+/// One stored token of the stub: its auth row, its hash and its summary.
+type StubToken = (
+    crate::repo::api_token::TokenAuth,
+    [u8; 32],
+    common::api_token::TokenSummary,
+);
+
+/// In-memory tokens: what the token routes and the auth path need.
+#[derive(Default, Clone)]
+struct StubTokenRepo {
+    rows: Arc<std::sync::Mutex<Vec<StubToken>>>,
+    touched: Arc<std::sync::Mutex<Vec<(Uuid, String, i32)>>>,
+}
+
+impl StubTokenRepo {
+    /// Add a token for `owner` with `secret`, expiring at `expires_at`.
+    fn add(&self, owner: &str, secret: &str, expires_at: Timestamp, revoked: bool) -> Uuid {
+        use common::api_token::{Scope, TokenStatus, TokenSummary};
+        let id = Uuid::new_v4();
+        let now = Timestamp::now();
+        let revoked_at = revoked.then_some(now);
+        self.rows.lock().unwrap().push((
+            crate::repo::api_token::TokenAuth {
+                id,
+                owner_id: owner.into(),
+                scopes: vec![Scope::NodesRead],
+                expires_at,
+                revoked_at,
+            },
+            crate::auth::api_token::hash(secret),
+            TokenSummary {
+                id,
+                name: "stub".into(),
+                note: None,
+                prefix: common::api_token::display_prefix(secret),
+                scopes: vec![Scope::NodesRead],
+                status: TokenStatus::Active,
+                created_at: now,
+                expires_at,
+                revoked_at,
+                last_used_at: None,
+                last_used_route: None,
+                last_used_status: None,
+            },
+        ));
+        id
+    }
+}
+
+#[async_trait]
+impl crate::repo::api_token::ApiTokenRepo for StubTokenRepo {
+    async fn create(
+        &self,
+        owner: &str,
+        id: Uuid,
+        new: &common::api_token::NewToken,
+        prefix: &str,
+        hash: &[u8; 32],
+    ) -> Result<common::api_token::TokenSummary, EmberTroveError> {
+        let now = Timestamp::now();
+        let expires_at = now + common::when::Duration::days(i64::from(new.days));
+        let summary = common::api_token::TokenSummary {
+            id,
+            name: new.name.clone(),
+            note: new.note.clone(),
+            prefix: prefix.into(),
+            scopes: new.scopes.clone(),
+            status: common::api_token::TokenStatus::Active,
+            created_at: now,
+            expires_at,
+            revoked_at: None,
+            last_used_at: None,
+            last_used_route: None,
+            last_used_status: None,
+        };
+        self.rows.lock().unwrap().push((
+            crate::repo::api_token::TokenAuth {
+                id,
+                owner_id: owner.into(),
+                scopes: new.scopes.clone(),
+                expires_at,
+                revoked_at: None,
+            },
+            *hash,
+            summary.clone(),
+        ));
+        Ok(summary)
+    }
+    async fn list(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<common::api_token::TokenSummary>, EmberTroveError> {
+        Ok(self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.0.owner_id == owner)
+            .map(|r| r.2.clone())
+            .collect())
+    }
+    async fn get(
+        &self,
+        owner: &str,
+        id: Uuid,
+    ) -> Result<Option<common::api_token::TokenSummary>, EmberTroveError> {
+        Ok(self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|r| r.0.owner_id == owner && r.0.id == id)
+            .map(|r| r.2.clone()))
+    }
+    async fn revoke(
+        &self,
+        owner: &str,
+        id: Uuid,
+    ) -> Result<Option<common::api_token::TokenSummary>, EmberTroveError> {
+        let mut rows = self.rows.lock().unwrap();
+        Ok(rows
+            .iter_mut()
+            .find(|r| r.0.owner_id == owner && r.0.id == id)
+            .map(|r| {
+                let now = Timestamp::now();
+                r.0.revoked_at.get_or_insert(now);
+                r.2.revoked_at = r.0.revoked_at;
+                r.2.status = common::api_token::TokenStatus::Revoked;
+                r.2.clone()
+            }))
+    }
+    async fn revoke_all(&self, owner: &str) -> Result<u64, EmberTroveError> {
+        let mut n = 0;
+        for r in self
+            .rows
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .filter(|r| r.0.owner_id == owner && r.0.revoked_at.is_none())
+        {
+            r.0.revoked_at = Some(Timestamp::now());
+            r.2.status = common::api_token::TokenStatus::Revoked;
+            n += 1;
+        }
+        Ok(n)
+    }
+    async fn delete(
+        &self,
+        owner: &str,
+        id: Uuid,
+    ) -> Result<crate::repo::api_token::Deleted, EmberTroveError> {
+        use crate::repo::api_token::Deleted;
+        let mut rows = self.rows.lock().unwrap();
+        let Some(i) = rows
+            .iter()
+            .position(|r| r.0.owner_id == owner && r.0.id == id)
+        else {
+            return Ok(Deleted::Missing);
+        };
+        if rows[i].0.revoked_at.is_none() && rows[i].0.expires_at > Timestamp::now() {
+            return Ok(Deleted::StillActive);
+        }
+        rows.remove(i);
+        Ok(Deleted::Yes)
+    }
+    async fn authenticate(
+        &self,
+        hash: &[u8; 32],
+    ) -> Result<Option<crate::repo::api_token::TokenAuth>, EmberTroveError> {
+        Ok(self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|r| &r.1 == hash)
+            .map(|r| r.0.clone()))
+    }
+    async fn touch(&self, id: Uuid, route: &str, status: i32) -> Result<(), EmberTroveError> {
+        self.touched
+            .lock()
+            .unwrap()
+            .push((id, route.into(), status));
+        Ok(())
+    }
+}
+
 struct StubEditorPrefRepo;
 #[async_trait]
 impl crate::repo::editor_pref::EditorPrefRepo for StubEditorPrefRepo {
@@ -2638,6 +2824,7 @@ fn test_state() -> AppState {
         webhooks: Arc::new(StubWebhookRepo),
         editor_prefs: Arc::new(StubEditorPrefRepo),
         usage: Arc::new(StubUsageRepo::default()),
+        api_tokens: Arc::new(StubTokenRepo::default()),
         accounts: Arc::new(StubAccountRepo::default()),
         suspended: crate::auth::suspended::SuspendedSet::default(),
         demoted: crate::auth::demoted::DemotedSet::default(),
@@ -12341,4 +12528,272 @@ async fn only_an_admin_reads_the_usage_report() {
     assert_eq!(status, StatusCode::OK);
     let report: common::usage::UsageReport = serde_json::from_str(&body).unwrap();
     assert_eq!(report.days, common::usage::KEPT_DAYS);
+}
+
+// ── Personal API tokens (#412) ───────────────────────────────────────────────
+
+const TOKEN_A: &str = "et_pat_00000000000000000000000000000000000000000000000000000000000000aa";
+
+/// The full router with one token store, and a call made with `bearer`.
+async fn token_call(
+    repo: &StubTokenRepo,
+    method: &str,
+    uri: &str,
+    bearer: &str,
+) -> (StatusCode, String) {
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo.clone());
+    token_call_on(state, method, uri, bearer).await
+}
+
+async fn token_call_on(
+    state: AppState,
+    method: &str,
+    uri: &str,
+    bearer: &str,
+) -> (StatusCode, String) {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("x-forwarded-for", "127.0.0.1")
+        .header("authorization", format!("Bearer {bearer}"))
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    let resp = build_router(state).unwrap().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8_lossy(&bytes).to_string())
+}
+
+fn a_day_from_now() -> Timestamp {
+    Timestamp::now() + common::when::Duration::days(1)
+}
+
+#[tokio::test]
+async fn a_token_reaches_the_routes_of_its_scope_and_is_seen_using_them() {
+    let repo = StubTokenRepo::default();
+    let id = repo.add("token-owner", TOKEN_A, a_day_from_now(), false);
+    let node = Uuid::new_v4();
+    for (m, uri) in [
+        ("GET", format!("/nodes/{node}")),
+        ("GET", "/nodes".to_string()),
+        ("GET", format!("/nodes/{node}/notes")),
+        ("GET", format!("/nodes/{node}/tasks")),
+        ("GET", format!("/nodes/{node}/edges")),
+        ("POST", "/search".to_string()),
+        ("GET", "/graph".to_string()),
+    ] {
+        let (status, body) = token_call(&repo, m, &uri, TOKEN_A).await;
+        // Past the gate: whatever the route itself answers (its own rights
+        // check may still refuse), it is not the token's refusal.
+        assert!(
+            status != StatusCode::UNAUTHORIZED && !body.contains("token's scopes"),
+            "{m} {uri} must be open to the token (got {status}: {body})"
+        );
+    }
+    let touched = repo.touched.lock().unwrap().clone();
+    assert!(touched.iter().all(|(t, _, _)| *t == id));
+    assert!(
+        touched
+            .iter()
+            .any(|(_, route, _)| route == "GET /nodes/{id}")
+    );
+}
+
+#[tokio::test]
+async fn a_token_is_refused_everywhere_its_scopes_do_not_name() {
+    let repo = StubTokenRepo::default();
+    repo.add(ADMIN_SUB_FOR_TOKENS, TOKEN_A, a_day_from_now(), false);
+    let id = Uuid::new_v4();
+    for (m, uri) in [
+        ("PUT", format!("/nodes/{id}")),
+        ("DELETE", format!("/nodes/{id}")),
+        ("POST", "/nodes".to_string()),
+        ("POST", format!("/nodes/{id}/notes")),
+        ("GET", "/export".to_string()),
+        ("GET", format!("/nodes/{id}/export")),
+        ("GET", "/people".to_string()),
+        ("GET", "/companies".to_string()),
+        ("GET", "/events?from=2026-01-01&to=2026-01-31".to_string()),
+        ("GET", format!("/attachments/{id}/download")),
+        ("GET", "/webhooks".to_string()),
+        ("GET", format!("/nodes/{id}/permissions")),
+        ("GET", "/admin/users".to_string()),
+        ("GET", "/admin/usage".to_string()),
+        ("GET", "/metrics".to_string()),
+        ("GET", "/auth/me".to_string()),
+        ("GET", "/tokens".to_string()),
+        ("POST", "/tokens".to_string()),
+        ("POST", "/tokens/revoke-all".to_string()),
+        ("POST", "/usage".to_string()),
+    ] {
+        let (status, _) = token_call(&repo, m, &uri, TOKEN_A).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{m} {uri} must be closed to a token"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_bad_token_is_a_401_that_says_why_and_never_falls_back() {
+    let repo = StubTokenRepo::default();
+    let expired = "et_pat_00000000000000000000000000000000000000000000000000000000000000bb";
+    let revoked = "et_pat_00000000000000000000000000000000000000000000000000000000000000cc";
+    repo.add(
+        "o",
+        expired,
+        Timestamp::now() - common::when::Duration::days(1),
+        false,
+    );
+    repo.add("o", revoked, a_day_from_now(), true);
+    for (value, code) in [
+        ("et_pat_short", "token_invalid"),
+        (
+            "et_pat_00000000000000000000000000000000000000000000000000000000000000dd",
+            "token_invalid",
+        ),
+        (expired, "token_expired"),
+        (revoked, "token_revoked"),
+    ] {
+        // With no OIDC configured, a fallback to the session would be a 500.
+        let (status, body) = token_call(&repo, "GET", "/nodes", value).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{value}");
+        assert!(body.contains(code), "{value}: {body}");
+        assert!(!body.contains(value), "the answer never repeats the secret");
+    }
+}
+
+/// The admin's subject, for a token: what matters is the claims it gets.
+const ADMIN_SUB_FOR_TOKENS: &str = "f1eb2590-0091-70e4-d9b3-24e4a23d24d1";
+
+fn token_routes_app(repo: &StubTokenRepo, claims: common::auth::AuthClaims) -> Router {
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo.clone());
+    Router::new()
+        .nest("/tokens", crate::routes::api_tokens::router())
+        .layer(axum::Extension(claims))
+        .with_state(state)
+}
+
+#[tokio::test]
+async fn a_token_is_made_and_its_secret_answered_once() {
+    let repo = StubTokenRepo::default();
+    let app = token_routes_app(&repo, fake_claims());
+    let (status, body) = admin_call(
+        &app,
+        "POST",
+        "/tokens",
+        r#"{"name":" Assistant ","scopes":["nodes:read"],"days":30}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let made: common::api_token::CreatedToken = serde_json::from_str(&body).unwrap();
+    assert!(common::api_token::well_formed(&made.secret));
+    assert_eq!(made.token.name, "Assistant");
+    assert!(
+        made.secret
+            .starts_with(made.token.prefix.trim_end_matches('\u{2026}'))
+    );
+    // Stored: the hash of the secret, never the secret.
+    assert_eq!(
+        repo.rows.lock().unwrap()[0].1,
+        crate::auth::api_token::hash(&made.secret)
+    );
+    let (_, list) = admin_call(&app, "GET", "/tokens", "").await;
+    assert!(
+        !list.contains(&made.secret[7..]),
+        "the list never holds the secret"
+    );
+    let (_, one) = admin_call(&app, "GET", &format!("/tokens/{}", made.token.id), "").await;
+    assert!(!one.contains(&made.secret[7..]));
+
+    for bad in [
+        r#"{"name":"x","scopes":["nodes:read"],"days":365}"#,
+        r#"{"name":"","scopes":["nodes:read"],"days":30}"#,
+        r#"{"name":"x","scopes":[],"days":30}"#,
+    ] {
+        let (status, _) = admin_call(&app, "POST", "/tokens", bad).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    let (status, _) = admin_call(
+        &app,
+        "POST",
+        "/tokens",
+        r#"{"name":"x","scopes":["nodes:delete"],"days":30}"#,
+    )
+    .await;
+    assert!(status.is_client_error(), "an unknown scope is refused");
+}
+
+#[tokio::test]
+async fn tokens_are_their_owners_alone_and_deleted_only_once_revoked() {
+    let repo = StubTokenRepo::default();
+    let mine = repo.add(&fake_claims().sub, TOKEN_A, a_day_from_now(), false);
+    let theirs = repo.add(
+        "someone-else",
+        "et_pat_00000000000000000000000000000000000000000000000000000000000000ee",
+        a_day_from_now(),
+        false,
+    );
+    let app = token_routes_app(&repo, fake_claims());
+    let admin = token_routes_app(&repo, admin_claims());
+    for app in [&app, &admin] {
+        for (m, uri) in [
+            ("GET", format!("/tokens/{theirs}")),
+            ("POST", format!("/tokens/{theirs}/revoke")),
+            ("DELETE", format!("/tokens/{theirs}")),
+        ] {
+            let (status, _) = admin_call(app, m, &uri, "").await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{m} {uri}: no admin bypass");
+        }
+    }
+    let (status, _) = admin_call(&app, "DELETE", &format!("/tokens/{mine}"), "").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "revoke first");
+    let (status, body) = admin_call(&app, "POST", &format!("/tokens/{mine}/revoke"), "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("\"revoked\""));
+    let (status, _) = admin_call(&app, "DELETE", &format!("/tokens/{mine}"), "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = admin_call(&admin, "POST", "/tokens/revoke-all", "").await;
+    assert!(
+        body.contains("\"revoked\":0"),
+        "the admin has none; theirs untouched: {body}"
+    );
+    assert!(
+        repo.rows
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| r.0.revoked_at.is_none())
+    );
+}
+
+#[tokio::test]
+async fn the_token_routes_refuse_a_call_made_with_a_token() {
+    let repo = StubTokenRepo::default();
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo.clone());
+    let app = Router::new()
+        .nest("/tokens", crate::routes::api_tokens::router())
+        .layer(axum::Extension(crate::auth::api_token::TokenCaller))
+        .layer(axum::Extension(fake_claims()))
+        .with_state(state);
+    for (m, uri) in [("GET", "/tokens"), ("POST", "/tokens/revoke-all")] {
+        let (status, _) = admin_call(&app, m, uri, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+}
+
+#[tokio::test]
+async fn a_suspended_accounts_tokens_stop_at_once() {
+    let repo = StubTokenRepo::default();
+    repo.add("held", TOKEN_A, a_day_from_now(), false);
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo.clone());
+    state.suspended.insert("held").await;
+    let (status, _) = token_call_on(state, "GET", "/nodes", TOKEN_A).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

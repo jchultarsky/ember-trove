@@ -6,6 +6,37 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.49.0] - 2026-12-06
+
+### Added
+
+- **Personal API tokens, read-only (#412).** On a new **API tokens**
+  page (sidebar, under your name) a person makes a token for a script
+  or an assistant: a name, an optional note, a scope and an expiry of
+  7, 30 (default) or 90 days. The secret is shown once, with Copy and an
+  "I've stored it" check before Done. The list shows each token's
+  prefix, status, expiry (marked when under a week is left) and last
+  call. Revoke asks first; a record can be deleted once revoked or
+  expired; **Revoke all tokens** stops every one at once. The one scope
+  so far, `nodes:read`, reads nodes, their links, notes, tasks and
+  History, search and the graph (migration 068).
+
+### Security
+
+- **What a token can't do.** A token acts as its owner **with no
+  role**: an admin's token is an ordinary account and sees what that
+  account owns or was given. It reaches only the routes its scope lists;
+  everything else is refused (403), routes added later included. The
+  export, people, companies, events, files, webhooks, permissions,
+  admin, backups and the token routes themselves stay closed. A bearer
+  value with the token prefix is checked as a token and nothing else (a
+  bad one is a 401 naming why: `token_invalid`, `token_expired`,
+  `token_revoked`), and goes through the same suspension check and rate
+  limit as a session. Only the SHA-256 of the 256-bit secret is stored;
+  the secret is in the create answer alone, never in a log, a backup or
+  the list. Tokens are deleted with their account. At most 10 active
+  per account.
+
 ## [3.48.0] - 2026-12-06
 
 ### Added

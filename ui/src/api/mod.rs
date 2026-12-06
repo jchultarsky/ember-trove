@@ -23,6 +23,7 @@ mod search;
 mod tags;
 mod tasks;
 mod templates;
+mod tokens;
 mod versions;
 mod webhooks;
 
@@ -387,5 +388,6 @@ pub use search::*;
 pub use tags::*;
 pub use tasks::*;
 pub use templates::*;
+pub use tokens::*;
 pub use versions::*;
 pub use webhooks::*;

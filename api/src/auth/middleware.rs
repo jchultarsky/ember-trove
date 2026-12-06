@@ -20,6 +20,16 @@ pub async fn require_auth(
     mut request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
+    // ── Personal API token (#412) ────────────────────────────────────────
+    // A bearer value with the token prefix takes this path and no other:
+    // it is checked here, before the e2e bypass and the session, and a
+    // refusal never falls back to the cookie.
+    if let Some(value) = bearer(&request)
+        && common::api_token::is_token(&value)
+    {
+        return super::api_token::authenticate(&state, &value, request, next).await;
+    }
+
     // ── E2E auth bypass ──────────────────────────────────────────────────
     // Compiled ONLY with the `e2e-bypass` cargo feature, which no release
     // artifact enables (deploy/Dockerfile.api builds without features), and
@@ -85,6 +95,13 @@ fn e2e_bypass_claims(header: Option<&str>, default_sub: &str) -> Result<AuthClai
         roles: vec![],
         exp: i64::MAX,
     })
+}
+
+/// The `Authorization: Bearer` value, if the header has one.
+fn bearer(request: &Request) -> Option<String> {
+    let value = request.headers().get("authorization")?.to_str().ok()?;
+    let token = value.strip_prefix("Bearer ")?.trim();
+    (!token.is_empty()).then(|| token.to_string())
 }
 
 /// Try to get the JWT from the session cookie first, then the Authorization header.
