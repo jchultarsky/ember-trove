@@ -6,6 +6,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A refused Brief save says what to send (#412).** A first Brief saved
+  with the node's version, which an assistant tried first, got "the brief
+  changed since you opened it", with no hint. A 412 now says which case it
+  is: there is no Brief now (send `expected_updated_at` as null, or leave
+  it out), there is one (send its `updated_at`), or it changed since it was
+  read (`common::brief::version_refusal`).
+
 ## [3.53.0] - 2026-12-06
 
 ### Added
