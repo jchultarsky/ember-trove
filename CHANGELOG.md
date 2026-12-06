@@ -6,6 +6,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **Hardening from the review of 3.43.0 to 3.47.0** (no high or medium
+  findings):
+  - Opening an account number no longer leaves a copy of it in the
+    clear in freed memory: the decrypt buffer is wiped when dropped.
+  - The key rotation writes a row only if its company and owner are
+    still the ones it was read and sealed for, as well as its bytes.
+
+### Fixed
+
+- **The dashboard's read of every project can't show one twice or skip
+  one edited mid-read**: it pages by title and keeps each project once.
+
 ## [3.47.0] - 2026-12-05
 
 ### Changed

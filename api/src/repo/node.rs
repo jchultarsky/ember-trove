@@ -33,16 +33,27 @@ pub const MAX_PAGES: u32 = 50;
 /// For a reader that wants the whole list (the project dashboard): asking
 /// for more than the cap got the first [`MAX_PER_PAGE`] rows and dropped
 /// the rest without a word.
-pub async fn every_page<T, F, Fut>(mut fetch: F) -> Result<Vec<T>, EmberTroveError>
+///
+/// Each page is its own statement, so a row that moves in the order
+/// between two of them can be read twice: each `key` is kept once, first
+/// as read. The caller pages in an order that edits don't move (by title,
+/// not by date) so that a row is rarely skipped (security review,
+/// 2026-12-05).
+pub async fn every_page<T, K, F, Fut>(
+    key: impl Fn(&T) -> K,
+    mut fetch: F,
+) -> Result<Vec<T>, EmberTroveError>
 where
+    K: Eq + std::hash::Hash,
     F: FnMut(u32, u32) -> Fut,
     Fut: std::future::Future<Output = Result<(Vec<T>, u64), EmberTroveError>>,
 {
     let mut all = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for page in 1..=MAX_PAGES {
         let (rows, total) = fetch(page, MAX_PER_PAGE).await?;
         let short = rows.len() < MAX_PER_PAGE as usize;
-        all.extend(rows);
+        all.extend(rows.into_iter().filter(|row| seen.insert(key(row))));
         if short || all.len() as u64 >= total {
             break;
         }
@@ -2164,7 +2175,9 @@ mod every_page_tests {
     #[tokio::test]
     async fn every_row_is_read_past_one_page() {
         for n in [0, 1, 199, 200, 201, 450, 600] {
-            let all = every_page(|page, per| listed(n, page, per)).await.unwrap();
+            let all = every_page(|&r| r, |page, per| listed(n, page, per))
+                .await
+                .unwrap();
             assert_eq!(all, (0..n).collect::<Vec<_>>(), "{n} rows");
         }
     }
@@ -2174,17 +2187,20 @@ mod every_page_tests {
         // A row deleted between the count and the read: no endless loop,
         // and no page asked for past the short one.
         let mut asked = Vec::new();
-        let all = every_page(|page, _| {
-            asked.push(page);
-            async move {
-                let rows: Vec<u32> = if page == 1 {
-                    (0..200).collect()
-                } else {
-                    (200..250).collect()
-                };
-                Ok((rows, 300))
-            }
-        })
+        let all = every_page(
+            |&r| r,
+            |page, _| {
+                asked.push(page);
+                async move {
+                    let rows: Vec<u32> = if page == 1 {
+                        (0..200).collect()
+                    } else {
+                        (200..250).collect()
+                    };
+                    Ok((rows, 300))
+                }
+            },
+        )
         .await
         .unwrap();
         assert_eq!(all.len(), 250);
@@ -2194,10 +2210,18 @@ mod every_page_tests {
     #[tokio::test]
     async fn it_never_asks_past_the_page_limit() {
         let mut asked = 0;
-        let all = every_page(|_, per| {
-            asked += 1;
-            async move { Ok(((0..per).collect::<Vec<u32>>(), u64::MAX)) }
-        })
+        let all = every_page(
+            |&r| r,
+            |page, per| {
+                asked += 1;
+                async move {
+                    Ok((
+                        ((page - 1) * per..page * per).collect::<Vec<u32>>(),
+                        u64::MAX,
+                    ))
+                }
+            },
+        )
         .await
         .unwrap();
         assert_eq!(asked, MAX_PAGES);
@@ -2205,9 +2229,31 @@ mod every_page_tests {
     }
 
     #[tokio::test]
+    async fn a_row_read_on_two_pages_is_kept_once() {
+        // Row 199 moved down between the reads: page 2 starts with it.
+        let all = every_page(
+            |&r| r,
+            |page, _| async move {
+                let rows: Vec<u32> = if page == 1 {
+                    (0..200).collect()
+                } else {
+                    (199..230).collect()
+                };
+                Ok((rows, 230))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(all, (0..230).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
     async fn an_error_is_passed_on() {
-        let out: Result<Vec<u32>, _> =
-            every_page(|_, _| async { Err(EmberTroveError::Internal("down".into())) }).await;
+        let out: Result<Vec<u32>, _> = every_page(
+            |&r: &u32| r,
+            |_, _| async { Err(EmberTroveError::Internal("down".into())) },
+        )
+        .await;
         assert!(out.is_err());
     }
 }

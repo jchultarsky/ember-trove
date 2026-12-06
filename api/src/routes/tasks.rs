@@ -632,19 +632,24 @@ async fn project_dashboard(
         page: None,
         per_page: None,
         include_archived: false,
-        sort: Default::default(),
+        // By title, which an edit doesn't move between two pages' reads
+        // (the newest-first order did). The cards are sorted below anyway.
+        sort: common::node::NodeSort::TitleAsc,
     };
     // Every page: one page holds at most `MAX_PER_PAGE`, and a dashboard
     // that asked for more lost the rest without a word.
-    let projects = crate::repo::node::every_page(|page, per_page| {
-        let params = NodeListParams {
-            page: Some(page),
-            per_page: Some(per_page),
-            ..params.clone()
-        };
-        let nodes = state.nodes.clone();
-        async move { nodes.list(params).await }
-    })
+    let projects = crate::repo::node::every_page(
+        |n: &common::node::Node| n.id,
+        |page, per_page| {
+            let params = NodeListParams {
+                page: Some(page),
+                per_page: Some(per_page),
+                ..params.clone()
+            };
+            let nodes = state.nodes.clone();
+            async move { nodes.list(params).await }
+        },
+    )
     .await?;
     let mut entries = dashboard_entries(&state, &claims, projects, reader.today).await?;
 

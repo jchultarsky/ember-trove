@@ -691,8 +691,11 @@ cargo check && cargo clippy -- -D warnings
     opened and sealed again **for the same place**
     (`routes::companies::account_place`, shared so the two can't
     differ), the plain number in a `Zeroizing` buffer. `reseal` writes
-    only where the row still holds the bytes read (an edit meanwhile
-    wins) and leaves `updated_at`. Bytes that don't open are kept,
+    only where the row is still as read: the bytes, the key **and the
+    place** (company and owner, the associated data the new bytes were
+    sealed for; review of 2026-12-05). An edit or a restore meanwhile
+    wins. It leaves `updated_at`. `DataKey::open` decrypts into a
+    `Zeroizing` buffer and checks UTF-8 in place: no unwiped copy. Bytes that don't open are kept,
     counted, and fail the run. `data-key status` counts rows by key.
   - Its three repo reads cross accounts (`count_by_key`,
     `sealed_under`, `reseal`): keep them out of every route.
@@ -1113,7 +1116,10 @@ cargo check && cargo clippy -- -D warnings
 - **A reader that wants a whole node list reads every page**
   (`repo::node::every_page`, 2026-12-05): `list` holds at most
   `MAX_PER_PAGE` (200) a page, whatever is asked, and the dashboard's
-  500 lost everything past 200 without a word.
+  500 lost everything past 200 without a word. Pages are separate
+  statements, so it keeps each id once, and the dashboard pages by
+  title, which an edit doesn't move (newest-first could skip a project
+  edited mid-read; review of 2026-12-05).
 - **The dashboard shows what is not closed**: active and parked. It asks
   the node list with `exclude_closed`, whose SQL (`not_closed`) is built
   from `ProjectState::is_terminal`, and runs in SQL so closed projects

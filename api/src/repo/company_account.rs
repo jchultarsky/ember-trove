@@ -270,19 +270,24 @@ pub(crate) async fn sealed_under(
 /// Whether the row was written.
 pub(crate) async fn reseal(
     pool: &PgPool,
-    id: CompanyAccountId,
-    old: &Sealed,
+    old: &StoredNumber,
     new: &Sealed,
 ) -> Result<bool, EmberTroveError> {
+    // The row as read, place included: `new` was sealed for this company
+    // and owner (the associated data), so a row whose place changed since
+    // (a restore in between) is left alone, as a changed number is.
     let done = sqlx::query(
         "UPDATE company_accounts SET number = $4, key_fingerprint = $5 \
-         WHERE id = $1 AND key_fingerprint = $2 AND number = $3",
+         WHERE id = $1 AND key_fingerprint = $2 AND number = $3 \
+           AND company_id = $6 AND owner_id = $7",
     )
-    .bind(id.0)
-    .bind(old.key_fingerprint)
-    .bind(old.bytes.as_slice())
+    .bind(old.id.0)
+    .bind(old.sealed.key_fingerprint)
+    .bind(old.sealed.bytes.as_slice())
     .bind(new.bytes.as_slice())
     .bind(new.key_fingerprint)
+    .bind(old.company_id.0)
+    .bind(&old.owner_id)
     .execute(pool)
     .await
     .map_err(internal("re-encrypt an account number"))?;
