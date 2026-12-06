@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.50.0] - 2026-12-06
+
 ### Added
 
 - **API tokens may add notes (#412, stage 2).** A new scope,
