@@ -944,6 +944,73 @@ async fn search_title_highlight_is_the_full_title(pool: PgPool) {
     assert!(search_one(&pool, "owner-b", "Sam").await.is_empty());
 }
 
+/// #420: the last word typed is the start of a word, so a node is found
+/// before its word is finished, and a partial last word no longer empties
+/// a query whose other words match.
+#[sqlx::test(migrations = "../migrations")]
+async fn search_finds_a_word_while_it_is_typed(pool: PgPool) {
+    let nodes = PgNodeRepo::new(pool.clone());
+    let host = nodes
+        .create(
+            "owner-a",
+            CreateNodeRequest {
+                body: Some("the nebulaorbit report for the quarter".to_string()),
+                ..node_req("Kickoff with Analytical Engines")
+            },
+        )
+        .await
+        .expect("node");
+    own(&pool, host.id, "owner-a").await;
+    PgTaskRepo::new(pool.clone())
+        .create(
+            host.id,
+            "owner-a",
+            CreateTaskRequest {
+                node_id: Some(host.id),
+                ..task_req("Reconcile the vendor invoices")
+            },
+        )
+        .await
+        .expect("task");
+    let titles = |hits: Vec<common::search::SearchResult>| {
+        hits.into_iter().map(|r| r.title).collect::<Vec<_>>()
+    };
+    let want = vec!["Kickoff with Analytical Engines".to_string()];
+    // Every prefix of a title word from two letters on, including those
+    // longer than the word's stem ("analyti" against "analyt").
+    let word = "analytical";
+    for n in 2..=word.len() {
+        let q = &word[..n];
+        assert_eq!(titles(search_one(&pool, "owner-a", q).await), want, "{q}");
+    }
+    for q in [
+        "kickoff analy",   // finished words, then a partial one
+        "kickoff analyti", // past the stem, after another word
+        "nebulao",         // a word of the body
+        "quarter nebul",
+        "Engines", // complete words and their inflections, as before
+        "engine",
+        "analytics",
+        "reconc", // a task's title
+        "\"analytical engines\"",
+    ] {
+        assert_eq!(titles(search_one(&pool, "owner-a", q).await), want, "{q}");
+    }
+    // Every word must still match.
+    for q in ["kickoff zzyzx", "zzyzx analy", "kickoff -analytical"] {
+        assert!(search_one(&pool, "owner-a", q).await.is_empty(), "{q}");
+    }
+    // A prefix match is marked in the title.
+    let hit = search_one(&pool, "owner-a", "kick").await;
+    let hl = hit[0]
+        .highlighted_title
+        .as_deref()
+        .expect("highlighted title");
+    assert!(common::search::has_mark(hl), "{hl}");
+    // Owner-scoped as before.
+    assert!(search_one(&pool, "owner-b", "analy").await.is_empty());
+}
+
 // ── Task fixtures ────────────────────────────────────────────────────────────
 
 fn status_req(status: TaskStatus) -> UpdateTaskRequest {

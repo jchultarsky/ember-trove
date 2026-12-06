@@ -1375,6 +1375,24 @@ cargo check && cargo clippy -- -D warnings
   crontab, so a failure is a red run and an email (the old `backup.sh`
   cron failed silently for seven months).
 
+## Full-text search reads the last word as a prefix (#420)
+
+- `common::search::typeahead` is the one reading of a query: `head`
+  (everything but the last word, to `websearch_to_tsquery`) and `prefix`
+  (the last word, only when it is letters and digits and not inside a
+  phrase, negated, `or` or after `or`). `repo/search.rs` builds the SQL
+  from placeholders with `ts_query` and `with_title_words`; the prefix is
+  bound, and `to_tsquery` sees nothing but letters, digits and `:*`.
+- The prefix is matched stemmed **and** as typed (`simple`), and the node
+  and task branches add the title's own words (`to_tsvector('simple',
+  title)`) while a prefix is set: a prefix past a word's stem ("analyti"
+  against "analyt") finds a title. Bodies and notes are not given their
+  words as typed (no index; measured 2026-12-06: 36 ms against 5 ms on
+  20,000 nodes for titles alone).
+- Never build an empty tsquery (`''::tsquery`, `websearch_to_tsquery` of
+  ''): it is a Postgres notice that quotes its input. `ts_query` leaves an
+  empty head out.
+
 ## "Visible to" in SQL (#281, 3.2)
 
 - Two spellings only, both in `repo/mod.rs`:

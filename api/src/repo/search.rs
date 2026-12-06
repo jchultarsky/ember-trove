@@ -71,6 +71,36 @@ impl SearchRow {
     }
 }
 
+/// The tsquery of a full-text search (#420), from the placeholders of
+/// [`common::search::typeahead`]'s two parts: `head` read by
+/// `websearch_to_tsquery`, and `prefix` (NULL when the last word is not a
+/// plain word) as the start of a word, both stemmed and as typed. The
+/// stemmed one keeps inflections ("companie" finds "companies"); the one
+/// as typed finds a word whose stem is shorter than what was typed, with
+/// [`with_title_words`]. An empty head is left out rather than read: an
+/// empty tsquery is a Postgres notice.
+fn ts_query(head: &str, prefix: &str) -> String {
+    let start = format!(
+        "(to_tsquery('english', {prefix} || ':*') || to_tsquery('simple', {prefix} || ':*'))"
+    );
+    format!(
+        "(CASE WHEN {prefix}::text IS NULL THEN websearch_to_tsquery('english', {head}) \
+         WHEN {head} = '' THEN {start} \
+         ELSE websearch_to_tsquery('english', {head}) && {start} END)"
+    )
+}
+
+/// The words a text is matched on: its stemmed vector, and while the last
+/// word is a prefix, its title's words as typed too. A prefix past a
+/// word's stem ("analyti" against "analyt") still finds a title then; in a
+/// body it finds the word once it is complete.
+fn with_title_words(vector: &str, title: &str, prefix: &str) -> String {
+    format!(
+        "(CASE WHEN {prefix}::text IS NULL THEN {vector} \
+         ELSE {vector} || to_tsvector('simple', {title}) END)"
+    )
+}
+
 /// Count-only row for the total-count subquery.
 #[derive(sqlx::FromRow)]
 struct CountRow {
@@ -328,6 +358,7 @@ impl PgSearchRepo {
     ) -> Result<SearchResponse, EmberTroveError> {
         let type_filter = node_type.as_ref().map(|v| v.as_str());
         let status_filter = status.as_ref().map(|v| v.as_str());
+        let typed = common::search::typeahead(q);
 
         // Rank-only candidates → one best source per node → order + page
         // (COUNT(*) OVER for the total) → ts_headline for the returned page
@@ -359,30 +390,30 @@ impl PgSearchRepo {
                     -- normalization=1: divide by log(unique words) so long bodies
                     -- don't unfairly outrank short, well-titled nodes.
                     SELECT n.id,
-                           ts_rank_cd(n.search_vec, websearch_to_tsquery('english', $1), 1) AS rank,
+                           ts_rank_cd({node_words}, {tq}, 1) AS rank,
                            'node'::text AS match_source,
                            NULL::uuid AS src_id
                     FROM nodes n
                     WHERE n.id IN (SELECT id FROM valid_nodes)
-                      AND n.search_vec @@ websearch_to_tsquery('english', $1)
+                      AND {node_words} @@ {tq}
 
                     UNION ALL
 
                     SELECT nn.node_id,
-                           ts_rank_cd(nn.search_vec, websearch_to_tsquery('english', $1), 1),
+                           ts_rank_cd(nn.search_vec, {tq}, 1),
                            'note'::text,
                            nn.id
                     FROM node_notes nn
                     WHERE nn.deleted_at IS NULL
                       AND nn.node_id IN (SELECT id FROM valid_nodes)
-                      AND nn.search_vec @@ websearch_to_tsquery('english', $1)
+                      AND nn.search_vec @@ {tq}
 
                     UNION ALL
 
                     SELECT nt.node_id,
                            ts_rank_cd(
-                               to_tsvector('english', nt.title),
-                               websearch_to_tsquery('english', $1),
+                               {task_words},
+                               {tq},
                                1
                            ),
                            'task'::text,
@@ -390,7 +421,7 @@ impl PgSearchRepo {
                     FROM node_tasks nt
                     WHERE nt.deleted_at IS NULL
                       AND nt.node_id IN (SELECT id FROM valid_nodes)
-                      AND to_tsvector('english', nt.title) @@ websearch_to_tsquery('english', $1)
+                      AND {task_words} @@ {tq}
                 ),
                 best AS (
                     -- Highest-ranked source per node; match_source breaks ties
@@ -416,13 +447,13 @@ impl PgSearchRepo {
                         WHEN 'node' THEN ts_headline(
                             'english',
                             coalesce(n.body, ''),
-                            websearch_to_tsquery('english', $1),
+                            {tq},
                             'StartSel=<mark>, StopSel=</mark>, MaxFragments=2, MaxWords=30, MinWords=10'
                         )
                         WHEN 'note' THEN ts_headline(
                             'english',
                             nn.body,
-                            websearch_to_tsquery('english', $1),
+                            {tq},
                             'StartSel=<mark>, StopSel=</mark>, MaxFragments=2, MaxWords=30, MinWords=10'
                         )
                         ELSE substring(nt.title FROM 1 FOR 200)
@@ -436,7 +467,7 @@ impl PgSearchRepo {
                     CASE WHEN p.match_source = 'node' THEN ts_headline(
                         'english',
                         n.title,
-                        websearch_to_tsquery('english', $1),
+                        {tq},
                         'StartSel=<mark>, StopSel=</mark>, HighlightAll=true'
                     ) END AS highlighted_title,
                     n.updated_at,
@@ -448,9 +479,12 @@ impl PgSearchRepo {
                 {order}
                 "#,
                 order = sort_clause(sort, true),
+                tq = ts_query("$1", "$11"),
+                node_words = with_title_words("n.search_vec", "n.title", "$11"),
+                task_words = with_title_words("to_tsvector('english', nt.title)", "nt.title", "$11"),
             ),
         )
-        .bind(q)
+        .bind(typed.head)
         .bind(type_filter)
         .bind(status_filter)
         .bind(tag_ids)
@@ -460,6 +494,7 @@ impl PgSearchRepo {
         .bind(per_page as i64)
         .bind(offset as i64)
         .bind(subject)
+        .bind(typed.prefix)
         .fetch_all(&self.pool)
         .await
         .map_err(|e| EmberTroveError::Internal(format!("fulltext search failed: {e}")))?;
@@ -470,7 +505,7 @@ impl PgSearchRepo {
             Some(t) => t as u64,
             None if offset == 0 => 0,
             None => {
-                let count_row = sqlx::query_as::<_, CountRow>(
+                let count_row = sqlx::query_as::<_, CountRow>(&format!(
                         r#"
                         WITH valid_nodes AS (
                             SELECT id FROM nodes
@@ -493,21 +528,24 @@ impl PgSearchRepo {
                         FROM nodes n
                         WHERE n.id IN (SELECT id FROM valid_nodes)
                           AND (
-                            n.search_vec @@ websearch_to_tsquery('english', $1)
+                            {node_words} @@ {tq}
                             OR EXISTS (
                                 SELECT 1 FROM node_notes nn
                                 WHERE nn.node_id = n.id AND nn.deleted_at IS NULL
-                                  AND nn.search_vec @@ websearch_to_tsquery('english', $1)
+                                  AND nn.search_vec @@ {tq}
                             )
                             OR EXISTS (
                                 SELECT 1 FROM node_tasks nt
                                 WHERE nt.node_id = n.id AND nt.deleted_at IS NULL
-                                  AND to_tsvector('english', nt.title) @@ websearch_to_tsquery('english', $1)
+                                  AND {task_words} @@ {tq}
                             )
                           )
                         "#,
-                    )
-                    .bind(q)
+                        tq = ts_query("$1", "$9"),
+                        node_words = with_title_words("n.search_vec", "n.title", "$9"),
+                        task_words = with_title_words("to_tsvector('english', nt.title)", "nt.title", "$9"),
+                    ))
+                    .bind(typed.head)
                     .bind(type_filter)
                     .bind(status_filter)
                     .bind(tag_ids)
@@ -515,6 +553,7 @@ impl PgSearchRepo {
                     .bind(updated_after)
                     .bind(updated_before)
                     .bind(subject)
+                    .bind(typed.prefix)
                     .fetch_one(&self.pool)
                     .await
                     .map_err(|e| EmberTroveError::Internal(format!("search count failed: {e}")))?;

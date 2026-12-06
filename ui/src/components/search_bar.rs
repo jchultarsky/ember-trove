@@ -19,6 +19,12 @@ pub fn SearchBar() -> impl IntoView {
     // People matches (#147), from the owner-only /api/people.
     let people: RwSignal<Vec<common::person::Person>> = RwSignal::new(vec![]);
     let show_dropdown = RwSignal::new(false);
+    // The query the shown results answer (#420): `None` until one has been
+    // answered. While it differs from what is typed the list is dimmed, so
+    // an older query's results don't read as this one's.
+    let results_for: RwSignal<Option<String>> = RwSignal::new(None);
+    // The node search failed: said, never shown as "No results".
+    let failed = RwSignal::new(false);
     let loading = RwSignal::new(false);
     let debounce_version = RwSignal::new(0u32);
 
@@ -29,9 +35,11 @@ pub fn SearchBar() -> impl IntoView {
         let version = debounce_version.get_untracked();
         let q = search_query.get_untracked().trim().to_string();
 
-        if q.len() < 2 || location.pathname.get_untracked() == "/search" {
+        if q.chars().count() < 2 || location.pathname.get_untracked() == "/search" {
             results.set(vec![]);
             people.set(vec![]);
+            results_for.set(None);
+            failed.set(false);
             show_dropdown.set(false);
             loading.set(false);
             return;
@@ -56,8 +64,11 @@ pub fn SearchBar() -> impl IntoView {
                     .await;
             let found = crate::api::search_people(&q, 3).await;
             if debounce_version.get_untracked() == version {
+                failed.set(nodes.is_err());
                 results.set(nodes.map(|r| r.results).unwrap_or_default());
+                // People are a secondary read: a failure shows none.
                 people.set(found.unwrap_or_default());
+                results_for.set(Some(q));
                 show_dropdown.set(true);
             }
             loading.set(false);
@@ -75,6 +86,8 @@ pub fn SearchBar() -> impl IntoView {
             search_query.set(String::new());
             results.set(vec![]);
             people.set(vec![]);
+            results_for.set(None);
+            failed.set(false);
             show_dropdown.set(false);
         }
         path
@@ -106,9 +119,7 @@ pub fn SearchBar() -> impl IntoView {
     };
 
     let on_focus = move |_| {
-        if location.pathname.get_untracked() != "/search"
-            && !(results.get_untracked().is_empty() && people.get_untracked().is_empty())
-        {
+        if location.pathname.get_untracked() != "/search" && results_for.get_untracked().is_some() {
             show_dropdown.set(true);
         }
     };
@@ -144,12 +155,30 @@ pub fn SearchBar() -> impl IntoView {
                 let on_search_view = location.pathname.get() == "/search";
                 let items = results.get();
                 let found = people.get();
-                if !visible || on_search_view || (items.is_empty() && found.is_empty()) {
-                    return None;
-                }
+                let answered = results_for.get().filter(|_| visible && !on_search_view)?;
+                let stale = search_query.get().trim() != answered;
+                let none = items.is_empty() && found.is_empty();
+                let fail = failed.get();
                 Some(view! {
-                    <div class="absolute z-50 mt-1 w-full bg-white dark:bg-stone-900 border
-                        border-stone-200 dark:border-stone-700 rounded-lg shadow-lg overflow-hidden">
+                    <div
+                        class="absolute z-50 mt-1 w-full bg-white dark:bg-stone-900 border
+                            border-stone-200 dark:border-stone-700 rounded-lg shadow-lg overflow-hidden"
+                        class:opacity-60=stale
+                        aria-busy=move || stale.to_string()
+                        data-testid="search-bar-dropdown"
+                    >
+                        {fail.then(|| view! {
+                            <p role="alert" data-testid="search-bar-failed"
+                                class="px-3 py-2 text-sm text-stone-600 dark:text-stone-300">
+                                "Search failed. Press Enter to try the full search."
+                            </p>
+                        })}
+                        {(none && !fail).then(|| view! {
+                            <p role="status" data-testid="search-bar-empty"
+                                class="px-3 py-2 text-sm text-stone-500 dark:text-stone-400">
+                                {format!("No results for \u{201c}{answered}\u{201d}")}
+                            </p>
+                        })}
                         {items.into_iter().map(|r| {
                             let node_id = r.node_id;
                             let navigate = navigate.clone();
@@ -216,7 +245,7 @@ pub fn SearchBar() -> impl IntoView {
                                 }
                             }
                         >
-                            "View all results \u{2192}"
+                            {if none { "Open Search \u{2192}" } else { "View all results \u{2192}" }}
                         </button>
                     </div>
                 })
