@@ -662,6 +662,9 @@ secret is shown once. Tokens are managed with a session only:
 | POST | `/api/tokens/{id}/revoke` | Revoke it (instant) |
 | POST | `/api/tokens/revoke-all` | Revoke every active token of the caller |
 | DELETE | `/api/tokens/{id}` | Delete the record of a revoked or expired token |
+| POST | `/api/tokens/{id}/renew` | `{days}`: a new secret for an active or expired token, with its name, note and scopes; the old one is revoked at once. The answer holds the new secret once. A revoked token is not renewed (422) |
+
+One route answers a **token's** call instead, whatever its scopes: `GET /api/tokens/current`, the calling token's own name, prefix, scopes, `expires_at`, `days_left` and `renew_soon` (under 7 days left). It shows no note, no last call and no other token; with a session it is 404.
 
 ### Usage counters
 

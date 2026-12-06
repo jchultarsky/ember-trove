@@ -185,6 +185,20 @@ pub fn scope_for(method: &str, pattern: &str) -> Option<Scope> {
         .map(|(_, _, s)| *s)
 }
 
+/// The one route every token may call whatever its scopes: what the
+/// token itself is (`GET /api/tokens/current`). It answers the calling
+/// token's own record and nothing else, so an agent can see its expiry
+/// coming instead of meeting a 401.
+pub const SELF_ROUTE: (&str, &str) = ("GET", "/tokens/current");
+
+/// Whether a token with `scopes` may call `method` `pattern`: its own
+/// record, or a route of one of its scopes. The auth layer's one rule.
+#[must_use]
+pub fn token_may_call(scopes: &[Scope], method: &str, pattern: &str) -> bool {
+    let bare = pattern.strip_prefix("/api").unwrap_or(pattern);
+    (method, bare) == SELF_ROUTE || scope_for(method, pattern).is_some_and(|s| scopes.contains(&s))
+}
+
 /// Whether `value` (an `Authorization: Bearer` value) has a token's shape.
 /// A value that starts with the prefix is a token, well formed or not: it
 /// never falls back to another kind of credential.
@@ -329,6 +343,71 @@ impl std::fmt::Debug for CreatedToken {
     }
 }
 
+/// `GET /tokens/current`: the calling token, as it may know itself. No
+/// note (the owner's words about it), no last call, never a secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TokenSelf {
+    pub id: uuid::Uuid,
+    pub name: String,
+    pub prefix: String,
+    pub scopes: Vec<Scope>,
+    pub expires_at: Timestamp,
+    /// Whole days left (0 on the last day).
+    pub days_left: i64,
+    /// Under [`SOON_DAYS`] left: time to ask the owner to renew it.
+    pub renew_soon: bool,
+}
+
+impl TokenSelf {
+    #[must_use]
+    pub fn of(t: &TokenSummary, now: Timestamp) -> TokenSelf {
+        TokenSelf {
+            id: t.id,
+            name: t.name.clone(),
+            prefix: t.prefix.clone(),
+            scopes: t.scopes.clone(),
+            expires_at: t.expires_at,
+            days_left: days_left(t.expires_at, now).max(0),
+            renew_soon: expires_soon(t.expires_at, now),
+        }
+    }
+}
+
+/// `POST /tokens/{id}/renew`: how long the new secret lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RenewToken {
+    pub days: u16,
+}
+
+/// Whether a token in this state may be renewed: an active or expired
+/// one. A revoked token was stopped on purpose (it may have leaked): it
+/// gets a new token made by hand, never a renewal of the old.
+#[must_use]
+pub fn renewable(status: TokenStatus) -> bool {
+    status != TokenStatus::Revoked
+}
+
+/// The lifetime choice a token was made with, read from its dates: the
+/// nearest of [`EXPIRY_DAYS`]. The page offers it first on Renew.
+#[must_use]
+pub fn lifetime_days(created_at: Timestamp, expires_at: Timestamp) -> u16 {
+    let hours = (expires_at - created_at).whole_hours();
+    EXPIRY_DAYS
+        .iter()
+        .copied()
+        .min_by_key(|d| (i64::from(*d) * 24 - hours).abs())
+        .unwrap_or(DEFAULT_DAYS)
+}
+
+/// Check a renewal's lifetime.
+pub fn renew_days(req: &RenewToken) -> Result<u16, TokenError> {
+    if EXPIRY_DAYS.contains(&req.days) {
+        Ok(req.days)
+    } else {
+        Err(TokenError::Days)
+    }
+}
+
 /// A create request, checked and trimmed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewToken {
@@ -391,6 +470,90 @@ pub fn normalize(req: &CreateToken) -> Result<NewToken, TokenError> {
 mod tests {
     use super::*;
     use crate::when::Duration;
+
+    #[test]
+    fn every_token_may_read_itself_and_nothing_more_by_that_rule() {
+        for scopes in [
+            vec![Scope::NodesRead],
+            vec![Scope::NotesWrite],
+            vec![Scope::NodesWrite],
+        ] {
+            assert!(token_may_call(&scopes, "GET", "/api/tokens/current"));
+            assert!(token_may_call(&scopes, "GET", "/tokens/current"));
+            // The token routes themselves stay closed.
+            for (m, p) in [
+                ("GET", "/api/tokens"),
+                ("POST", "/api/tokens"),
+                ("GET", "/api/tokens/{id}"),
+                ("POST", "/api/tokens/{id}/renew"),
+                ("POST", "/api/tokens/{id}/revoke"),
+                ("POST", "/api/tokens/revoke-all"),
+                ("DELETE", "/api/tokens/{id}"),
+                ("PUT", "/api/tokens/current"),
+            ] {
+                assert!(!token_may_call(&scopes, m, p), "{m} {p}");
+            }
+        }
+        assert!(token_may_call(
+            &[Scope::NodesRead],
+            "GET",
+            "/api/nodes/{id}"
+        ));
+        assert!(!token_may_call(
+            &[Scope::NotesWrite],
+            "GET",
+            "/api/nodes/{id}"
+        ));
+        assert!(ROUTES.iter().all(|(m, p, _)| (*m, *p) != SELF_ROUTE));
+    }
+
+    #[test]
+    fn a_renewal_keeps_the_lifetime_offered_and_refuses_a_revoked_token() {
+        let t0 = Timestamp::now();
+        for d in EXPIRY_DAYS {
+            let end = t0 + Duration::days(i64::from(d)) + Duration::seconds(3);
+            assert_eq!(lifetime_days(t0, end), d);
+        }
+        assert_eq!(lifetime_days(t0, t0 + Duration::days(8)), 7);
+        assert_eq!(lifetime_days(t0, t0 + Duration::days(70)), 90);
+        assert!(renewable(TokenStatus::Active));
+        assert!(renewable(TokenStatus::Expired));
+        assert!(!renewable(TokenStatus::Revoked));
+        assert_eq!(renew_days(&RenewToken { days: 7 }), Ok(7));
+        assert_eq!(renew_days(&RenewToken { days: 365 }), Err(TokenError::Days));
+    }
+
+    #[test]
+    fn a_token_reads_its_expiry_and_no_more_of_its_record() {
+        let now = Timestamp::now();
+        let t = TokenSummary {
+            id: uuid::Uuid::new_v4(),
+            name: "Muse".into(),
+            note: Some("the owner's words".into()),
+            prefix: "et_pat_ab12cd\u{2026}".into(),
+            scopes: vec![Scope::NotesWrite],
+            status: TokenStatus::Active,
+            created_at: now,
+            expires_at: now + Duration::days(3) + Duration::hours(1),
+            revoked_at: None,
+            last_used_at: Some(now),
+            last_used_route: Some("GET /api/nodes".into()),
+            last_used_status: Some(200),
+        };
+        let me = TokenSelf::of(&t, now);
+        assert_eq!(me.days_left, 3);
+        assert!(me.renew_soon);
+        let json = serde_json::to_value(&me).unwrap();
+        for k in [
+            "note",
+            "last_used_at",
+            "last_used_route",
+            "secret",
+            "token_hash",
+        ] {
+            assert!(json.get(k).is_none(), "{k}");
+        }
+    }
 
     #[test]
     fn only_listed_routes_are_open_to_a_token() {

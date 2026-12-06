@@ -987,6 +987,9 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   (`version-via-token`, `brief-via-token`), and a log line whose
   metadata says `via_token` ends "· via an API token"
   (`activity_lines::action_detail`, `common::activity::made_with_token`).
+  Renew (a row's, asked with `InlineConfirm`) hands its secret to the
+  page's one `secret` signal through `on_renewed.try_run`: the same
+  `Reveal`, scrolled into view.
 - **Usage counters** (`ui/src/usage.rs`, `common::usage`): `Layout`
   counts the page on every path change and sends the counts once a
   minute (`SEND_EVERY_MS`) and on `visibilitychange` (hidden) and
