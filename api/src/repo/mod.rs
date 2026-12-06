@@ -34,6 +34,7 @@ pub mod tag;
 pub mod task;
 pub mod task_dependency;
 pub mod template;
+pub mod usage;
 pub mod webhook;
 
 /// SQL predicate: the node aliased `alias` is visible to the subject bound at

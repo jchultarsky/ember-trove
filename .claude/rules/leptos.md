@@ -974,6 +974,16 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   changes. A new localStorage key that holds a person's content joins one
   of them. `sw.js` purges cached API answers on a 401 from `/auth/me` and
   on a change of person, and never caches `/api/admin/*`.
+- **Usage counters** (`ui/src/usage.rs`, `common::usage`): `Layout`
+  counts the page on every path change and sends the counts once a
+  minute (`SEND_EVERY_MS`) and on `visibilitychange` (hidden) and
+  `pagehide`, by `sendBeacon`. An action is counted with
+  `crate::usage::did(Action::…)` **after** the call succeeded, in the
+  `api/` function itself where it has one caller's meaning (create a
+  note, a task, a node…), so every place in the app that does it is
+  counted once. Counts live in memory only (never localStorage) and a
+  failed send is dropped. Never count anything a person typed, and never
+  a path: `visit` takes the pathname and keeps only its route.
 - **Accessibility basics** (#281):
   - A row or card with `on:click` needs a keyboard way in: make its
     title a real `<button type="button">` (its click bubbles to the row's

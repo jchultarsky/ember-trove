@@ -228,6 +228,7 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                 editable,
                 overlay,
             ) {
+                crate::usage::did(common::usage::Action::Shortcut);
                 match action {
                     TogglePalette => {
                         ev.prevent_default();
@@ -310,6 +311,34 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
         })
     };
     on_cleanup(move || handle.remove());
+
+    // ── Anonymous usage counters (common::usage) ──────────────────────────
+    // A page is counted by its route, never its path; counts go out once a
+    // minute and when the page is hidden or left.
+    {
+        let location = use_location();
+        Effect::new(move |_| crate::usage::visit(&location.pathname.get()));
+        let every =
+            gloo_timers::callback::Interval::new(crate::usage::SEND_EVERY_MS, crate::usage::send);
+        let hidden = window_event_listener(leptos::ev::visibilitychange, |_| {
+            let hidden = web_sys::window()
+                .and_then(|w| w.document())
+                .is_some_and(|d| d.hidden());
+            if hidden {
+                crate::usage::send_on_leave();
+            }
+        });
+        let leaving =
+            window_event_listener(leptos::ev::pagehide, |_| crate::usage::send_on_leave());
+        let every = StoredValue::new_local(Some(every));
+        on_cleanup(move || {
+            hidden.remove();
+            leaving.remove();
+            if let Some(i) = every.try_update_value(Option::take).flatten() {
+                i.cancel();
+            }
+        });
+    }
 
     // ── SPA route-change a11y ──────────────────────────────────────────────
     // On navigation, update `document.title` and move focus to the <main>
@@ -469,6 +498,7 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                         <Route path=path!("/admin/permissions") view=BulkPermissionsView />
                         <Route path=path!("/admin/backup")      view=BackupView />
                         <Route path=path!("/admin/performance") view=PerformanceView />
+                        <Route path=path!("/admin/usage")       view=crate::components::usage_view::UsageView />
                     </Routes>
                 </main>
             </div>

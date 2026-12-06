@@ -71,11 +71,20 @@ pub async fn list_open_tasks() -> Result<Vec<MyDayTask>, UiError> {
 }
 
 pub async fn create_task(node_id: NodeId, req: &CreateTaskRequest) -> Result<Task, UiError> {
-    post_json(&format!("/nodes/{node_id}/tasks"), req).await
+    post_json(&format!("/nodes/{node_id}/tasks"), req)
+        .await
+        .inspect(|_| crate::usage::did(common::usage::Action::TaskAdded))
 }
 
 pub async fn update_task(task_id: TaskId, req: &UpdateTaskRequest) -> Result<Task, UiError> {
-    patch_json(&format!("/tasks/{task_id}"), req).await
+    let saved: Task = patch_json(&format!("/tasks/{task_id}"), req).await?;
+    if req.status == Some(common::task::TaskStatus::Done) {
+        crate::usage::did(common::usage::Action::TaskDone);
+    }
+    if matches!(req.focus_date, Some(Some(_))) {
+        crate::usage::did(common::usage::Action::TaskPlannedToday);
+    }
+    Ok(saved)
 }
 
 pub async fn delete_task(task_id: TaskId) -> Result<(), UiError> {

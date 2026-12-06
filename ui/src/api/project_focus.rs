@@ -21,7 +21,9 @@ pub async fn fetch_focus_item(node_id: NodeId) -> Result<Option<FocusItem>, UiEr
 
 /// Put a project in the caller's Focus (`FocusInput::add`).
 pub async fn put_focus(node_id: NodeId, input: &FocusInput) -> Result<FocusItem, UiError> {
-    put_json(&format!("/focus/{node_id}"), input).await
+    put_json(&format!("/focus/{node_id}"), input)
+        .await
+        .inspect(|_| crate::usage::did(common::usage::Action::FocusAdded))
 }
 
 /// Change the why-line of a project that is in the caller's Focus (`None`

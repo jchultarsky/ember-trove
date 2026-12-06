@@ -5,6 +5,11 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-11-30)
 
+- **v3.48.0 shipped: usage counters** (PR #411; migration 067; owner decision of
+  2026-12-05: anonymous is fine). Pages by route, steps between pages
+  and a short list of actions, per day, no account. Admin → Usage. The
+  question it should answer over time: does the journal-and-people use
+  move towards planning (My Day, Plan, Focus, tasks put in a day)?
 - **v3.38.0 shipped: S11a, Events** (#379, PRs #380, #381 and #382;
   ONTOLOGY §10, §11, §14; owner decisions of 2026-11-30: an event
   follows its node and one on no node is its author's alone; at most

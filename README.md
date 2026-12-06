@@ -633,7 +633,23 @@ change them. They are in backups, and not in search, export or webhooks.
 | GET | `/api/admin/backups/{id}/preview` | What restoring it would do: counts and warnings, nothing written |
 | POST | `/api/admin/backups/{id}/restore` | Replace the live data with the backup's |
 | GET | `/api/metrics` | Operational metrics snapshot: version, uptime, pool stats, row counts, request counts, and latency per route since start (`routes`: count, total, mean, p50, p95, p99, max). Shown on **Admin → Performance** (`/admin/performance`) |
+| GET | `/api/admin/usage?days=N` | The anonymous usage counts of the last N days (1 to 400, default 90): pages opened, steps between pages, actions done. Shown on **Admin → Usage** (`/admin/usage`) |
 | GET | `/api/metrics/db` | The database's 15 slowest statements by total time, from `pg_stat_statements` (`enabled: false` when it isn't preloaded or created). Reading and writing statements only, as Postgres normalised them (`$1` for every value), with comments stripped |
+
+### Usage counters
+
+The app counts, per day, how often each page is opened (by its route:
+`/nodes/:id` is "Node", whichever node), which page leads to which, and a
+short list of actions (a note added, a task done, a palette command, a
+shortcut…). The browser sends the counts about once a minute and when the
+page is hidden, to `POST /api/usage` (any signed-in person; the body is at
+most 16 KiB and unknown names are dropped). **Nothing else is recorded**: no
+account, no time of day, no id, no title, nothing typed. On an installation
+with one person the daily counts are that person's: they say how often a
+page was opened on a day, never what was on it. Two small tables
+(`usage_daily`, `usage_paths`) keep 400 days; the daily sweep deletes older
+days. They are installation statistics, so they are in no backup and no
+account purge. The list of names is `common::usage`.
 
 ### Automatic backups
 

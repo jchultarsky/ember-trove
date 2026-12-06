@@ -523,6 +523,7 @@ pub fn CommandPalette(
     // localStorage.
     Effect::new(move |_| {
         if show.get() {
+            crate::usage::did(common::usage::Action::PaletteOpened);
             query.set(String::new());
             results.set(Vec::new());
             recent.set(read_recent());
@@ -614,6 +615,7 @@ pub fn CommandPalette(
                 on_create.run(title);
             }
             PaletteAction::Command(spec) => {
+                crate::usage::did(common::usage::Action::PaletteCommand);
                 on_close.run(());
                 let nav = navigate.get_value();
                 match spec.cmd {
