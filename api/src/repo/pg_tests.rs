@@ -21063,17 +21063,53 @@ mod company_account_tests {
             .await
             .expect("edit");
         let resealed = new.seal("alice", acme.id, fresh, "F-1");
+        let as_read =
+            |company, owner: &str, sealed: &Sealed| crate::repo::company_account::StoredNumber {
+                id: fresh,
+                company_id: company,
+                owner_id: owner.to_string(),
+                sealed: sealed.clone(),
+            };
         assert!(
-            !crate::repo::company_account::reseal(&pool, fresh, &read_then, &resealed)
+            !crate::repo::company_account::reseal(
+                &pool,
+                &as_read(acme.id, "alice", &read_then),
+                &resealed
+            )
+            .await
+            .expect("reseal")
+        );
+        // Nor is a row written whose place is not the one it was read and
+        // sealed for (a restore in between): its bytes and key match.
+        let now = old
+            .accounts
+            .sealed("alice", acme.id, fresh)
+            .await
+            .expect("now");
+        for (company, owner) in [(bobco.id, "alice"), (acme.id, "bob")] {
+            assert!(
+                !crate::repo::company_account::reseal(
+                    &pool,
+                    &as_read(company, owner, &now),
+                    &resealed
+                )
+                .await
+                .expect("reseal")
+            );
+        }
+        // Read as it is, it is written.
+        let again = new.seal("alice", acme.id, fresh, "F-2");
+        assert!(
+            crate::repo::company_account::reseal(&pool, &as_read(acme.id, "alice", &now), &again)
                 .await
                 .expect("reseal")
         );
-        let kept = old
+        let kept = new
             .accounts
             .sealed("alice", acme.id, fresh)
             .await
             .expect("kept");
-        assert_eq!(old.open("alice", acme.id, fresh, &kept), "F-2");
+        assert_eq!(new.open("alice", acme.id, fresh, &kept), "F-2");
 
         // Without a previous key there is nothing to rotate from.
         let alone = Keyring::new(DataKey::from_hex(NEW).expect("key"), None).expect("keys");
@@ -23010,15 +23046,18 @@ async fn every_page_reads_a_whole_list_past_the_page_cap(pool: PgPool) {
     assert_eq!(one.len(), MAX_PER_PAGE as usize);
     assert_eq!(total, u64::from(n));
     // Every page: all of them, each once, and only Alice's.
-    let all = every_page(|page, per_page| {
-        let params = common::node::NodeListParams {
-            page: Some(page),
-            per_page: Some(per_page),
-            ..params.clone()
-        };
-        let repo = &repo;
-        async move { repo.list(params).await }
-    })
+    let all = every_page(
+        |n: &Node| n.id,
+        |page, per_page| {
+            let params = common::node::NodeListParams {
+                page: Some(page),
+                per_page: Some(per_page),
+                ..params.clone()
+            };
+            let repo = &repo;
+            async move { repo.list(params).await }
+        },
+    )
     .await
     .expect("every page");
     let mut titles: Vec<String> = all.into_iter().map(|n| n.title).collect();
