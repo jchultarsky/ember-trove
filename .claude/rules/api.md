@@ -2026,6 +2026,16 @@ cargo check && cargo clippy -- -D warnings
     and `project_briefs` (set together, 1..80 chars, no foreign key).
     Backups read `BACKUP_COLS` / `BACKUP_COLUMNS`, which leave them out.
   - `nodes:delete` is not built (owner: separate and off).
+- **`tasks:write` adds and changes tasks, nothing more** (owner
+  decision 2026-12-06; no migration). Routes: `POST
+  /nodes/{node_id}/tasks`, `POST /tasks`, `PATCH /tasks/{id}`, each with
+  the app's own checks (`require_editor`, the Tasks capability,
+  `require_owner_to_move_out`). Delete, restore, reorder and every
+  dependency route stay closed
+  (`a_tasks_write_token_adds_and_changes_tasks_and_deletes_none`).
+  - **No mark on the task**: tasks have no History and no "via" column.
+    The audit is the token's log line (token id, route, status) and its
+    last use. Adding a mark needs a migration and a place to show it.
 - **`people:read` reads the People directory, nothing more** (owner
   decision 2026-12-06; no migration: scopes are a `TEXT[]` with no list
   in SQL). Routes: `GET /people/directory`, `POST

@@ -58,6 +58,11 @@ pub enum Scope {
     /// token that reads nodes doesn't also read contacts.
     #[serde(rename = "people:read")]
     PeopleRead,
+    /// Add tasks to Projects the owner may edit, and change them (owner
+    /// decision, 2026-12-06). Never delete, restore or reorder one, nor
+    /// touch its dependencies.
+    #[serde(rename = "tasks:write")]
+    TasksWrite,
 }
 
 impl Scope {
@@ -66,6 +71,7 @@ impl Scope {
         Scope::NotesWrite,
         Scope::NodesWrite,
         Scope::PeopleRead,
+        Scope::TasksWrite,
     ];
 
     #[must_use]
@@ -75,6 +81,7 @@ impl Scope {
             Scope::NotesWrite => "notes:write",
             Scope::NodesWrite => "nodes:write",
             Scope::PeopleRead => "people:read",
+            Scope::TasksWrite => "tasks:write",
         }
     }
 
@@ -106,6 +113,11 @@ impl Scope {
                 "Look up your People: each one's name, company, position and email addresses, \
                  to match a name or an address to the right person. Never a phone number, a \
                  postal address, a birthday or the notes. Nothing can be changed."
+            }
+            Scope::TasksWrite => {
+                "Add tasks to Projects you can edit, and change them: title, notes, due \
+                 date, priority, state, done. A token can't delete, restore or reorder a task, \
+                 or change what it waits for."
             }
         }
     }
@@ -150,6 +162,11 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("GET", "/people/directory", Scope::PeopleRead),
     ("POST", "/people/directory/search", Scope::PeopleRead),
     ("GET", "/people/directory/{id}", Scope::PeopleRead),
+    // tasks:write: create and update, under the routes' own rights checks.
+    // Never delete, restore, reorder or the dependency routes.
+    ("POST", "/nodes/{node_id}/tasks", Scope::TasksWrite),
+    ("POST", "/tasks", Scope::TasksWrite),
+    ("PATCH", "/tasks/{id}", Scope::TasksWrite),
 ];
 
 /// Why a token's `PUT /nodes/{id}` is refused, from the request alone, or
@@ -597,6 +614,11 @@ mod tests {
             ("GET", "/api/people/{id}/mentions"),
             ("GET", "/api/people/birthdays"),
             ("PUT", "/api/people/{id}"),
+            ("DELETE", "/api/tasks/{id}"),
+            ("POST", "/api/tasks/{id}/restore"),
+            ("PUT", "/api/tasks/reorder"),
+            ("POST", "/api/tasks/{id}/dependencies"),
+            ("DELETE", "/api/tasks/{id}/dependencies/{other}"),
             ("GET", "/api/companies"),
             ("POST", "/api/companies/{id}/accounts/{account_id}/reveal"),
             ("GET", "/api/events"),
@@ -636,6 +658,11 @@ mod tests {
                 ),
                 // The directory and nothing else of People; the one POST
                 // is its search, which carries the typed text in a body.
+                Scope::TasksWrite => assert!(
+                    (*m == "POST" && ["/nodes/{node_id}/tasks", "/tasks"].contains(p))
+                        || (*m == "PATCH" && *p == "/tasks/{id}"),
+                    "{m} {p}"
+                ),
                 Scope::PeopleRead => assert!(
                     p.starts_with("/people/directory")
                         && (*m == "GET" || *p == "/people/directory/search"),
@@ -656,11 +683,18 @@ mod tests {
             ("PUT", "/api/nodes/{id}/home"),
             ("POST", "/api/nodes/{id}/versions/{version_id}/restore"),
             ("POST", "/api/edges"),
-            ("POST", "/api/nodes/{node_id}/tasks"),
             ("POST", "/api/captures"),
         ] {
             assert_eq!(scope_for(m, p), None, "{m} {p}");
         }
+        assert_eq!(
+            scope_for("POST", "/api/nodes/{node_id}/tasks"),
+            Some(Scope::TasksWrite)
+        );
+        assert_eq!(
+            scope_for("PATCH", "/api/tasks/{id}"),
+            Some(Scope::TasksWrite)
+        );
         assert_eq!(
             scope_for("POST", "/api/nodes/{node_id}/notes/"),
             Some(Scope::NotesWrite)
