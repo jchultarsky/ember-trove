@@ -28,6 +28,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   Project the owner may edit, and a move to another account's Project
   only from one the owner owns.
 
+### Changed
+
+- A token's 403 for a route outside its scopes names the scope that
+  would open it ("it needs tasks:write"), or says no token may call it.
+
 ### Security
 
 - The create scopes change and delete nothing: deleting or renaming a
