@@ -5648,6 +5648,10 @@ async fn seed_two_accounts(pool: &PgPool) -> (uuid::Uuid, uuid::Uuid, uuid::Uuid
             ('{a}', 'https://a.example.com', 'sa'), ('{b}', 'https://b.example.com', 'sb')"),
         format!("INSERT INTO editor_prefs (owner_id, entity_kind, entity_id, height) VALUES
             ('{a}', 'task', gen_random_uuid(), 10), ('{b}', 'task', gen_random_uuid(), 10)"),
+        // API tokens (#412): each account's own credential.
+        format!("INSERT INTO api_tokens (id, owner_id, name, prefix, token_hash, scopes, expires_at) VALUES
+            (gen_random_uuid(), '{a}', 'ta', 'p', decode(repeat('a1', 32), 'hex'), ARRAY['nodes:read'], now() + interval '1 day'),
+            (gen_random_uuid(), '{b}', 'tb', 'p', decode(repeat('b2', 32), 'hex'), ARRAY['nodes:read'], now() + interval '1 day')"),
         format!("INSERT INTO suspended_accounts (subject_id, suspended_by) VALUES ('x', '{a}')"),
         format!("INSERT INTO backup_jobs (created_by, s3_key) VALUES ('{a}', 'backups/1.tar.gz')"),
         // Briefs (#282): A wrote B's current Brief, B wrote one on A's
@@ -5715,8 +5719,8 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
         // handed over, and B's on A's node goes with the node, uncounted.
         events: 2,
         files: 1,
-        // The six settings tables, and A's two Focus entries.
-        settings: 8,
+        // The six settings tables, A's two Focus entries and A's API token.
+        settings: 9,
     };
     assert_eq!(removed, expected);
     assert_eq!(preview, expected, "the preview predicts the purge");
@@ -23129,4 +23133,99 @@ async fn usage_counts_add_up_per_day_and_old_days_are_swept(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(left, 3);
+}
+
+/// Personal API tokens: the hash finds the token, the active cap holds,
+/// revoked and expired tokens can be deleted and active ones can't, the
+/// last-used snapshot is throttled, and another account's id finds nothing.
+#[sqlx::test(migrations = "../migrations")]
+async fn api_tokens_are_stored_as_hashes_and_kept_to_their_owner(pool: PgPool) {
+    use super::api_token::{ApiTokenRepo, Deleted, PgApiTokenRepo};
+    use common::api_token::{MAX_ACTIVE, NewToken, Scope, TokenStatus};
+    let repo = PgApiTokenRepo::new(pool.clone());
+    let new = NewToken {
+        name: "Assistant".into(),
+        note: None,
+        scopes: vec![Scope::NodesRead],
+        days: 30,
+    };
+    let hash_of = |i: u8| [i; 32];
+    let first = uuid::Uuid::new_v4();
+    let t = repo
+        .create("alice", first, &new, "et_pat_aaaaaa…", &hash_of(1))
+        .await
+        .unwrap();
+    assert_eq!(t.status, TokenStatus::Active);
+    let days = (t.expires_at - t.created_at).whole_days();
+    assert_eq!(days, 30);
+
+    let auth = repo.authenticate(&hash_of(1)).await.unwrap().unwrap();
+    assert_eq!((auth.id, auth.owner_id.as_str()), (first, "alice"));
+    assert_eq!(auth.scopes, vec![Scope::NodesRead]);
+    assert!(repo.authenticate(&hash_of(99)).await.unwrap().is_none());
+
+    // The cap counts active tokens only.
+    for i in 2..=u8::try_from(MAX_ACTIVE).unwrap() {
+        repo.create("alice", uuid::Uuid::new_v4(), &new, "p", &hash_of(i))
+            .await
+            .unwrap();
+    }
+    let over = repo
+        .create("alice", uuid::Uuid::new_v4(), &new, "p", &hash_of(200))
+        .await;
+    assert!(matches!(over, Err(EmberTroveError::Validation(_))));
+    repo.create("bob", uuid::Uuid::new_v4(), &new, "p", &hash_of(201))
+        .await
+        .unwrap();
+
+    // Delete needs it revoked; another account's id is missing.
+    assert_eq!(
+        repo.delete("alice", first).await.unwrap(),
+        Deleted::StillActive
+    );
+    assert!(repo.get("bob", first).await.unwrap().is_none());
+    assert!(repo.revoke("bob", first).await.unwrap().is_none());
+    assert_eq!(repo.delete("bob", first).await.unwrap(), Deleted::Missing);
+    let revoked = repo.revoke("alice", first).await.unwrap().unwrap();
+    assert_eq!(revoked.status, TokenStatus::Revoked);
+    let again = repo.revoke("alice", first).await.unwrap().unwrap();
+    assert_eq!(again.revoked_at, revoked.revoked_at, "the first date stays");
+    // Now there is room for one more.
+    repo.create("alice", uuid::Uuid::new_v4(), &new, "p", &hash_of(202))
+        .await
+        .unwrap();
+    assert_eq!(repo.delete("alice", first).await.unwrap(), Deleted::Yes);
+
+    // Last used: written once, then not again within the minute.
+    let second = repo.authenticate(&hash_of(2)).await.unwrap().unwrap().id;
+    repo.touch(second, "GET /api/nodes/{id}", 200)
+        .await
+        .unwrap();
+    repo.touch(second, "GET /api/graph", 200).await.unwrap();
+    let t = repo.get("alice", second).await.unwrap().unwrap();
+    assert_eq!(t.last_used_route.as_deref(), Some("GET /api/nodes/{id}"));
+    assert_eq!(t.last_used_status, Some(200));
+
+    // Revoke all is per account.
+    assert_eq!(
+        repo.revoke_all("alice").await.unwrap(),
+        u64::try_from(MAX_ACTIVE).unwrap()
+    );
+    assert!(
+        repo.list("bob")
+            .await
+            .unwrap()
+            .iter()
+            .all(|t| t.status == TokenStatus::Active)
+    );
+
+    // The database refuses a token that lives more than 90 days.
+    let long = sqlx::query(
+        "INSERT INTO api_tokens (id, owner_id, name, prefix, token_hash, scopes, expires_at)
+         VALUES (gen_random_uuid(), 'alice', 'x', 'p', $1, ARRAY['nodes:read'], now() + interval '91 days')",
+    )
+    .bind(vec![7u8; 32])
+    .execute(&pool)
+    .await;
+    assert!(long.is_err());
 }

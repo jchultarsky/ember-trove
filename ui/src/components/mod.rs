@@ -1,6 +1,7 @@
 pub mod activity_lines;
 pub mod activity_panel;
 pub mod admin_view;
+pub mod api_tokens_view;
 pub mod attachment_panel;
 pub mod backup_settings;
 pub mod backup_view;

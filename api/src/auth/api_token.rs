@@ -1,0 +1,132 @@
+//! The token path of `require_auth` (#412; rules in `common::api_token`).
+//!
+//! SECURITY:
+//! - The claims carry **no roles**: an admin's token is an ordinary
+//!   account, so `subject_scope` filters by owner and `require_admin`
+//!   refuses.
+//! - The route must be in `common::api_token::ROUTES` for one of the
+//!   token's scopes; anything else is 403, routes added later included.
+//! - The secret is never logged or stored: only its SHA-256 is looked up,
+//!   and the log line names the token's id.
+
+use axum::{
+    extract::{MatchedPath, Request},
+    middleware::Next,
+    response::Response,
+};
+use common::{
+    api_token::{Refusal, TokenStatus, scope_for, status_at, well_formed},
+    auth::AuthClaims,
+    when::Timestamp,
+};
+use sha2::{Digest, Sha256};
+
+use crate::{error::ApiError, repo::api_token::TokenAuth, state::AppState};
+
+/// Marks a request made with a token: the token routes refuse it.
+#[derive(Debug, Clone, Copy)]
+pub struct TokenCaller;
+
+/// The SHA-256 of a secret, as stored.
+#[must_use]
+pub fn hash(secret: &str) -> [u8; 32] {
+    Sha256::digest(secret.as_bytes()).into()
+}
+
+/// The claims a token's call runs with: its owner, and **no role**, so an
+/// admin's token is an ordinary account.
+#[must_use]
+pub fn claims_for(token: &TokenAuth) -> AuthClaims {
+    AuthClaims {
+        sub: token.owner_id.clone(),
+        email: None,
+        name: None,
+        roles: vec![],
+        exp: token.expires_at.unix_seconds(),
+    }
+}
+
+fn refused(r: Refusal) -> ApiError {
+    ApiError::Unauthorized(r.code().to_string())
+}
+
+pub async fn authenticate(
+    state: &AppState,
+    value: &str,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    if !well_formed(value) {
+        return Err(refused(Refusal::Invalid));
+    }
+    let Some(token) = state.api_tokens.authenticate(&hash(value)).await? else {
+        return Err(refused(Refusal::Invalid));
+    };
+    match status_at(token.expires_at, token.revoked_at, Timestamp::now()) {
+        TokenStatus::Active => {}
+        TokenStatus::Expired => return Err(refused(Refusal::Expired)),
+        TokenStatus::Revoked => return Err(refused(Refusal::Revoked)),
+    }
+    let method = request.method().as_str().to_string();
+    let pattern = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|m| m.as_str().to_string());
+    let route =
+        crate::routes::metrics::route_label(&method, request.extensions().get::<MatchedPath>());
+    let allowed = pattern
+        .as_deref()
+        .and_then(|p| scope_for(&method, p))
+        .is_some_and(|needed| token.scopes.contains(&needed));
+    if !allowed {
+        tracing::info!(token_id = %token.id, route, "api token refused: route not in its scopes");
+        let _ = state.api_tokens.touch(token.id, &route, 403).await;
+        return Err(ApiError::Forbidden(
+            "this token's scopes don't include this route".to_string(),
+        ));
+    }
+    request.extensions_mut().insert(claims_for(&token));
+    request.extensions_mut().insert(TokenCaller);
+    let response = next.run(request).await;
+    let status = response.status().as_u16();
+    tracing::info!(token_id = %token.id, route, status, "api token call");
+    if let Err(e) = state
+        .api_tokens
+        .touch(token.id, &route, i32::from(status))
+        .await
+    {
+        tracing::warn!(?e, token_id = %token.id, "api token last-used update failed");
+    }
+    Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_admins_token_carries_no_role() {
+        let t = TokenAuth {
+            id: uuid::Uuid::new_v4(),
+            owner_id: "f1eb2590-0091-70e4-d9b3-24e4a23d24d1".into(),
+            scopes: vec![common::api_token::Scope::NodesRead],
+            expires_at: Timestamp::now(),
+            revoked_at: None,
+        };
+        let c = claims_for(&t);
+        assert!(c.roles.is_empty());
+        assert!(!crate::auth::permissions::is_admin(&c));
+        assert_eq!(
+            crate::auth::permissions::subject_scope(&c),
+            Some(t.owner_id.as_str())
+        );
+    }
+
+    #[test]
+    fn the_hash_is_sha256_of_the_whole_secret() {
+        assert_eq!(
+            hex::encode(hash("abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}

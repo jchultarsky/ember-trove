@@ -411,6 +411,16 @@ CI job is too slow a feedback loop for selector work.
   for them is served with `page.route` over real people
   (`people_merge.spec.ts`), and its fix runs against the real API.
 
+- **API tokens** (api_tokens.spec.ts): a bearer value with the token
+  prefix is checked before the e2e bypass, so
+  `request.get(url, { headers: { Authorization: `Bearer ${secret}` } })`
+  runs as the token. Test ids: `tokens-page`, `token-create`,
+  `token-reveal`, `token-secret`, `token-row`, `token-status`,
+  `token-prefix`, `token-expiry`, `token-last-used`, `token-danger`.
+  Done is `aria-disabled`: click it with `{ force: true }` to prove it
+  does nothing. Wipe both before and after (`wipeTokens`): at most 10
+  are active.
+
 ## Writing new specs
 
 - One spec file per surface; keep the suite **sequential** (`workers: 1`) —

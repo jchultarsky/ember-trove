@@ -46,6 +46,7 @@ pub enum Page {
     AdminBackup,
     AdminPerformance,
     AdminUsage,
+    Tokens,
     Other,
 }
 
@@ -75,6 +76,7 @@ wire_enum!(Page {
     AdminBackup => "admin_backup",
     AdminPerformance => "admin_performance",
     AdminUsage => "admin_usage",
+    Tokens => "tokens",
     Other => "other",
 });
 
@@ -111,6 +113,7 @@ impl Page {
             ["admin", "backup"] => Page::AdminBackup,
             ["admin", "performance"] => Page::AdminPerformance,
             ["admin", "usage"] => Page::AdminUsage,
+            ["tokens"] => Page::Tokens,
             _ => Page::Other,
         }
     }

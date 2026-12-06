@@ -1,0 +1,473 @@
+//! Personal API tokens (#412): a credential for an agent or a script, made
+//! by a person for themself, narrower than their session.
+//!
+//! - A token acts as its owner **without any role**: an admin's token is
+//!   an ordinary account (its claims carry no `admin`), so it reads what
+//!   the owner owns or was given, never every account's nodes.
+//! - It reaches only the routes [`scope_for`] names for one of its
+//!   [`Scope`]s. Every other route, including any added later, is refused
+//!   (403): the list is the whole of what a token may call.
+//! - The secret is `et_pat_` and 64 hex characters (256 random bits). The
+//!   server keeps its SHA-256 and a short [`display_prefix`]; the secret is
+//!   answered once, when the token is made.
+//! - It expires ([`EXPIRY_DAYS`], at most [`MAX_DAYS`]) and can be revoked.
+//!   Tokens are managed with a session only.
+
+use crate::when::Timestamp;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// What every secret starts with, so the API can tell a token from a
+/// Cognito JWT in the same header.
+pub const SECRET_PREFIX: &str = "et_pat_";
+/// Hex characters after [`SECRET_PREFIX`] (32 random bytes).
+pub const SECRET_HEX_LEN: usize = 64;
+/// Characters of the secret after the prefix kept for the list.
+pub const SHOWN_HEX: usize = 6;
+/// The expiry choices offered, in days; [`DEFAULT_DAYS`] is preselected.
+pub const EXPIRY_DAYS: [u16; 3] = [7, 30, 90];
+pub const DEFAULT_DAYS: u16 = 30;
+/// The longest a token may live (also a CHECK in migration 068).
+pub const MAX_DAYS: u16 = 90;
+/// Tokens an account may have that are neither revoked nor expired.
+pub const MAX_ACTIVE: i64 = 10;
+pub const MAX_NAME: usize = 80;
+pub const MAX_NOTE: usize = 500;
+/// The last-used snapshot is written at most once per this many seconds.
+pub const LAST_USED_EVERY_SECS: i64 = 60;
+
+/// What a token may do.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, ToSchema,
+)]
+pub enum Scope {
+    /// Read nodes, their links, notes, tasks and History; search; the graph.
+    #[serde(rename = "nodes:read")]
+    NodesRead,
+}
+
+impl Scope {
+    pub const ALL: &'static [Scope] = &[Scope::NodesRead];
+
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Scope::NodesRead => "nodes:read",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Scope> {
+        Scope::ALL.iter().copied().find(|x| x.as_str() == s)
+    }
+
+    /// What it grants, in words, for the page.
+    #[must_use]
+    pub fn describes(&self) -> &'static str {
+        match self {
+            Scope::NodesRead => {
+                "Read your nodes, their links, notes, tasks and History; search; the graph. \
+                 Nothing can be changed. People, companies, events, files and the export stay closed."
+            }
+        }
+    }
+}
+
+/// Every route a token may call: method, route pattern (under `/api`, as
+/// the router matched it) and the scope it needs. Anything else is refused.
+///
+/// SECURITY: only add a route here after asking what it answers. The
+/// export, people, companies, events, attachments, webhooks, permissions,
+/// admin, metrics, backups, auth and token routes are left out on purpose.
+pub const ROUTES: &[(&str, &str, Scope)] = &[
+    ("GET", "/nodes", Scope::NodesRead),
+    ("GET", "/nodes/titles", Scope::NodesRead),
+    ("POST", "/nodes/lookup", Scope::NodesRead),
+    ("POST", "/nodes/resolve-titles", Scope::NodesRead),
+    ("GET", "/nodes/slug/{slug}", Scope::NodesRead),
+    ("GET", "/nodes/{id}", Scope::NodesRead),
+    ("GET", "/nodes/{id}/neighbors", Scope::NodesRead),
+    ("GET", "/nodes/{id}/backlinks", Scope::NodesRead),
+    ("GET", "/nodes/{id}/edges", Scope::NodesRead),
+    ("GET", "/nodes/{id}/blockers", Scope::NodesRead),
+    ("GET", "/nodes/{id}/home", Scope::NodesRead),
+    ("GET", "/nodes/{id}/tags", Scope::NodesRead),
+    ("GET", "/nodes/{id}/activity", Scope::NodesRead),
+    ("GET", "/nodes/{id}/versions", Scope::NodesRead),
+    ("GET", "/nodes/{node_id}/notes", Scope::NodesRead),
+    ("GET", "/nodes/{node_id}/tasks", Scope::NodesRead),
+    ("GET", "/nodes/{node_id}/brief", Scope::NodesRead),
+    ("POST", "/search", Scope::NodesRead),
+    ("GET", "/graph", Scope::NodesRead),
+    ("GET", "/tags", Scope::NodesRead),
+];
+
+/// The scope a call needs, or `None` when no token may make it. `pattern`
+/// is the matched route, with or without the `/api` it is nested under.
+#[must_use]
+pub fn scope_for(method: &str, pattern: &str) -> Option<Scope> {
+    let pattern = pattern.strip_prefix("/api").unwrap_or(pattern);
+    let pattern = if pattern.len() > 1 {
+        pattern.strip_suffix('/').unwrap_or(pattern)
+    } else {
+        pattern
+    };
+    ROUTES
+        .iter()
+        .find(|(m, p, _)| *m == method && *p == pattern)
+        .map(|(_, _, s)| *s)
+}
+
+/// Whether `value` (an `Authorization: Bearer` value) has a token's shape.
+/// A value that starts with the prefix is a token, well formed or not: it
+/// never falls back to another kind of credential.
+#[must_use]
+pub fn is_token(value: &str) -> bool {
+    value.starts_with(SECRET_PREFIX)
+}
+
+/// Whether a token-shaped value is well formed (lower-case hex body).
+#[must_use]
+pub fn well_formed(value: &str) -> bool {
+    value.strip_prefix(SECRET_PREFIX).is_some_and(|hex| {
+        hex.len() == SECRET_HEX_LEN
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+/// The part of a secret kept to tell tokens apart in the list.
+#[must_use]
+pub fn display_prefix(secret: &str) -> String {
+    let end = SECRET_PREFIX.len() + SHOWN_HEX;
+    format!("{}\u{2026}", secret.get(..end).unwrap_or(SECRET_PREFIX))
+}
+
+/// A token's state at `now`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenStatus {
+    Active,
+    Expired,
+    Revoked,
+}
+
+/// Why a token was refused: the code of its 401, so a client can say why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    Invalid,
+    Expired,
+    Revoked,
+}
+
+impl Refusal {
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Refusal::Invalid => "token_invalid",
+            Refusal::Expired => "token_expired",
+            Refusal::Revoked => "token_revoked",
+        }
+    }
+}
+
+/// The state of a token with these dates at `now`. Revoked wins.
+#[must_use]
+pub fn status_at(
+    expires_at: Timestamp,
+    revoked_at: Option<Timestamp>,
+    now: Timestamp,
+) -> TokenStatus {
+    if revoked_at.is_some() {
+        TokenStatus::Revoked
+    } else if now >= expires_at {
+        TokenStatus::Expired
+    } else {
+        TokenStatus::Active
+    }
+}
+
+/// Days a token marked "expires soon" has left, at most.
+pub const SOON_DAYS: i64 = 7;
+
+/// Whole days from `now` until `expires_at` (0 on its last day, negative
+/// once past).
+#[must_use]
+pub fn days_left(expires_at: Timestamp, now: Timestamp) -> i64 {
+    (expires_at - now).whole_days()
+}
+
+/// How long is left, in words, for a hint beside the absolute date.
+#[must_use]
+pub fn expiry_hint(expires_at: Timestamp, now: Timestamp) -> String {
+    if now >= expires_at {
+        return "expired".to_string();
+    }
+    match days_left(expires_at, now) {
+        0 => "less than a day left".to_string(),
+        1 => "1 day left".to_string(),
+        n => format!("{n} days left"),
+    }
+}
+
+/// An active token close to its end.
+#[must_use]
+pub fn expires_soon(expires_at: Timestamp, now: Timestamp) -> bool {
+    now < expires_at && days_left(expires_at, now) < SOON_DAYS
+}
+
+/// A token as listed: never its secret or its hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TokenSummary {
+    pub id: uuid::Uuid,
+    pub name: String,
+    pub note: Option<String>,
+    /// `et_pat_ab12cd…`
+    pub prefix: String,
+    pub scopes: Vec<Scope>,
+    pub status: TokenStatus,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub revoked_at: Option<Timestamp>,
+    pub last_used_at: Option<Timestamp>,
+    /// Method and route pattern of the last call, e.g. `GET /api/nodes/{id}`.
+    pub last_used_route: Option<String>,
+    pub last_used_status: Option<i32>,
+}
+
+/// `POST /tokens`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CreateToken {
+    pub name: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub scopes: Vec<Scope>,
+    pub days: u16,
+}
+
+/// The answer to `POST /tokens`: the only time the secret is sent.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CreatedToken {
+    pub token: TokenSummary,
+    pub secret: String,
+}
+
+impl std::fmt::Debug for CreatedToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatedToken")
+            .field("token", &self.token)
+            .field("secret", &"[hidden]")
+            .finish()
+    }
+}
+
+/// A create request, checked and trimmed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewToken {
+    pub name: String,
+    pub note: Option<String>,
+    pub scopes: Vec<Scope>,
+    pub days: u16,
+}
+
+/// Why a create request was refused. The words name a field and a limit,
+/// never a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TokenError {
+    #[error("a token needs a name of 1 to {MAX_NAME} characters")]
+    Name,
+    #[error(
+        "a token's note is at most {MAX_NOTE} characters, on one line or several, with no control characters"
+    )]
+    Note,
+    #[error("a token needs at least one scope")]
+    NoScope,
+    #[error("a token lives 7, 30 or 90 days")]
+    Days,
+}
+
+fn plain(s: &str, multiline: bool) -> bool {
+    s.chars()
+        .all(|c| !c.is_control() || (multiline && (c == '\n' || c == '\r' || c == '\t')))
+}
+
+/// Check a create request.
+pub fn normalize(req: &CreateToken) -> Result<NewToken, TokenError> {
+    let name = req.name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME || !plain(name, false) {
+        return Err(TokenError::Name);
+    }
+    let note = match req.note.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(n) if n.chars().count() <= MAX_NOTE && plain(n, true) => Some(n.to_string()),
+        Some(_) => return Err(TokenError::Note),
+    };
+    let mut scopes = req.scopes.clone();
+    scopes.sort();
+    scopes.dedup();
+    if scopes.is_empty() {
+        return Err(TokenError::NoScope);
+    }
+    if !EXPIRY_DAYS.contains(&req.days) {
+        return Err(TokenError::Days);
+    }
+    Ok(NewToken {
+        name: name.to_string(),
+        note,
+        scopes,
+        days: req.days,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::when::Duration;
+
+    #[test]
+    fn only_listed_routes_are_open_to_a_token() {
+        assert_eq!(scope_for("GET", "/api/nodes/{id}"), Some(Scope::NodesRead));
+        assert_eq!(scope_for("GET", "/nodes/{id}"), Some(Scope::NodesRead));
+        assert_eq!(scope_for("GET", "/api/nodes/"), Some(Scope::NodesRead));
+        assert_eq!(scope_for("POST", "/api/search"), Some(Scope::NodesRead));
+        for (m, p) in [
+            ("PUT", "/api/nodes/{id}"),
+            ("DELETE", "/api/nodes/{id}"),
+            ("POST", "/api/nodes"),
+            ("GET", "/api/export"),
+            ("GET", "/api/nodes/{id}/export"),
+            ("GET", "/api/people"),
+            ("GET", "/api/people/{id}"),
+            ("GET", "/api/companies"),
+            ("POST", "/api/companies/{id}/accounts/{account_id}/reveal"),
+            ("GET", "/api/events"),
+            ("GET", "/api/attachments/{id}/download"),
+            ("GET", "/api/webhooks"),
+            ("GET", "/api/nodes/{id}/permissions"),
+            ("GET", "/api/admin/users"),
+            ("GET", "/api/admin/backups"),
+            ("GET", "/api/metrics"),
+            ("GET", "/api/auth/me"),
+            ("GET", "/api/tokens"),
+            ("POST", "/api/tokens"),
+            ("POST", "/api/usage"),
+            ("GET", "/api/something/new"),
+        ] {
+            assert_eq!(scope_for(m, p), None, "{m} {p} must be closed to a token");
+        }
+    }
+
+    #[test]
+    fn every_open_route_reads() {
+        for (m, p, _) in ROUTES {
+            // The POSTs are reads that carry typed text in a body (#393).
+            assert!(
+                *m == "GET" || ["/nodes/lookup", "/nodes/resolve-titles", "/search"].contains(p),
+                "{m} {p}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_token_is_told_by_its_prefix_and_shape() {
+        let good = format!("{SECRET_PREFIX}{}", "a1".repeat(32));
+        assert!(is_token(&good) && well_formed(&good));
+        assert!(is_token("et_pat_short") && !well_formed("et_pat_short"));
+        assert!(!well_formed(&format!("{SECRET_PREFIX}{}", "A1".repeat(32))));
+        assert!(!is_token("eyJhbGciOi.jwt.value"));
+        assert_eq!(display_prefix(&good), "et_pat_a1a1a1\u{2026}");
+    }
+
+    #[test]
+    fn revoked_wins_and_expiry_is_inclusive() {
+        let now = Timestamp::now();
+        let later = now + Duration::days(1);
+        assert_eq!(status_at(later, None, now), TokenStatus::Active);
+        assert_eq!(status_at(now, None, now), TokenStatus::Expired);
+        assert_eq!(status_at(later, Some(now), now), TokenStatus::Revoked);
+    }
+
+    #[test]
+    fn a_create_request_is_checked() {
+        let ok = CreateToken {
+            name: "  Assistant  ".into(),
+            note: Some("  ".into()),
+            scopes: vec![Scope::NodesRead, Scope::NodesRead],
+            days: 30,
+        };
+        let n = normalize(&ok).unwrap();
+        assert_eq!(
+            (n.name.as_str(), n.note, n.scopes, n.days),
+            ("Assistant", None, vec![Scope::NodesRead], 30)
+        );
+        let bad = |f: fn(&mut CreateToken)| {
+            let mut r = ok.clone();
+            f(&mut r);
+            normalize(&r).unwrap_err()
+        };
+        assert_eq!(bad(|r| r.name = " ".into()), TokenError::Name);
+        assert_eq!(bad(|r| r.name = "x".repeat(MAX_NAME + 1)), TokenError::Name);
+        assert_eq!(bad(|r| r.name = "a\u{0}b".into()), TokenError::Name);
+        assert_eq!(
+            bad(|r| r.note = Some("n".repeat(MAX_NOTE + 1))),
+            TokenError::Note
+        );
+        assert_eq!(bad(|r| r.scopes.clear()), TokenError::NoScope);
+        assert_eq!(bad(|r| r.days = 365), TokenError::Days);
+        assert_eq!(bad(|r| r.days = 0), TokenError::Days);
+    }
+
+    #[test]
+    fn scopes_are_written_as_their_names() {
+        assert_eq!(
+            serde_json::to_string(&Scope::NodesRead).unwrap(),
+            "\"nodes:read\""
+        );
+        for s in Scope::ALL {
+            assert_eq!(Scope::parse(s.as_str()), Some(*s));
+        }
+        assert!(serde_json::from_str::<Scope>("\"nodes:delete\"").is_err());
+    }
+
+    #[test]
+    fn the_secret_is_never_in_a_debug_line() {
+        let now = Timestamp::now();
+        let c = CreatedToken {
+            secret: "et_pat_secretvalue".into(),
+            token: TokenSummary {
+                id: uuid::Uuid::nil(),
+                name: "n".into(),
+                note: None,
+                prefix: "et_pat_secret\u{2026}".into(),
+                scopes: vec![],
+                status: TokenStatus::Active,
+                created_at: now,
+                expires_at: now,
+                revoked_at: None,
+                last_used_at: None,
+                last_used_route: None,
+                last_used_status: None,
+            },
+        };
+        assert!(!format!("{c:?}").contains("secretvalue"));
+    }
+
+    #[test]
+    fn the_time_left_is_said_in_days() {
+        let now = Timestamp::now();
+        assert_eq!(expiry_hint(now + Duration::days(30), now), "30 days left");
+        assert_eq!(expiry_hint(now + Duration::hours(25), now), "1 day left");
+        assert_eq!(
+            expiry_hint(now + Duration::hours(2), now),
+            "less than a day left"
+        );
+        assert_eq!(expiry_hint(now, now), "expired");
+        assert!(expires_soon(now + Duration::days(6), now));
+        assert!(!expires_soon(now + Duration::days(8), now));
+        assert!(
+            !expires_soon(now - Duration::days(1), now),
+            "expired is not soon"
+        );
+    }
+}

@@ -1,3 +1,4 @@
+pub mod api_token;
 pub mod demoted;
 pub mod middleware;
 pub mod oidc;

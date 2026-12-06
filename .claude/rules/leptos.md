@@ -974,6 +974,13 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   changes. A new localStorage key that holds a person's content joins one
   of them. `sw.js` purges cached API answers on a 401 from `/auth/me` and
   on a change of person, and never caches `/api/admin/*`.
+- **API tokens** (`api_tokens_view.rs`, #412): the secret is on the
+  page only between the create answer and Done, in one signal of the
+  page: never in a draft, storage, a URL, a title or a toast. Done is
+  `aria-disabled` until "I've stored this token" is ticked. Revoke,
+  Delete record and Revoke all ask with `InlineConfirm`. Expiry says the
+  date and `expiry_hint`; `expires_soon` marks it. Nothing about rights
+  or scopes is decided in the page beyond `normalize` before sending.
 - **Usage counters** (`ui/src/usage.rs`, `common::usage`): `Layout`
   counts the page on every path change and sends the counts once a
   minute (`SEND_EVERY_MS`) and on `visibilitychange` (hidden) and

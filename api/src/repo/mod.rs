@@ -2,6 +2,7 @@ use common::EmberTroveError;
 
 pub mod account;
 pub mod activity;
+pub mod api_token;
 pub mod attachment;
 pub mod backup;
 pub mod brief;
