@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.56.0] - 2026-12-06
+
 ### Fixed
 
 - **A request the API can't read says why, in JSON (#412).** A missing
