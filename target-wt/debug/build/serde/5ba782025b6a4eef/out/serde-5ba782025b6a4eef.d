@@ -1,0 +1,14 @@
+/Users/julian/projects/ember-trove-tokens/target-wt/debug/build/serde/5ba782025b6a4eef/out/serde-5ba782025b6a4eef.d: /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /Users/julian/projects/ember-trove-tokens/target-wt/debug/build/serde/623dc7e233f8ee5d/out/private.rs
+
+/Users/julian/projects/ember-trove-tokens/target-wt/debug/build/serde/5ba782025b6a4eef/out/libserde-5ba782025b6a4eef.rlib: /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /Users/julian/projects/ember-trove-tokens/target-wt/debug/build/serde/623dc7e233f8ee5d/out/private.rs
+
+/Users/julian/projects/ember-trove-tokens/target-wt/debug/build/serde/5ba782025b6a4eef/out/libserde-5ba782025b6a4eef.rmeta: /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /Users/julian/projects/ember-trove-tokens/target-wt/debug/build/serde/623dc7e233f8ee5d/out/private.rs
+
+/Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs:
+/Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs:
+/Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs:
+/Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs:
+/Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs:
+/Users/julian/projects/ember-trove-tokens/target-wt/debug/build/serde/623dc7e233f8ee5d/out/private.rs:
+
+# env-dep:OUT_DIR=/Users/julian/projects/ember-trove-tokens/target-wt/debug/build/serde/623dc7e233f8ee5d/out

@@ -24,6 +24,9 @@ Keep it current as part of each change (see `POLICY.md` §10).
   fields only): the People directory for a token. No migration.
 - **API tokens, `tasks:write`** (unreleased; #412; owner decision of 2026-12-06
   in chat): create and update tasks, never delete. No migration.
+- **API tokens, the create scopes** (unreleased; #412; owner decision of
+  2026-12-06 in chat): `nodes:create`, `edges:write`, `people:write`,
+  `events:read`, `events:write`; create only. No migration.
 - **Idea, not approved: be ready when a quiet customer project returns**
   (brainstorm of 2026-12-06): prep → call → debrief → park. Owner: "not
   yet, no rush". Build nothing of it until asked.

@@ -16,7 +16,7 @@ use axum::{
     response::Response,
 };
 use common::{
-    api_token::{Refusal, TokenStatus, status_at, token_may_call, well_formed},
+    api_token::{Refusal, Scope, TokenStatus, scope_for, status_at, token_may_call, well_formed},
     auth::AuthClaims,
     when::Timestamp,
 };
@@ -61,6 +61,19 @@ pub fn claims_for(token: &TokenAuth) -> AuthClaims {
     }
 }
 
+/// The 403 for a route outside a token's scopes, naming the scope that
+/// would open it, or saying no token may call it (#412, Muse's review).
+/// The scope table is in the code and on the tokens page: no secret.
+fn refusal_words(needed: Option<Scope>) -> String {
+    match needed {
+        Some(s) => format!(
+            "this token's scopes don't include this route; it needs {}",
+            s.as_str()
+        ),
+        None => "this token's scopes don't include this route; no token may call it".to_string(),
+    }
+}
+
 fn refused(r: Refusal) -> ApiError {
     ApiError::Unauthorized(r.code().to_string())
 }
@@ -95,9 +108,9 @@ pub async fn authenticate(
     if !allowed {
         tracing::info!(token_id = %token.id, route, "api token refused: route not in its scopes");
         let _ = state.api_tokens.touch(token.id, &route, 403).await;
-        return Err(ApiError::Forbidden(
-            "this token's scopes don't include this route".to_string(),
-        ));
+        return Err(ApiError::Forbidden(refusal_words(
+            pattern.as_deref().and_then(|p| scope_for(&method, p)),
+        )));
     }
     request.extensions_mut().insert(claims_for(&token));
     request.extensions_mut().insert(TokenCaller {
@@ -138,6 +151,15 @@ mod tests {
             crate::auth::permissions::subject_scope(&c),
             Some(t.owner_id.as_str())
         );
+    }
+
+    #[test]
+    fn a_refusal_names_the_scope_that_would_open_the_route() {
+        assert_eq!(
+            refusal_words(Some(Scope::TasksWrite)),
+            "this token's scopes don't include this route; it needs tasks:write"
+        );
+        assert!(refusal_words(None).ends_with("no token may call it"));
     }
 
     #[test]
