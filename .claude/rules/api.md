@@ -1932,6 +1932,29 @@ cargo check && cargo clippy -- -D warnings
     the deploy recreate its container (`api` depends on it): a restart
     of a few seconds. Take the VM snapshot first, as for a migration.
 
+## Usage counters (2026-12-05; `common::usage`, migration 067)
+
+- **Anonymous by construction.** `usage_daily(day, event, count)` and
+  `usage_paths(day, from_page, to_page, count)` have no account column,
+  and no statement in `repo/usage.rs` takes one. The day is the
+  database's `CURRENT_DATE`, never the browser's; there is no time of
+  day. Don't add a subject, a session, an id or a timestamp: that turns
+  statistics into a log of a person.
+- **Only names from the closed list are stored**: `common::usage::tally`
+  parses each name (`Event::parse`, `Page::parse`) and drops the rest,
+  so a tab from another release keeps working (204 whatever it sent)
+  and no free text can reach the table. A page is a route
+  (`Page::of_path`), never a path. A new name joins `Page` or `Action`.
+- `POST /usage` is any signed-in person's, behind `require_auth` and the
+  rate limiter, with `DefaultBodyLimit` of `MAX_BODY_BYTES`. The tally
+  holds each key once, so one `INSERT … SELECT … UNNEST … ON CONFLICT`
+  per table never meets the same row twice.
+- `GET /admin/usage` is `require_admin`; `report_days` holds the window
+  to 1..=`KEPT_DAYS`.
+- Not account data: in no backup, no restore, no purge (the purge
+  sweep test finds no owner column). The daily loop in `main.rs` deletes
+  days older than `KEPT_DAYS` (400).
+
 ## Admin permission model
 
 - `require_role()` returns `Ok(())` immediately when `claims.roles.contains("admin")`.

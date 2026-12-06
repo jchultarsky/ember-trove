@@ -83,6 +83,7 @@ pub mod tag;
 pub mod task;
 pub mod task_dependency;
 pub mod template;
+pub mod usage;
 pub mod version;
 pub mod webhook;
 pub mod when;

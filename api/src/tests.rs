@@ -2528,6 +2528,29 @@ impl WebhookRepo for StubWebhookRepo {
     }
 }
 
+/// Records what the usage route would store, and answers a fixed report.
+#[derive(Default, Clone)]
+struct StubUsageRepo {
+    recorded: Arc<std::sync::Mutex<Vec<common::usage::Tally>>>,
+}
+
+#[async_trait::async_trait]
+impl crate::repo::usage::UsageRepo for StubUsageRepo {
+    async fn record(&self, tally: &common::usage::Tally) -> Result<(), EmberTroveError> {
+        self.recorded.lock().unwrap().push(tally.clone());
+        Ok(())
+    }
+    async fn report(&self, days: i32) -> Result<common::usage::UsageReport, EmberTroveError> {
+        Ok(common::usage::UsageReport {
+            days,
+            ..Default::default()
+        })
+    }
+    async fn sweep(&self) -> Result<u64, EmberTroveError> {
+        Ok(0)
+    }
+}
+
 struct StubEditorPrefRepo;
 #[async_trait]
 impl crate::repo::editor_pref::EditorPrefRepo for StubEditorPrefRepo {
@@ -2614,6 +2637,7 @@ fn test_state() -> AppState {
         node_links: Arc::new(StubNodeLinkRepo),
         webhooks: Arc::new(StubWebhookRepo),
         editor_prefs: Arc::new(StubEditorPrefRepo),
+        usage: Arc::new(StubUsageRepo::default()),
         accounts: Arc::new(StubAccountRepo::default()),
         suspended: crate::auth::suspended::SuspendedSet::default(),
         demoted: crate::auth::demoted::DemotedSet::default(),
@@ -12238,4 +12262,83 @@ async fn no_typed_text_is_read_from_a_query_string() {
     );
     let (status, _) = people_call("GET", "/people?limit=5", serde_json::json!({})).await;
     assert_eq!(status, StatusCode::OK, "the plain list stays");
+}
+
+// ── Usage counters (common::usage) ───────────────────────────────────────────
+
+fn usage_app(claims: common::auth::AuthClaims) -> (Router, StubUsageRepo) {
+    let repo = StubUsageRepo::default();
+    let mut state = test_state();
+    state.usage = Arc::new(repo.clone());
+    let app = Router::new()
+        .nest("/usage", crate::routes::usage::router())
+        .nest("/admin/usage", crate::routes::usage::admin_router())
+        .layer(axum::Extension(claims))
+        .with_state(state);
+    (app, repo)
+}
+
+#[tokio::test]
+async fn usage_routes_registered() {
+    assert_route_registered("POST", "/usage").await;
+    assert_route_registered("GET", "/admin/usage").await;
+}
+
+#[tokio::test]
+async fn a_usage_batch_is_stored_folded_and_without_its_sender() {
+    let (app, repo) = usage_app(fake_claims());
+    let body = serde_json::json!({
+        "events": [
+            {"name": "page:node", "count": 2},
+            {"name": "page:node", "count": 1},
+            {"name": "page:a_page_from_a_newer_release", "count": 5},
+            {"name": "action:note_added", "count": 1}
+        ],
+        "paths": [{"from": "my_day", "to": "node", "count": 1}]
+    });
+    let (status, _) = admin_call(&app, "POST", "/usage", &body.to_string()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let recorded = repo.recorded.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 1);
+    use common::usage::{Action, Event, Page};
+    assert_eq!(
+        recorded[0].events,
+        vec![
+            (Event::Visit(Page::Node), 3),
+            (Event::Did(Action::NoteAdded), 1)
+        ]
+    );
+    assert_eq!(recorded[0].paths, vec![(Page::MyDay, Page::Node, 1)]);
+}
+
+#[tokio::test]
+async fn a_usage_batch_of_nothing_known_writes_nothing() {
+    let (app, repo) = usage_app(fake_claims());
+    let body = r#"{"events":[{"name":"my secret title","count":1}]}"#;
+    let (status, _) = admin_call(&app, "POST", "/usage", body).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(repo.recorded.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_usage_batch_over_the_size_cap_is_refused() {
+    let (app, repo) = usage_app(fake_claims());
+    let name = "x".repeat(common::usage::MAX_BODY_BYTES);
+    let body = format!(r#"{{"events":[{{"name":"{name}","count":1}}]}}"#);
+    let (status, _) = admin_call(&app, "POST", "/usage", &body).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(repo.recorded.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn only_an_admin_reads_the_usage_report() {
+    let (app, _) = usage_app(fake_claims());
+    let (status, _) = admin_call(&app, "GET", "/admin/usage", "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (app, _) = usage_app(admin_claims());
+    let (status, body) = admin_call(&app, "GET", "/admin/usage?days=100000", "").await;
+    assert_eq!(status, StatusCode::OK);
+    let report: common::usage::UsageReport = serde_json::from_str(&body).unwrap();
+    assert_eq!(report.days, common::usage::KEPT_DAYS);
 }

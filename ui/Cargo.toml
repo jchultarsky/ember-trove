@@ -70,6 +70,9 @@ web-sys = { version = "0.3", features = [
     "ScrollLogicalPosition",
     "DomTokenList",
     "NodeList", # modal focus trap (query_selector_all)
+    "Navigator", # usage counters: sendBeacon on leaving (usage.rs)
+    "Blob",
+    "BlobPropertyBag",
 ] }
 js-sys = "0.3"
 # `wasm-bindgen`: the clock is `Date.now()` in a browser.

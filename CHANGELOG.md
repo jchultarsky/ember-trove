@@ -6,6 +6,26 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Anonymous usage counters and Admin → Usage.** The app counts, per
+  day, which pages are opened (by route, never by path or id), which
+  page leads to which, and a short list of actions (note added, task
+  done, task put in My Day, palette command, shortcut…), so features
+  and click paths can be weighed over time. An admin reads the totals
+  over 7, 30, 90 or 365 days. Two small tables, kept 400 days
+  (migration 067).
+
+### Security
+
+- **What the usage counters do not record:** no account, no time of
+  day, no id, no title, nothing typed. Only names from a closed list
+  are stored; anything else a browser sends is dropped. The send is
+  authenticated and capped at 16 KiB; the report is admin only. On a
+  one-person installation the daily counts are that person's activity
+  by page and day, which the owner accepted (2026-12-05). The counts
+  are in no backup and no account purge: they belong to no account.
+
 ## [3.47.1] - 2026-12-05
 
 ### Security

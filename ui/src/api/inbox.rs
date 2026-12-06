@@ -19,5 +19,7 @@ pub async fn quick_capture(
         priority: None,
         color: Some(color),
     };
-    post_json("/inbox/quick", &req).await
+    post_json("/inbox/quick", &req)
+        .await
+        .inspect(|_| crate::usage::did(common::usage::Action::CaptureAdded))
 }

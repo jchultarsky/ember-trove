@@ -21,6 +21,7 @@ pub async fn create_capture(body: &str) -> Result<Capture, UiError> {
         },
     )
     .await
+    .inspect(|_| crate::usage::did(common::usage::Action::CaptureAdded))
 }
 
 /// Reword a capture and set its paper (#273).
