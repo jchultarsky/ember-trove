@@ -194,12 +194,17 @@ impl DataKey {
         }
         let (nonce, rest) = sealed.split_at(NONCE_LEN);
         let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| SealError::Unreadable)?;
-        let mut buf = rest.to_vec();
+        // Wiped when dropped: after `open_in_place` it holds the number in
+        // the clear (security review, 2026-12-05).
+        let mut buf = Zeroizing::new(rest.to_vec());
         let plain = self
             .key
             .open_in_place(nonce, Aad::from(place.bytes()), &mut buf)
             .map_err(|_| SealError::Unreadable)?;
-        String::from_utf8(plain.to_vec()).map_err(|_| SealError::Unreadable)
+        // Checked in place, so no other copy of the clear text is made.
+        std::str::from_utf8(plain)
+            .map(str::to_owned)
+            .map_err(|_| SealError::Unreadable)
     }
 }
 

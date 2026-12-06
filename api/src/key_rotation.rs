@@ -108,7 +108,7 @@ pub async fn rotate(pool: &PgPool, keys: &Keyring) -> Result<Rotated, RotationEr
                 .map_err(|_| RotationError::Seal)?,
             key_fingerprint: current.fingerprint(),
         };
-        if company_account::reseal(pool, row.id, &row.sealed, &new).await? {
+        if company_account::reseal(pool, &row, &new).await? {
             out.rotated += 1;
         } else {
             out.changed += 1;

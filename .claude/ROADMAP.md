@@ -17,6 +17,10 @@ Keep it current as part of each change (see `POLICY.md` §10).
   History, people on an event (each account's own). **Next:** S11b
   (calendar view). Rules: "Events" in `.claude/rules/api.md` and
   `.claude/rules/leptos.md`.
+- **v3.47.1 shipped: security review of 3.43 to 3.47** (PR #410;
+  2026-12-05): two independent reviews, no high or medium findings.
+  `DataKey::open` wipes its buffer, `reseal` also matches the place,
+  `every_page` keeps each id once and the dashboard pages by title.
 - **v3.47.0 shipped: three follow-ups** (PRs #407, #408, #409;
   2026-12-05): a shared editor can add a note from the node page
   (`ViewedNode.may_edit`); the dashboard reads every page of projects
