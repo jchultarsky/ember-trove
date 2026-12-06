@@ -11,7 +11,7 @@ Keep it current as part of each change (see `POLICY.md` §10).
 - **API tokens, stage 2** (v3.50.0 shipped 2026-12-06; #412; migration 069): `notes:write`
   adds notes only (no edit, delete or restore), marked "via API token"
   in History, the name told to the author alone.
-- **API tokens, stage 3** (unreleased; #412; migration 070; owner decision of
+- **API tokens, stage 3** (v3.51.0 shipped 2026-12-06; #412; migration 070; owner decision of
   2026-12-06 relayed on the issue): `nodes:write` saves a body (with a
   required `expected_updated_at`, nothing else in the request) or a
   Brief; old body in Versions, old Brief in History, both marked.
