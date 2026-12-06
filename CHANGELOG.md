@@ -6,6 +6,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.50.0] - 2026-12-06
+
+### Added
+
+- **API tokens may add notes (#412, stage 2).** A new scope,
+  `notes:write`, lets a token add a note to a node its owner may edit
+  (`POST /api/nodes/{id}/notes`, `POST /api/notes`). It can't change or
+  delete a note, or write anything else. A note added with a token says
+  so in History and on the Notes page ("via API token “name”"); the
+  token's name is shown to the note's author only, everyone else reads
+  "via an API token". Migration 069 adds the mark to `node_notes`.
+
+### Security
+
+- `notes:write` is the first scope that writes, and it adds only: no
+  route that edits, deletes or restores a note is open to a token. The
+  mark is set by the API from the authenticated token, never from the
+  request body. Backups leave the mark out (a restored note loses it).
+
 ## [3.49.0] - 2026-12-06
 
 ### Added

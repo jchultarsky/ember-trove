@@ -23229,3 +23229,80 @@ async fn api_tokens_are_stored_as_hashes_and_kept_to_their_owner(pool: PgPool) {
     .await;
     assert!(long.is_err());
 }
+
+/// #412 stage 2: a note added with a token keeps the token's id and name,
+/// one typed in the app keeps neither, the backup leaves the mark out, and
+/// the two columns are set together or not at all.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_note_added_with_a_token_is_marked_and_the_mark_stays_out_of_backups(pool: PgPool) {
+    use crate::repo::note::NoteActor;
+    let notes = PgNoteRepo::new(pool.clone());
+    let host = create_node(&pool, "owner-a", "Journal").await;
+    own(&pool, host.id, "owner-a").await;
+    let req = |body: &str| common::note::CreateNoteRequest {
+        body: body.to_string(),
+        color: "default".to_string(),
+    };
+    let via = common::note::ViaToken {
+        id: uuid::Uuid::new_v4(),
+        name: "Muse".into(),
+    };
+    let marked = notes
+        .create_via(host.id, "owner-a", req("from the agent"), Some(&via))
+        .await
+        .expect("marked note");
+    assert!(marked.via_token);
+    assert_eq!(marked.via_token_name.as_deref(), Some("Muse"));
+    let typed = notes
+        .create(host.id, "owner-a", req("typed"))
+        .await
+        .expect("typed note");
+    assert!(!typed.via_token && typed.via_token_name.is_none());
+
+    let reader = NoteActor {
+        subject: "owner-a",
+        admin: false,
+    };
+    let listed = notes.list_for_node(host.id, reader).await.expect("list");
+    let find = |id| listed.iter().find(|n| n.note.id == id).unwrap();
+    assert!(find(marked.id).via_token);
+    assert!(!find(typed.id).via_token);
+    let stored: (Option<uuid::Uuid>,) =
+        sqlx::query_as("SELECT via_token_id FROM node_notes WHERE id = $1")
+            .bind(marked.id.0)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.0, Some(via.id));
+
+    // An edit in the app keeps the mark: it says how the note began.
+    let edited = notes
+        .update(
+            marked.id,
+            reader,
+            common::note::UpdateNoteRequest {
+                body: "from the agent, tidied".into(),
+                color: "default".into(),
+            },
+        )
+        .await
+        .expect("edit");
+    assert!(edited.via_token);
+
+    // The backup carries no mark.
+    let all = notes.list_all().await.expect("all");
+    let archived =
+        common::backup::BackupNote::from(all.into_iter().find(|n| n.id == marked.id).unwrap());
+    let json = serde_json::to_value(&archived).unwrap();
+    assert!(json.get("via_token").is_none() && json.get("via_token_name").is_none());
+
+    // Half a mark is refused.
+    let half = sqlx::query(
+        "INSERT INTO node_notes (node_id, owner_id, body, via_token_id) VALUES ($1, 'owner-a', 'x', $2)",
+    )
+    .bind(host.id.0)
+    .bind(uuid::Uuid::new_v4())
+    .execute(&pool)
+    .await;
+    assert!(half.is_err());
+}

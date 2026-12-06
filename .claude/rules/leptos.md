@@ -981,6 +981,9 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   Delete record and Revoke all ask with `InlineConfirm`. Expiry says the
   date and `expiry_hint`; `expires_soon` marks it. Nothing about rights
   or scopes is decided in the page beyond `normalize` before sending.
+  A note added with a token shows `Note::via_words` beside its date
+  (`note-via-token`), as text; the API has already dropped the token's
+  name for anyone but the author.
 - **Usage counters** (`ui/src/usage.rs`, `common::usage`): `Layout`
   counts the page on every path change and sends the counts once a
   minute (`SEND_EVERY_MS`) and on `visibilitychange` (hidden) and

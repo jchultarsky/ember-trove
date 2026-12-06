@@ -23,9 +23,23 @@ use sha2::{Digest, Sha256};
 
 use crate::{error::ApiError, repo::api_token::TokenAuth, state::AppState};
 
-/// Marks a request made with a token: the token routes refuse it.
-#[derive(Debug, Clone, Copy)]
-pub struct TokenCaller;
+/// Marks a request made with a token: the token routes refuse it, and a
+/// note it adds is marked with it (stage 2).
+#[derive(Debug, Clone)]
+pub struct TokenCaller {
+    pub id: uuid::Uuid,
+    pub name: String,
+}
+
+impl TokenCaller {
+    #[must_use]
+    pub fn via(&self) -> common::note::ViaToken {
+        common::note::ViaToken {
+            id: self.id,
+            name: self.name.clone(),
+        }
+    }
+}
 
 /// The SHA-256 of a secret, as stored.
 #[must_use]
@@ -86,7 +100,10 @@ pub async fn authenticate(
         ));
     }
     request.extensions_mut().insert(claims_for(&token));
-    request.extensions_mut().insert(TokenCaller);
+    request.extensions_mut().insert(TokenCaller {
+        id: token.id,
+        name: token.name.clone(),
+    });
     let response = next.run(request).await;
     let status = response.status().as_u16();
     tracing::info!(token_id = %token.id, route, status, "api token call");
@@ -109,6 +126,7 @@ mod tests {
         let t = TokenAuth {
             id: uuid::Uuid::new_v4(),
             owner_id: "f1eb2590-0091-70e4-d9b3-24e4a23d24d1".into(),
+            name: "t".into(),
             scopes: vec![common::api_token::Scope::NodesRead],
             expires_at: Timestamp::now(),
             revoked_at: None,

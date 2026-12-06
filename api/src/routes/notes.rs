@@ -17,6 +17,7 @@ use garde::Validate;
 use uuid::Uuid;
 
 use crate::{
+    auth::api_token::TokenCaller,
     auth::permissions::{is_admin, require_editor, require_viewer, subject_scope},
     error::ApiError,
     repo::note::{NoteActor, NoteFeedFilter},
@@ -62,6 +63,9 @@ async fn list_notes(
         .list_for_node(NodeId(node_id), actor(&claims))
         .await?;
     name_mentions(&state, &claims, notes.iter_mut()).await?;
+    for n in &mut notes {
+        n.note.for_reader(&claims.sub);
+    }
     Ok(Json(notes))
 }
 
@@ -88,7 +92,14 @@ async fn name_mentions<'a>(
 
 /// A note just written, with the people it mentions as its writer may
 /// know them.
-async fn saved(state: &AppState, claims: &AuthClaims, note: Note) -> Result<SavedNote, ApiError> {
+async fn saved(
+    state: &AppState,
+    claims: &AuthClaims,
+    mut note: Note,
+) -> Result<SavedNote, ApiError> {
+    // A node's owner may restore someone else's note: the token's name is
+    // still the author's alone.
+    note.for_reader(&claims.sub);
     let mentions = state
         .mentions
         .for_notes(
@@ -101,10 +112,12 @@ async fn saved(state: &AppState, claims: &AuthClaims, note: Note) -> Result<Save
     Ok(SavedNote { note, mentions })
 }
 
-/// POST /nodes/:id/notes — create a note.
+/// POST /nodes/:id/notes — create a note. Made with a token
+/// (`notes:write`, #412 stage 2), the note is marked with it.
 async fn create_note(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<TokenCaller>>,
     Path(node_id): Path<Uuid>,
     Json(req): Json<CreateNoteRequest>,
 ) -> Result<(StatusCode, Json<SavedNote>), ApiError> {
@@ -112,9 +125,10 @@ async fn create_note(
     req.validate()
         .map_err(|e| ApiError::Validation(e.to_string()))?;
 
+    let via = caller.map(|Extension(c)| c.via());
     let note = state
         .notes
-        .create(NodeId(node_id), &claims.sub, req)
+        .create_via(NodeId(node_id), &claims.sub, req, via.as_ref())
         .await?;
     Ok((
         StatusCode::CREATED,
@@ -129,14 +143,16 @@ async fn create_note(
 async fn create_note_on_node(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<TokenCaller>>,
     Json(req): Json<CreateFeedNoteRequest>,
 ) -> Result<(StatusCode, Json<SavedNote>), ApiError> {
     require_editor(state.permissions.as_ref(), &claims, req.node_id).await?;
     req.validate()
         .map_err(|e| ApiError::Validation(e.to_string()))?;
+    let via = caller.map(|Extension(c)| c.via());
     let note = state
         .notes
-        .create(req.node_id, &claims.sub, req.note)
+        .create_via(req.node_id, &claims.sub, req.note, via.as_ref())
         .await?;
     Ok((
         StatusCode::CREATED,
@@ -226,6 +242,9 @@ async fn feed_for(
     // The feed is what the caller may read; the names are for the caller
     // in person, an admin included (S9).
     name_mentions(state, claims, feed.iter_mut().map(|f| &mut f.note)).await?;
+    for f in &mut feed {
+        f.note.note.for_reader(&claims.sub);
+    }
     Ok(Json(feed))
 }
 

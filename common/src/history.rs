@@ -198,6 +198,8 @@ mod tests {
                 updated_at: at(minutes),
                 // Edited much later: its place does not move.
                 edited_at: Some(at(minutes + 10_000)),
+                via_token: false,
+                via_token_name: None,
             },
             may_edit: false,
             may_remove: false,

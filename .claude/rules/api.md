@@ -1949,8 +1949,9 @@ cargo check && cargo clippy -- -D warnings
   closed to tokens until it is added there, after asking what it
   answers. Never add the export, people, companies, events,
   attachments, webhooks, permissions, admin, metrics, backups, auth,
-  usage or token routes to `nodes:read`. `every_open_route_reads` holds
-  the scope to reads.
+  usage or token routes to `nodes:read`.
+  `nodes_read_only_reads_and_notes_write_only_adds_notes` holds each
+  scope to what it says.
 - The token routes (`routes/api_tokens.rs`) are owner only, no admin
   bypass (`&claims.sub`), and refuse a call that carries `TokenCaller`
   (a token's) even though the gate already did.
@@ -1965,7 +1966,21 @@ cargo check && cargo clippy -- -D warnings
   (no credential goes into an archive) and a restore leaves them alone.
 - Suspension: the token path runs inside `reject_suspended`, so a
   suspended account's tokens stop at once.
-- **Write scopes (later stages)**: a token's body save must require
+- **`notes:write` (stage 2, migration 069) adds notes, nothing else.**
+  Its routes are the two note creates; `nodes_read_only_reads_and_notes_write_only_adds_notes`
+  holds the table to that, and the edit, delete and restore of a note
+  stay closed (`a_notes_write_token_adds_notes_…`).
+  - The mark is `node_notes.via_token_id` / `via_token_name`, set by
+    `NoteRepo::create_via` from `TokenCaller` (inserted by the token
+    path, never read from the body: `a_note_typed_in_the_app_is_never_marked_…`).
+    No foreign key: deleting a token's record leaves History as it was.
+  - **SECURITY: the name is the author's.** `Note::for_reader` drops it
+    for anyone but the note's owner; every route that answers a note
+    calls it (`list_notes`, the feed, `saved`). A new one does too.
+    Everyone is told *that* a token wrote it (`via_token`).
+  - Not in a backup (`BackupNote::from` leaves it out): a restored note
+    loses the mark. An edit in the app keeps it.
+- **Body writes (stage 3)**: a token's body save must require
   `expected_updated_at`, and its writes are marked in History.
 
 ## Usage counters (2026-12-05; `common::usage`, migration 067)

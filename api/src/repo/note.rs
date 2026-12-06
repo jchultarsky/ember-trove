@@ -3,7 +3,7 @@ use common::when::Timestamp;
 use common::{
     EmberTroveError,
     id::{NodeId, NoteId},
-    note::{CreateNoteRequest, FeedNote, Note, NoteSort, ReaderNote, UpdateNoteRequest},
+    note::{CreateNoteRequest, FeedNote, Note, NoteSort, ReaderNote, UpdateNoteRequest, ViaToken},
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -88,7 +88,8 @@ fn note_cols(alias: &str) -> String {
     };
     format!(
         "{a}id, {a}node_id, {a}owner_id, {a}body, {a}color, \
-         {a}created_at, {a}updated_at, {a}edited_at"
+         {a}created_at, {a}updated_at, {a}edited_at, \
+         {a}via_token_id IS NOT NULL AS via_token, {a}via_token_name"
     )
 }
 
@@ -114,6 +115,20 @@ pub trait NoteRepo: Send + Sync {
         owner_id: &str,
         req: CreateNoteRequest,
     ) -> Result<Note, EmberTroveError>;
+
+    /// [`NoteRepo::create`], marked as added with the token `via` (#412,
+    /// stage 2). `None` is an ordinary create. The default ignores `via`:
+    /// only the Postgres repo records it.
+    async fn create_via(
+        &self,
+        node_id: NodeId,
+        owner_id: &str,
+        req: CreateNoteRequest,
+        via: Option<&ViaToken>,
+    ) -> Result<Note, EmberTroveError> {
+        let _ = via;
+        self.create(node_id, owner_id, req).await
+    }
 
     /// Update the body and colour of an existing note. Only its author may,
     /// and only while they can still write on its node. Anyone else gets
@@ -187,6 +202,8 @@ struct NoteRow {
     created_at: Timestamp,
     updated_at: Timestamp,
     edited_at: Option<Timestamp>,
+    via_token: bool,
+    via_token_name: Option<String>,
 }
 
 impl NoteRow {
@@ -200,6 +217,8 @@ impl NoteRow {
             created_at: self.created_at,
             updated_at: self.updated_at,
             edited_at: self.edited_at,
+            via_token: self.via_token,
+            via_token_name: self.via_token_name,
         }
     }
 }
@@ -254,12 +273,13 @@ pub(crate) async fn insert_note(
     node_id: NodeId,
     owner_id: &str,
     req: &CreateNoteRequest,
+    via: Option<&ViaToken>,
 ) -> Result<Note, EmberTroveError> {
     let mentioned = common::mention::mentioned_ids(&req.body);
     let row = sqlx::query_as::<_, NoteRow>(&format!(
         r#"
-        INSERT INTO node_notes (node_id, owner_id, body, color)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO node_notes (node_id, owner_id, body, color, via_token_id, via_token_name)
+        VALUES ($1, $2, $3, $4, $5, $6)
         RETURNING {cols}
         "#,
         cols = note_cols(""),
@@ -268,6 +288,8 @@ pub(crate) async fn insert_note(
     .bind(owner_id)
     .bind(&req.body)
     .bind(&req.color)
+    .bind(via.map(|v| v.id))
+    .bind(via.map(|v| v.name.as_str()))
     .fetch_one(&mut *conn)
     .await
     .map_err(|e| EmberTroveError::Internal(format!("create note failed: {e}")))?;
@@ -306,9 +328,19 @@ impl NoteRepo for PgNoteRepo {
         owner_id: &str,
         req: CreateNoteRequest,
     ) -> Result<Note, EmberTroveError> {
+        self.create_via(node_id, owner_id, req, None).await
+    }
+
+    async fn create_via(
+        &self,
+        node_id: NodeId,
+        owner_id: &str,
+        req: CreateNoteRequest,
+        via: Option<&ViaToken>,
+    ) -> Result<Note, EmberTroveError> {
         let db_err = |e: sqlx::Error| EmberTroveError::Internal(format!("create note failed: {e}"));
         let mut tx = self.pool.begin().await.map_err(db_err)?;
-        let note = insert_note(&mut tx, node_id, owner_id, &req).await?;
+        let note = insert_note(&mut tx, node_id, owner_id, &req, via).await?;
         tx.commit().await.map_err(db_err)?;
         Ok(note)
     }
