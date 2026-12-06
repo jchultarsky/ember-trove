@@ -48,13 +48,24 @@ async function makeToken(
   page: Page,
   name: string,
   // peopleRead makes a token with people:read alone.
-  opts: { notesWrite?: boolean; nodesWrite?: boolean; peopleRead?: boolean } = {},
+  opts: {
+    notesWrite?: boolean;
+    nodesWrite?: boolean;
+    peopleRead?: boolean;
+    tasksWrite?: boolean;
+    // Exact scope names to tick, for the create scopes.
+    also?: string[];
+  } = {},
 ): Promise<string> {
   await page.goto('/tokens');
   await expect(page.getByTestId('token-create')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('textbox', { name: 'Name' }).fill(name);
-  if (opts.notesWrite) await page.getByRole('checkbox', { name: /notes:write/ }).check();
-  if (opts.nodesWrite) await page.getByRole('checkbox', { name: /nodes:write/ }).check();
+  if (opts.notesWrite) await page.getByRole('checkbox', { name: /^notes:write/ }).check();
+  if (opts.nodesWrite) await page.getByRole('checkbox', { name: /^nodes:write/ }).check();
+  if (opts.tasksWrite) await page.getByRole('checkbox', { name: /^tasks:write/ }).check();
+  for (const scope of opts.also ?? []) {
+    await page.getByRole('checkbox', { name: new RegExp(`^${scope}`) }).check();
+  }
   // Anchored: nodes:read's words mention people:read.
   if (opts.peopleRead) {
     await page.getByRole('checkbox', { name: /^people:read/ }).check();
@@ -366,6 +377,113 @@ test('a people:read token finds a person by name or address and is told nothing 
     ['GET', '/api/nodes'],
   ] as const) {
     const res = await request.fetch(url, { method: m, ...asToken(people), data: m === 'POST' ? {} : undefined });
+    expect(res.status(), `${m} ${url}`).toBe(403);
+  }
+});
+
+test('a tasks:write token adds and changes a task and deletes none', async ({ page, request }) => {
+  const project = await createProject(request, `${NOTE_NODES}${Date.now()}`);
+  const secret = await makeToken(page, 'e2e tok tasks', { tasksWrite: true });
+
+  const made = await request.post(`/api/nodes/${project.id}/tasks`, {
+    ...asToken(secret),
+    data: { title: 'e2e tok task' },
+  });
+  expect(made.status()).toBe(201);
+  const task = await made.json();
+
+  const done = await request.patch(`/api/tasks/${task.id}`, {
+    ...asToken(secret),
+    data: { status: 'done' },
+  });
+  expect(done.status()).toBe(200);
+  expect((await done.json()).status).toBe('done');
+
+  for (const [m, url] of [
+    ['DELETE', `/api/tasks/${task.id}`],
+    ['PUT', '/api/tasks/reorder'],
+    ['POST', `/api/tasks/${task.id}/dependencies`],
+  ] as const) {
+    const res = await request.fetch(url, { method: m, ...asToken(secret), data: {} });
+    expect(res.status(), `${m} ${url}`).toBe(403);
+  }
+  // The task is still there, done, as the owner sees it.
+  const listed = await (await request.get(`/api/nodes/${project.id}/tasks`)).json();
+  expect(listed.map((t: { id: string; status: string }) => [t.id, t.status])).toEqual([
+    [task.id, 'done'],
+  ]);
+});
+
+test('the create scopes make a node, a link, a person on it and an event, and change nothing', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const secret = await makeToken(page, 'e2e tok create', {
+    also: ['nodes:create', 'edges:write', 'people:write', 'events:read', 'events:write'],
+  });
+  const as = asToken(secret);
+
+  // nodes:create: a Project, marked in its Activity.
+  const made = await request.post('/api/nodes', {
+    ...as,
+    data: { title: `${NOTE_NODES}made ${stamp}`, node_type: 'project' },
+  });
+  expect(made.status()).toBe(201);
+  const project = await made.json();
+  const audit = await (
+    await request.get(`/api/nodes/${project.id}/activity?scope=audit`)
+  ).json();
+  const created = audit.find((e: { action: string }) => e.action === 'created');
+  expect(created?.metadata?.via_token).toBe(true);
+
+  // edges:write: a related_to link to another of the owner's nodes.
+  const other = await createProject(request, `${NOTE_NODES}other ${stamp}`);
+  const edge = await request.post('/api/edges', {
+    ...as,
+    data: { source_id: project.id, target_id: other.id, edge_type: 'related_to' },
+  });
+  expect(edge.status()).toBe(201);
+  const edgeId = (await edge.json()).id;
+
+  // people:write: a new person, put on the Project.
+  const person = await request.post('/api/people', {
+    ...as,
+    data: { display_name: `${PEOPLE}Bea ${stamp}` },
+  });
+  expect(person.status()).toBe(201);
+  const personId = (await person.json()).id;
+  const member = await request.post(`/api/nodes/${project.id}/people`, {
+    ...as,
+    data: { person_id: personId, role: 'sponsor' },
+  });
+  expect(member.status()).toBe(201);
+
+  // events:write and events:read: an event on the Project, read back.
+  const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  const event = await request.post('/api/events', {
+    ...as,
+    data: { title: `${NOTE_NODES}call ${stamp}`, on_day: day, label: 'call', node_id: project.id },
+  });
+  expect(event.status()).toBe(201);
+  const eventId = (await event.json()).id;
+  expect(
+    (await request.put(`/api/events/${eventId}/people/${personId}`, as)).status(),
+  ).toBe(200);
+  const listed = await (await request.get(`/api/nodes/${project.id}/events`, as)).json();
+  expect(listed.events.map((e: { id: string }) => e.id)).toEqual([eventId]);
+
+  // Nothing can be changed or deleted.
+  for (const [m, url] of [
+    ['DELETE', `/api/nodes/${project.id}`],
+    ['DELETE', `/api/edges/${edgeId}`],
+    ['DELETE', `/api/people/${personId}`],
+    ['PUT', `/api/people/${personId}`],
+    ['DELETE', `/api/events/${eventId}`],
+    ['PUT', `/api/events/${eventId}`],
+    ['GET', '/api/people'],
+  ] as const) {
+    const res = await request.fetch(url, { method: m, ...as, data: m === 'PUT' ? {} : undefined });
     expect(res.status(), `${m} ${url}`).toBe(403);
   }
 });

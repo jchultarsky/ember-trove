@@ -6,6 +6,60 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.54.0] - 2026-12-06
+
+### Added
+
+- **Tokens can create, never change or delete (#412).** Five new scopes
+  (owner decision, 2026-12-06), each off until ticked:
+  - `nodes:create`: `POST /api/nodes`. The creation says "via an API
+    token" in the node's Activity.
+  - `edges:write`: `POST /api/edges`, a home included, under the app's
+    link rules.
+  - `people:write`: `POST /api/people` and `POST /api/nodes/{id}/people`
+    (a person you own, on a node you own).
+  - `events:read`: `GET /api/events`, `GET /api/events/{id}`,
+    `GET /api/nodes/{id}/events`.
+  - `events:write`: `POST /api/events`, and
+    `PUT /api/events/{id}/people/{person_id}`.
+
+- **A token can add and change tasks (#412).** A new scope,
+  `tasks:write` (owner decision, 2026-12-06), opens
+  `POST /api/nodes/{id}/tasks`, `POST /api/tasks` and
+  `PATCH /api/tasks/{id}`, under the same rights checks as the app: a
+  Project the owner may edit, and a move to another account's Project
+  only from one the owner owns.
+
+### Changed
+
+- A token's 403 for a route outside its scopes names the scope that
+  would open it ("it needs tasks:write"), or says no token may call it.
+
+### Security
+
+- The create scopes change and delete nothing: deleting or renaming a
+  node, removing or converting a link, editing or deleting a person,
+  changing or removing a membership, and changing or deleting an event
+  all answer a token 403. Each route keeps its own rights checks. Links,
+  people, memberships and events a token makes carry no mark (none of
+  them has History); the token's log line records each call.
+  `events:read` answers the people you named on each event, by name;
+  `people:write` answers a collision's 409 with your people who have
+  that address, as the app does.
+- `tasks:write` never deletes, restores or reorders a task, and never
+  changes what a task waits for: those routes answer a token 403. A
+  task a token made or changed carries no mark of it (tasks have no
+  History); the token's own log line records each call.
+
+### Fixed
+
+- **A refused Brief save says what to send (#412).** A first Brief saved
+  with the node's version, which an assistant tried first, got "the brief
+  changed since you opened it", with no hint. A 412 now says which case it
+  is: there is no Brief now (send `expected_updated_at` as null, or leave
+  it out), there is one (send its `updated_at`), or it changed since it was
+  read (`common::brief::version_refusal`).
+
 ## [3.53.0] - 2026-12-06
 
 ### Added

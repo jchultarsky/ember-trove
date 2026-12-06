@@ -58,6 +58,32 @@ pub enum Scope {
     /// token that reads nodes doesn't also read contacts.
     #[serde(rename = "people:read")]
     PeopleRead,
+    /// Add tasks to Projects the owner may edit, and change them (owner
+    /// decision, 2026-12-06). Never delete, restore or reorder one, nor
+    /// touch its dependencies.
+    #[serde(rename = "tasks:write")]
+    TasksWrite,
+    /// Create a node (owner decision, 2026-12-06: create only). Never
+    /// delete, rename or change its status; a body afterwards needs
+    /// `nodes:write`.
+    #[serde(rename = "nodes:create")]
+    NodesCreate,
+    /// Make a link between two nodes, a home included, under the app's
+    /// rules. Never delete or convert one.
+    #[serde(rename = "edges:write")]
+    EdgesWrite,
+    /// Add a person to the registry and put a person on a node. Never
+    /// change or delete an existing person, nor change or remove a
+    /// membership.
+    #[serde(rename = "people:write")]
+    PeopleWrite,
+    /// Read the calendar's events and a node's events.
+    #[serde(rename = "events:read")]
+    EventsRead,
+    /// Add an event, and name a person on one. Never change or delete an
+    /// event.
+    #[serde(rename = "events:write")]
+    EventsWrite,
 }
 
 impl Scope {
@@ -66,6 +92,12 @@ impl Scope {
         Scope::NotesWrite,
         Scope::NodesWrite,
         Scope::PeopleRead,
+        Scope::TasksWrite,
+        Scope::NodesCreate,
+        Scope::EdgesWrite,
+        Scope::PeopleWrite,
+        Scope::EventsRead,
+        Scope::EventsWrite,
     ];
 
     #[must_use]
@@ -75,6 +107,12 @@ impl Scope {
             Scope::NotesWrite => "notes:write",
             Scope::NodesWrite => "nodes:write",
             Scope::PeopleRead => "people:read",
+            Scope::TasksWrite => "tasks:write",
+            Scope::NodesCreate => "nodes:create",
+            Scope::EdgesWrite => "edges:write",
+            Scope::PeopleWrite => "people:write",
+            Scope::EventsRead => "events:read",
+            Scope::EventsWrite => "events:write",
         }
     }
 
@@ -106,6 +144,33 @@ impl Scope {
                 "Look up your People: each one's name, company, position and email addresses, \
                  to match a name or an address to the right person. Never a phone number, a \
                  postal address, a birthday or the notes. Nothing can be changed."
+            }
+            Scope::TasksWrite => {
+                "Add tasks to Projects you can edit, and change them: title, notes, due \
+                 date, priority, state, done. A token can't delete, restore or reorder a task, \
+                 or change what it waits for."
+            }
+            Scope::NodesCreate => {
+                "Create nodes. A token can't delete, rename or change the status of one; to \
+                 change a body afterwards it needs nodes:write. The creation says \
+                 \"via an API token\" in Activity."
+            }
+            Scope::EdgesWrite => {
+                "Link two nodes you may link, a home included, under the same rules as the \
+                 app. A token can't remove or convert a link."
+            }
+            Scope::PeopleWrite => {
+                "Add people to your People, and put one of your people on a node you own. A \
+                 token can't change or delete a person, or change or remove someone's place \
+                 on a node."
+            }
+            Scope::EventsRead => {
+                "Read your calendar's events and a node's events, with the people you named \
+                 on them."
+            }
+            Scope::EventsWrite => {
+                "Add events, and name one of your people on an event. A token can't change \
+                 or delete an event."
             }
         }
     }
@@ -150,6 +215,22 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("GET", "/people/directory", Scope::PeopleRead),
     ("POST", "/people/directory/search", Scope::PeopleRead),
     ("GET", "/people/directory/{id}", Scope::PeopleRead),
+    // tasks:write: create and update, under the routes' own rights checks.
+    // Never delete, restore, reorder or the dependency routes.
+    ("POST", "/nodes/{node_id}/tasks", Scope::TasksWrite),
+    ("POST", "/tasks", Scope::TasksWrite),
+    ("PATCH", "/tasks/{id}", Scope::TasksWrite),
+    // The create scopes (owner decision, 2026-12-06): create, never change
+    // or delete. Each route keeps its own rights checks.
+    ("POST", "/nodes", Scope::NodesCreate),
+    ("POST", "/edges", Scope::EdgesWrite),
+    ("POST", "/people", Scope::PeopleWrite),
+    ("POST", "/nodes/{node_id}/people", Scope::PeopleWrite),
+    ("GET", "/events", Scope::EventsRead),
+    ("GET", "/events/{id}", Scope::EventsRead),
+    ("GET", "/nodes/{id}/events", Scope::EventsRead),
+    ("POST", "/events", Scope::EventsWrite),
+    ("PUT", "/events/{id}/people/{person_id}", Scope::EventsWrite),
 ];
 
 /// Why a token's `PUT /nodes/{id}` is refused, from the request alone, or
@@ -588,7 +669,6 @@ mod tests {
         assert_eq!(scope_for("PUT", "/api/nodes/{id}"), Some(Scope::NodesWrite));
         for (m, p) in [
             ("DELETE", "/api/nodes/{id}"),
-            ("POST", "/api/nodes"),
             ("GET", "/api/export"),
             ("GET", "/api/nodes/{id}/export"),
             ("GET", "/api/people"),
@@ -597,9 +677,22 @@ mod tests {
             ("GET", "/api/people/{id}/mentions"),
             ("GET", "/api/people/birthdays"),
             ("PUT", "/api/people/{id}"),
+            ("DELETE", "/api/tasks/{id}"),
+            ("POST", "/api/tasks/{id}/restore"),
+            ("PUT", "/api/tasks/reorder"),
+            ("POST", "/api/tasks/{id}/dependencies"),
+            ("DELETE", "/api/tasks/{id}/dependencies/{other}"),
             ("GET", "/api/companies"),
             ("POST", "/api/companies/{id}/accounts/{account_id}/reveal"),
-            ("GET", "/api/events"),
+            ("PUT", "/api/events/{id}"),
+            ("DELETE", "/api/events/{id}"),
+            ("DELETE", "/api/events/{id}/people/{person_id}"),
+            ("DELETE", "/api/edges/{id}"),
+            ("POST", "/api/edges/{id}/convert"),
+            ("DELETE", "/api/people/{id}"),
+            ("PUT", "/api/nodes/{node_id}/people/{membership_id}"),
+            ("DELETE", "/api/nodes/{node_id}/people/{membership_id}"),
+            ("POST", "/api/people/{id}/merge"),
             ("GET", "/api/attachments/{id}/download"),
             ("GET", "/api/webhooks"),
             ("GET", "/api/nodes/{id}/permissions"),
@@ -636,6 +729,23 @@ mod tests {
                 ),
                 // The directory and nothing else of People; the one POST
                 // is its search, which carries the typed text in a body.
+                Scope::NodesCreate => assert!(*m == "POST" && *p == "/nodes", "{m} {p}"),
+                Scope::EdgesWrite => assert!(*m == "POST" && *p == "/edges", "{m} {p}"),
+                Scope::PeopleWrite => assert!(
+                    *m == "POST" && ["/people", "/nodes/{node_id}/people"].contains(p),
+                    "{m} {p}"
+                ),
+                Scope::EventsRead => assert!(*m == "GET", "{m} {p}"),
+                Scope::EventsWrite => assert!(
+                    (*m == "POST" && *p == "/events")
+                        || (*m == "PUT" && *p == "/events/{id}/people/{person_id}"),
+                    "{m} {p}"
+                ),
+                Scope::TasksWrite => assert!(
+                    (*m == "POST" && ["/nodes/{node_id}/tasks", "/tasks"].contains(p))
+                        || (*m == "PATCH" && *p == "/tasks/{id}"),
+                    "{m} {p}"
+                ),
                 Scope::PeopleRead => assert!(
                     p.starts_with("/people/directory")
                         && (*m == "GET" || *p == "/people/directory/search"),
@@ -649,18 +759,27 @@ mod tests {
             ("DELETE", "/api/notes/{note_id}"),
             ("POST", "/api/notes/{note_id}/restore"),
             ("POST", "/api/notes/feed"),
-            ("POST", "/api/nodes"),
             ("DELETE", "/api/nodes/{id}"),
             ("DELETE", "/api/nodes/{node_id}/brief"),
             ("PUT", "/api/nodes/{id}/project-state"),
             ("PUT", "/api/nodes/{id}/home"),
             ("POST", "/api/nodes/{id}/versions/{version_id}/restore"),
-            ("POST", "/api/edges"),
-            ("POST", "/api/nodes/{node_id}/tasks"),
+            ("POST", "/api/nodes/{id}/duplicate"),
             ("POST", "/api/captures"),
         ] {
             assert_eq!(scope_for(m, p), None, "{m} {p}");
         }
+        assert_eq!(
+            scope_for("POST", "/api/nodes/{node_id}/tasks"),
+            Some(Scope::TasksWrite)
+        );
+        assert_eq!(scope_for("POST", "/api/nodes"), Some(Scope::NodesCreate));
+        assert_eq!(scope_for("POST", "/api/edges"), Some(Scope::EdgesWrite));
+        assert_eq!(scope_for("GET", "/api/events"), Some(Scope::EventsRead));
+        assert_eq!(
+            scope_for("PATCH", "/api/tasks/{id}"),
+            Some(Scope::TasksWrite)
+        );
         assert_eq!(
             scope_for("POST", "/api/nodes/{node_id}/notes/"),
             Some(Scope::NotesWrite)

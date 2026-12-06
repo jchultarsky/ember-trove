@@ -13406,3 +13406,189 @@ async fn a_token_without_people_read_has_no_directory() {
         assert!(answer.contains("token's scopes"), "{answer}");
     }
 }
+
+// ── tasks:write (#412, owner decision 2026-12-06) ────────────────────────────
+
+#[tokio::test]
+async fn a_tasks_write_token_adds_and_changes_tasks_and_deletes_none() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    repo.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::TasksWrite],
+    );
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo.clone());
+    let project = az_node(AZ_MY_PROJECT).0;
+    let task = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    // Past the gate: the routes' own rights checks decide.
+    for (m, uri, body) in [
+        (
+            "POST",
+            format!("/nodes/{project}/tasks"),
+            r#"{"title":"t"}"#.to_string(),
+        ),
+        (
+            "POST",
+            "/tasks".to_string(),
+            format!(r#"{{"title":"t","node_id":"{project}"}}"#),
+        ),
+        (
+            "PATCH",
+            format!("/tasks/{task}"),
+            r#"{"title":"t"}"#.to_string(),
+        ),
+    ] {
+        let (status, answer) = token_call_with(state.clone(), m, &uri, TOKEN_A, &body).await;
+        assert!(
+            status != StatusCode::UNAUTHORIZED && !answer.contains("token's scopes"),
+            "{m} {uri} must be open (got {status}: {answer})"
+        );
+    }
+    // Never a delete, a restore, a reorder or a dependency.
+    for (m, uri) in [
+        ("DELETE", format!("/tasks/{task}")),
+        ("POST", format!("/tasks/{task}/restore")),
+        ("PUT", "/tasks/reorder".to_string()),
+        ("POST", format!("/tasks/{task}/dependencies")),
+        ("DELETE", format!("/tasks/{task}/dependencies/{other}")),
+        ("DELETE", format!("/tasks/{task}/dependencies/not-shown")),
+        ("GET", format!("/nodes/{project}/tasks")),
+        ("POST", "/nodes".to_string()),
+    ] {
+        let (status, answer) = token_call_on(state.clone(), m, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}: {answer}");
+        assert!(answer.contains("token's scopes"), "{m} {uri}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_without_tasks_write_adds_no_task() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    repo.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[
+            Scope::NodesRead,
+            Scope::NotesWrite,
+            Scope::NodesWrite,
+            Scope::PeopleRead,
+        ],
+    );
+    let project = az_node(AZ_TASKS_PROJECT).0;
+    for (m, uri) in [
+        ("POST", format!("/nodes/{project}/tasks")),
+        ("POST", "/tasks".to_string()),
+        ("PATCH", format!("/tasks/{}", Uuid::new_v4())),
+    ] {
+        let (status, answer) = token_call(&repo, m, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_is_told_a_route_does_not_exist_apart_from_one_it_may_not_call() {
+    let repo = StubTokenRepo::default();
+    repo.add("test-sub", TOKEN_A, a_day_from_now(), false);
+    let (status, answer) = token_call(&repo, "GET", "/something/new", TOKEN_A).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    assert!(!answer.contains("token's scopes"), "{answer}");
+    let (status, answer) = token_call(&repo, "POST", "/nodes", TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    // A path that doesn't exist is answered before any token is read (the
+    // router's fallback), so a bad token gets the same 404: it learns
+    // nothing about tokens. (An existing path with another method, like
+    // `POST /nodes/{id}/edges`, is a scope refusal: the gate can't tell
+    // a missing method from a closed one without running the route.)
+    let (status, _) = token_call(
+        &repo,
+        "GET",
+        "/something/new",
+        "et_pat_00000000000000000000000000000000000000000000000000000000000000ee",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// ── The create scopes (#412, owner decision 2026-12-06) ──────────────────────
+
+/// Each create scope opens its own routes and nothing else. The bodies are
+/// ones the extractors refuse: a 400 or 422 proves the call got past the
+/// token's gate without running a route.
+#[tokio::test]
+async fn each_create_scope_opens_its_routes_and_no_change_or_delete() {
+    use common::api_token::Scope;
+    let x = "not-an-id";
+    let cases: [(Scope, Vec<(&str, String)>); 5] = [
+        (Scope::NodesCreate, vec![("POST", "/nodes".into())]),
+        (Scope::EdgesWrite, vec![("POST", "/edges".into())]),
+        (
+            Scope::PeopleWrite,
+            vec![
+                ("POST", "/people".into()),
+                ("POST", format!("/nodes/{}/people", Uuid::new_v4())),
+            ],
+        ),
+        (
+            Scope::EventsRead,
+            vec![
+                ("GET", "/events".into()),
+                ("GET", format!("/events/{x}")),
+                ("GET", format!("/nodes/{x}/events")),
+            ],
+        ),
+        (
+            Scope::EventsWrite,
+            vec![
+                ("POST", "/events".into()),
+                ("PUT", format!("/events/{x}/people/{x}")),
+            ],
+        ),
+    ];
+    let id = Uuid::new_v4();
+    let closed = [
+        ("DELETE", format!("/nodes/{id}")),
+        ("PUT", format!("/nodes/{id}")),
+        ("POST", format!("/nodes/{id}/duplicate")),
+        ("PUT", format!("/nodes/{id}/home")),
+        ("DELETE", format!("/edges/{id}")),
+        ("POST", format!("/edges/{id}/convert")),
+        ("GET", "/people".to_string()),
+        ("PUT", format!("/people/{id}")),
+        ("DELETE", format!("/people/{id}")),
+        ("PUT", format!("/nodes/{id}/people/{id}")),
+        ("DELETE", format!("/nodes/{id}/people/{id}")),
+        ("PUT", format!("/events/{id}")),
+        ("DELETE", format!("/events/{id}")),
+        ("DELETE", format!("/events/{id}/people/{id}")),
+        ("GET", "/companies".to_string()),
+    ];
+    for (scope, open) in cases {
+        let repo = StubTokenRepo::default();
+        repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, &[scope]);
+        let mut state = test_state();
+        state.api_tokens = Arc::new(repo);
+        for (m, uri) in &open {
+            let (status, answer) = token_call_with(state.clone(), m, uri, TOKEN_A, "{}").await;
+            assert!(
+                status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY,
+                "{scope:?}: {m} {uri} must reach the route (got {status}: {answer})"
+            );
+        }
+        for (m, uri) in &closed {
+            let (status, answer) = token_call_with(state.clone(), m, uri, TOKEN_A, "{}").await;
+            assert_eq!(
+                status,
+                StatusCode::FORBIDDEN,
+                "{scope:?}: {m} {uri}: {answer}"
+            );
+        }
+    }
+}

@@ -206,7 +206,7 @@ async fn convert_capture(
         Made::Node(node) => {
             // The capture is gone and the node exists: a wiki-link failure
             // can't undo that, and the node's next save re-links.
-            if let Err(e) = node_created(&state, &claims, &node, None).await {
+            if let Err(e) = node_created(&state, &claims, &node, None, false).await {
                 tracing::warn!("wiki links of a converted capture failed (non-fatal): {e:?}");
             }
             Converted::Node { id: node.id }

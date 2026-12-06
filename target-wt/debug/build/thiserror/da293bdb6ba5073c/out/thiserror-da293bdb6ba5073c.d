@@ -1,0 +1,14 @@
+/Users/julian/projects/ember-trove-tokens/target-wt/debug/build/thiserror/da293bdb6ba5073c/out/thiserror-da293bdb6ba5073c.d: /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /Users/julian/projects/ember-trove-tokens/target-wt/debug/build/thiserror/eff99bec17871338/out/private.rs
+
+/Users/julian/projects/ember-trove-tokens/target-wt/debug/build/thiserror/da293bdb6ba5073c/out/libthiserror-da293bdb6ba5073c.rlib: /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /Users/julian/projects/ember-trove-tokens/target-wt/debug/build/thiserror/eff99bec17871338/out/private.rs
+
+/Users/julian/projects/ember-trove-tokens/target-wt/debug/build/thiserror/da293bdb6ba5073c/out/libthiserror-da293bdb6ba5073c.rmeta: /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /Users/julian/projects/ember-trove-tokens/target-wt/debug/build/thiserror/eff99bec17871338/out/private.rs
+
+/Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs:
+/Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs:
+/Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs:
+/Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs:
+/Users/julian/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs:
+/Users/julian/projects/ember-trove-tokens/target-wt/debug/build/thiserror/eff99bec17871338/out/private.rs:
+
+# env-dep:OUT_DIR=/Users/julian/projects/ember-trove-tokens/target-wt/debug/build/thiserror/eff99bec17871338/out

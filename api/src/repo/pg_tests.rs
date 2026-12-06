@@ -6407,6 +6407,60 @@ async fn a_removed_brief_stays_in_history_and_goes_with_its_node(pool: PgPool) {
     assert!(repo.list_all().await.unwrap().is_empty());
 }
 
+/// A first Brief saved with the node's version (Muse's first try, #412)
+/// is told to send none; one left out goes through; a second save with
+/// none is told to name the Brief's version. Each 412 says what to send.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_refused_brief_version_says_what_to_send(pool: PgPool) {
+    use super::brief::{BriefRepo, PgBriefRepo};
+    let repo = PgBriefRepo::new(pool.clone());
+    let n = create_node(&pool, "owner-a", "First brief").await;
+    let said = |r: Result<_, EmberTroveError>| match r {
+        Err(EmberTroveError::PreconditionFailed(m)) => m,
+        other => panic!("expected a 412, got {other:?}"),
+    };
+    let m = said(
+        repo.save(
+            n.id,
+            &brief_fields("v1"),
+            Some(n.updated_at),
+            &brief_actor("owner-a"),
+        )
+        .await
+        .map(|_| ()),
+    );
+    assert_eq!(m, common::brief::NO_BRIEF_NOW);
+    let (first, _) = repo
+        .save(n.id, &brief_fields("v1"), None, &brief_actor("owner-a"))
+        .await
+        .unwrap();
+    let m = said(
+        repo.save(n.id, &brief_fields("v2"), None, &brief_actor("owner-a"))
+            .await
+            .map(|_| ()),
+    );
+    assert_eq!(m, common::brief::NAME_THE_VERSION);
+    repo.save(
+        n.id,
+        &brief_fields("v2"),
+        Some(first.updated_at),
+        &brief_actor("owner-a"),
+    )
+    .await
+    .unwrap();
+    let m = said(
+        repo.save(
+            n.id,
+            &brief_fields("v3"),
+            Some(first.updated_at),
+            &brief_actor("owner-a"),
+        )
+        .await
+        .map(|_| ()),
+    );
+    assert_eq!(m, common::brief::CHANGED);
+}
+
 /// Two first saves at once: one wins, the other gets 412, not a 500.
 #[sqlx::test(migrations = "../migrations")]
 async fn concurrent_first_briefs_leave_one_winner(pool: PgPool) {
