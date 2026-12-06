@@ -2010,6 +2010,9 @@ cargo check && cargo clippy -- -D warnings
     it, the new body is a version marked with the token
     (`NodeVersionRepo::record_via`). The audit gets an `edited` line with
     `"via_token": true` every time (no coalescing into or after one).
+  - **A Brief's 412 says what to send** (`common::brief::version_refusal`):
+    no Brief now (send null or nothing), a Brief and no version (send
+    its `updated_at`), or a changed one. The app reads only the status.
   - **A Brief saved with a token always supersedes** (`save_via`): the
     one it replaces goes to History (`brief_superseded`, `"via_token":
     true`), never updated in place, even for its own author in the

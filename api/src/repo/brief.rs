@@ -120,7 +120,7 @@ fn db(what: &'static str) -> impl Fn(sqlx::Error) -> EmberTroveError {
 }
 
 fn stale() -> EmberTroveError {
-    EmberTroveError::PreconditionFailed("the brief changed since you opened it".to_string())
+    EmberTroveError::PreconditionFailed(common::brief::CHANGED.to_string())
 }
 
 /// The current Brief, row-locked for the rest of the transaction.
@@ -230,8 +230,10 @@ impl BriefRepo for PgBriefRepo {
     ) -> Result<(ProjectBrief, BriefSave), EmberTroveError> {
         let mut tx = self.pool.begin().await.map_err(db("begin"))?;
         let current = locked(&mut tx, node).await?;
-        if current.as_ref().map(|c| c.updated_at) != expected {
-            return Err(stale());
+        if let Some(why) =
+            common::brief::version_refusal(current.as_ref().map(|c| c.updated_at), expected)
+        {
+            return Err(EmberTroveError::PreconditionFailed(why.to_string()));
         }
         let mode = match save_mode(
             current.as_ref(),

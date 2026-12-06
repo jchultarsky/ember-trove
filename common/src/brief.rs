@@ -193,6 +193,35 @@ pub enum BriefSave {
     Unchanged,
 }
 
+/// A save's version is refused because there is no Brief now: none yet,
+/// or it was removed since it was read.
+pub const NO_BRIEF_NOW: &str = "there is no Brief now (none yet, or it was removed since you \
+     opened it): to write one, send expected_updated_at as null or leave it out";
+/// A save's version is refused because it names none, and there is a Brief.
+pub const NAME_THE_VERSION: &str = "there is a Brief: send its updated_at as expected_updated_at";
+/// A save's version is refused because the Brief changed since it was read.
+pub const CHANGED: &str = "the brief changed since you opened it";
+
+/// Why a save that read the Brief at `expected` is refused (412), given
+/// the stored Brief's version `current`, or `None` when it may go on.
+/// Each case says what to send: an agent's first Brief got the "changed"
+/// words for sending the node's version, with no hint (#412, Muse's
+/// friction log of 2026-12-06). It tells an editor no more than
+/// `GET /nodes/{id}/brief` already does.
+#[must_use]
+pub fn version_refusal(
+    current: Option<Timestamp>,
+    expected: Option<Timestamp>,
+) -> Option<&'static str> {
+    match (current, expected) {
+        (None, None) => None,
+        (None, Some(_)) => Some(NO_BRIEF_NOW),
+        (Some(_), None) => Some(NAME_THE_VERSION),
+        (Some(c), Some(e)) if c == e => None,
+        (Some(_), Some(_)) => Some(CHANGED),
+    }
+}
+
 /// The owner's supersede rule (#282, decision 2). The window is measured
 /// from when the current Brief was stated, not its last save, so a steady
 /// trickle of edits can't keep one Brief open forever (the same shape as
@@ -514,6 +543,17 @@ fn truncate(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_brief_version_says_what_to_send() {
+        let t = Timestamp::now();
+        let other = t + crate::when::Duration::seconds(1);
+        assert_eq!(version_refusal(None, None), None);
+        assert_eq!(version_refusal(Some(t), Some(t)), None);
+        assert_eq!(version_refusal(None, Some(t)), Some(NO_BRIEF_NOW));
+        assert_eq!(version_refusal(Some(t), None), Some(NAME_THE_VERSION));
+        assert_eq!(version_refusal(Some(t), Some(other)), Some(CHANGED));
+    }
     use uuid::Uuid;
 
     fn input(headline: Option<&str>, pitch: &str, points: &[&str]) -> BriefInput {
