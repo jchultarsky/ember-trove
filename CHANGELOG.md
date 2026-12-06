@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.53.0] - 2026-12-06
+
 ### Added
 
 - **A token can look up your People (#412).** A new scope, `people:read`,
