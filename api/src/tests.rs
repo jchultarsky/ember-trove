@@ -13517,6 +13517,64 @@ async fn a_token_is_told_a_route_does_not_exist_apart_from_one_it_may_not_call()
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// A request the extractors refuse is answered in the app's own shape,
+/// `{"error": "…"}`, naming what is wrong (#412, Muse's observations 2 and
+/// 3): before, it was a line of plain text a JSON client read as nothing.
+/// The status and the rest of the response are the extractor's.
+#[tokio::test]
+async fn a_refused_request_says_why_in_json() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    repo.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::EventsRead, Scope::EdgesWrite],
+    );
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo.clone());
+    let json = |answer: &str| -> serde_json::Value {
+        serde_json::from_str(answer).unwrap_or_else(|_| panic!("not JSON: {answer}"))
+    };
+    let (status, answer) = token_call_with(state.clone(), "GET", "/events", TOKEN_A, "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    let error = json(&answer)["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(error.contains("missing field `from`"), "{error}");
+
+    let (status, answer) = token_call_with(
+        state.clone(),
+        "POST",
+        "/edges",
+        TOKEN_A,
+        r#"{"from":"a","to":"b"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    let error = json(&answer)["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(error.contains("missing field `source_id`"), "{error}");
+
+    // Not JSON at all, and a path id that is not one.
+    let (status, answer) = token_call_with(state.clone(), "POST", "/edges", TOKEN_A, "{").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert!(json(&answer)["error"].is_string(), "{answer}");
+    let (status, answer) =
+        token_call_with(state.clone(), "GET", "/events/not-an-id", TOKEN_A, "").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert!(json(&answer)["error"].is_string(), "{answer}");
+
+    // An unknown path stays a bare 404, as before.
+    let (status, answer) = token_call_with(state, "GET", "/something/new", TOKEN_A, "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(answer.is_empty(), "{answer}");
+}
+
 // ── The create scopes (#412, owner decision 2026-12-06) ──────────────────────
 
 /// Each create scope opens its own routes and nothing else. The bodies are

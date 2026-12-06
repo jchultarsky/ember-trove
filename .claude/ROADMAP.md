@@ -31,6 +31,8 @@ Keep it current as part of each change (see `POLICY.md` §10).
   in full-text search, and the header search says No results. No migration.
 - **Owner grants again** (v3.55.0 shipped 2026-12-06; #412 friction entry 5; migration 071):
   35 nodes lacked their owner's grant; a restore now adds them too.
+- **Errors are JSON everywhere** (v3.56.0 shipped 2026-12-06; #412): extractor and
+  rate-limiter refusals say why as `{"error": …}`; README names a task's fields. No migration.
 - **Idea, not approved: be ready when a quiet customer project returns**
   (brainstorm of 2026-12-06): prep → call → debrief → park. Owner: "not
   yet, no rush". Build nothing of it until asked.

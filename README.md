@@ -649,7 +649,7 @@ of its scopes; every other route answers 403.
 | `nodes:read` | `GET /api/nodes`, `/nodes/titles`, `/nodes/slug/{slug}`, `/nodes/{id}` and its `neighbors`, `backlinks`, `edges`, `blockers`, `home`, `tags`, `activity`, `versions`, `notes`, `tasks`, `brief`; `POST /api/search`, `/nodes/lookup`, `/nodes/resolve-titles`; `GET /api/graph`, `/api/tags` |
 | `notes:write` | `POST /api/nodes/{id}/notes`, `POST /api/notes`: add a note to a node the owner may edit. Nothing can be changed or deleted. The note says "via API token" in History (the token's name to its author only) |
 | `nodes:write` | `PUT /api/nodes/{id}` with `{body, expected_updated_at}` only (anything else is 422; a stale version is 412), and `PUT /api/nodes/{id}/brief`, on a node the owner may edit. The old body stays in Versions, an old Brief goes to History; both writes are marked "via API token". No create, delete, rename or status change |
-| `tasks:write` | `POST /api/nodes/{id}/tasks`, `POST /api/tasks`, `PATCH /api/tasks/{id}`: add a task to a Project the owner may edit, and change one (title, notes, due date, priority, state, done, Project). No delete, restore, reorder or dependency route |
+| `tasks:write` | `POST /api/nodes/{id}/tasks`, `POST /api/tasks`, `PATCH /api/tasks/{id}`: add a task to a Project the owner may edit, and change one. The fields are `title`, `status` (`open`, `waiting`, `done`, `cancelled`), `priority` (`low`, `medium`, `high`), `due_date` and `focus_date` (`YYYY-MM-DD`; `null` clears, in a `PATCH`) and `node_id` (a creation through `POST /api/tasks` names it). A task has no body. An unknown field is ignored, not refused: older open tabs still send one. No delete, restore, reorder or dependency route |
 | `nodes:create` | `POST /api/nodes`: create a node; its Activity says "via an API token". No delete, rename or status change |
 | `edges:write` | `POST /api/edges`: link two nodes (a home included) under the app's rules. No delete or convert |
 | `people:write` | `POST /api/people`, `POST /api/nodes/{id}/people`: add a person, put one on a node you own. No edit or delete of a person or a membership |
@@ -657,7 +657,9 @@ of its scopes; every other route answers 403.
 | `events:write` | `POST /api/events`, `PUT /api/events/{id}/people/{person_id}`. No change or delete |
 | `people:read` | `GET /api/people/directory`, `POST /api/people/directory/search {q}`, `GET /api/people/directory/{id}`: each person's name, company line, position and email addresses, to match a name or an address. Never phones, postal addresses, birthdays or notes; the search never matches a phone. `/api/people` itself stays closed |
 
-A refused token answers 401 with `token_invalid`, `token_expired` or
+Every error is JSON, `{"error": "…"}`; a request the API can't read
+(a missing query field, a wrong JSON field, an id that isn't one) says
+what is wrong, with a 400 or a 422. A refused token answers 401 with `token_invalid`, `token_expired` or
 `token_revoked`. Tokens expire after 7, 30 or 90 days; at most 10 are
 active per account. Only the SHA-256 of the secret is stored, and the
 secret is shown once. Tokens are managed with a session only:

@@ -53,6 +53,18 @@ cargo check && cargo clippy -- -D warnings
   another one. Parse a typed day with `when::parse_date`, format with
   `Strf::strf`. Don't add chrono back.
 
+## Errors are JSON (#412)
+
+- Every error body is `{"error": "…"}`. `ApiError` writes its own; the
+  layer `error::json_refusals` (routes/mod.rs, outside the routes) turns
+  a client error in plain text (axum's extractor rejections, the rate
+  limiter) into the same shape, keeping status and headers. The message
+  is the extractor's ("missing field `from`"): it goes back to the
+  caller only and is never logged.
+- An unknown path stays a bare 404 (no body): a token learns nothing.
+- Don't answer an error with a `String` or `&str`: it would be text, and
+  the layer would wrap it; return `ApiError`.
+
 ## Optimistic concurrency (#161 follow-up)
 
 - `PUT /nodes/:id` takes an optional `expected_updated_at`. When it is set, the

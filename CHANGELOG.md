@@ -6,6 +6,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.56.0] - 2026-12-06
+
+### Fixed
+
+- **A request the API can't read says why, in JSON (#412).** A missing
+  query field (`GET /api/events` without `from`), a wrong JSON field
+  (`POST /api/edges`), an id that isn't one, or a body that isn't JSON
+  was answered in plain text, which a JSON client read as an empty body.
+  It is now `{"error": "…"}` like every other error ("missing field
+  `from`"), with the same 400 or 422. An unknown path is still a bare 404.
+
+### Documentation
+
+- The README's token table names the fields a task takes, and says an
+  unknown one is ignored rather than refused (older tabs send one).
+
 ## [3.55.0] - 2026-12-06
 
 ### Fixed
