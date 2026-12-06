@@ -6,6 +6,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **A token can add and change tasks (#412).** A new scope,
+  `tasks:write` (owner decision, 2026-12-06), opens
+  `POST /api/nodes/{id}/tasks`, `POST /api/tasks` and
+  `PATCH /api/tasks/{id}`, under the same rights checks as the app: a
+  Project the owner may edit, and a move to another account's Project
+  only from one the owner owns.
+
+### Security
+
+- `tasks:write` never deletes, restores or reorders a task, and never
+  changes what a task waits for: those routes answer a token 403. A
+  task a token made or changed carries no mark of it (tasks have no
+  History); the token's own log line records each call.
+
 ## [3.53.0] - 2026-12-06
 
 ### Added

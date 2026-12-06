@@ -48,13 +48,14 @@ async function makeToken(
   page: Page,
   name: string,
   // peopleRead makes a token with people:read alone.
-  opts: { notesWrite?: boolean; nodesWrite?: boolean; peopleRead?: boolean } = {},
+  opts: { notesWrite?: boolean; nodesWrite?: boolean; peopleRead?: boolean; tasksWrite?: boolean } = {},
 ): Promise<string> {
   await page.goto('/tokens');
   await expect(page.getByTestId('token-create')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('textbox', { name: 'Name' }).fill(name);
   if (opts.notesWrite) await page.getByRole('checkbox', { name: /notes:write/ }).check();
   if (opts.nodesWrite) await page.getByRole('checkbox', { name: /nodes:write/ }).check();
+  if (opts.tasksWrite) await page.getByRole('checkbox', { name: /^tasks:write/ }).check();
   // Anchored: nodes:read's words mention people:read.
   if (opts.peopleRead) {
     await page.getByRole('checkbox', { name: /^people:read/ }).check();
@@ -368,4 +369,37 @@ test('a people:read token finds a person by name or address and is told nothing 
     const res = await request.fetch(url, { method: m, ...asToken(people), data: m === 'POST' ? {} : undefined });
     expect(res.status(), `${m} ${url}`).toBe(403);
   }
+});
+
+test('a tasks:write token adds and changes a task and deletes none', async ({ page, request }) => {
+  const project = await createProject(request, `${NOTE_NODES}${Date.now()}`);
+  const secret = await makeToken(page, 'e2e tok tasks', { tasksWrite: true });
+
+  const made = await request.post(`/api/nodes/${project.id}/tasks`, {
+    ...asToken(secret),
+    data: { title: 'e2e tok task' },
+  });
+  expect(made.status()).toBe(201);
+  const task = await made.json();
+
+  const done = await request.patch(`/api/tasks/${task.id}`, {
+    ...asToken(secret),
+    data: { status: 'done' },
+  });
+  expect(done.status()).toBe(200);
+  expect((await done.json()).status).toBe('done');
+
+  for (const [m, url] of [
+    ['DELETE', `/api/tasks/${task.id}`],
+    ['PUT', '/api/tasks/reorder'],
+    ['POST', `/api/tasks/${task.id}/dependencies`],
+  ] as const) {
+    const res = await request.fetch(url, { method: m, ...asToken(secret), data: {} });
+    expect(res.status(), `${m} ${url}`).toBe(403);
+  }
+  // The task is still there, done, as the owner sees it.
+  const listed = await (await request.get(`/api/nodes/${project.id}/tasks`)).json();
+  expect(listed.map((t: { id: string; status: string }) => [t.id, t.status])).toEqual([
+    [task.id, 'done'],
+  ]);
 });

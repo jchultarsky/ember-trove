@@ -430,6 +430,7 @@ CI job is too slow a feedback loop for selector work.
   `getByRole('group', { name: 'Confirm renew' })`; the new secret is in
   the same `token-reveal`. The old row then has two matches by name
   (revoked and active): filter by `token-status`.
+  A `tasks:write` token is `{ tasksWrite: true }`.
   A `people:read` token is `{ peopleRead: true }`; its people are named
   `e2e tok person …` and `wipePeople` removes them before and after.
 
