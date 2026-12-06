@@ -6,6 +6,34 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.55.0] - 2026-12-06
+
+### Fixed
+
+- **A node's owner holds their Owner grant again (#412, friction entry
+  5).** Some nodes had no grant for their own owner. Rights on a node are
+  read from its grants, while the lists read who owns it, so those nodes
+  were listed to their owner and refused by every node route. An admin's
+  role passes those checks, so the browser never showed it; an API token
+  carries no role and was refused. Migration 071 gives each such node its
+  owner's Owner grant (the statement of migration 011) and changes no
+  grant that exists. A restore now does the same after putting back the
+  archive's grants, so an archive without them can't bring this back.
+- **Search finds a word while it is typed (#420).** The last word of a
+  full-text search is read as the start of a word (two letters or more),
+  so "kickoff analy" finds "Kickoff with Analytical Engines". Before, a
+  word matched only once it was complete, and one unfinished word emptied
+  a query whose other words matched. The earlier words read as before
+  (quotes, `or`, `-word`, stemming). The last word is matched stemmed and
+  as typed, and against the title's words as typed, so a prefix longer
+  than the word's stem ("analyti") still finds a title; in a body such a
+  prefix finds the word once it is complete. The last word is never
+  written into a query: only letters and digits are read as a prefix, and
+  both parts are bound.
+- **The header search says when nothing matches**, instead of closing its
+  list, and says when the search failed. Results still on screen from the
+  previous, shorter query are dimmed until the new answer lands.
+
 ## [3.54.0] - 2026-12-06
 
 ### Added

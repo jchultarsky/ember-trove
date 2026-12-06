@@ -133,6 +133,53 @@ pub fn highlight_segments(text: &str, query: &str) -> Vec<(String, bool)> {
     out
 }
 
+/// The shortest last word that is matched as the start of a word.
+pub const MIN_PREFIX: usize = 2;
+
+/// How the full-text search reads what was typed (#420): every word but
+/// the last as `websearch_to_tsquery` reads it (quotes, `or`, `-word`), and
+/// the last as the start of a word, because a search box is read while it
+/// is typed. `prefix` is `None` when the last word is not a plain word
+/// (quoted, negated, `or`, after `or`, holds punctuation, or is shorter
+/// than [`MIN_PREFIX`]); `head` is then the whole text.
+///
+/// SECURITY: `prefix` goes to `to_tsquery`, which reads operators, so it
+/// holds letters and digits only. That is checked here and nowhere else;
+/// both parts are bound, never written into the SQL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Typeahead<'a> {
+    pub head: &'a str,
+    pub prefix: Option<&'a str>,
+}
+
+#[must_use]
+pub fn typeahead(q: &str) -> Typeahead<'_> {
+    let q = q.trim();
+    let whole = Typeahead {
+        head: q,
+        prefix: None,
+    };
+    let start = q
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let last = &q[start..];
+    let head = q[..start].trim_end();
+    let before = head.split_whitespace().next_back();
+    let plain = last.chars().count() >= MIN_PREFIX && last.chars().all(char::is_alphanumeric);
+    // An odd number of quotes: the last word is inside a phrase.
+    let in_phrase = q.matches('"').count() % 2 == 1;
+    let operator = |w: &str| w.eq_ignore_ascii_case("or") || w == "-";
+    if !plain || in_phrase || operator(last) || before.is_some_and(operator) {
+        return whole;
+    }
+    Typeahead {
+        head,
+        prefix: Some(last),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SearchResponse {
     pub results: Vec<SearchResult>,
@@ -179,6 +226,56 @@ pub struct CreateSearchPresetRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ta(q: &str) -> (&str, Option<&str>) {
+        let t = typeahead(q);
+        (t.head, t.prefix)
+    }
+
+    #[test]
+    fn the_last_plain_word_is_read_as_the_start_of_a_word() {
+        assert_eq!(ta("analyti"), ("", Some("analyti")));
+        assert_eq!(ta("  kickoff analy  "), ("kickoff", Some("analy")));
+        assert_eq!(ta("\"go live\" plan"), ("\"go live\"", Some("plan")));
+        assert_eq!(ta("-draft budg"), ("-draft", Some("budg")));
+        assert_eq!(ta("Zürich bü"), ("Zürich", Some("bü")));
+        assert_eq!(ta("v3 rel2"), ("v3", Some("rel2")));
+    }
+
+    #[test]
+    fn anything_but_a_plain_last_word_is_read_as_typed() {
+        for q in [
+            "a",                // too short
+            "cats b",           // too short
+            "plan -budg",       // negated
+            "plan \"go li",     // inside a phrase
+            "plan \"go live\"", // a closed phrase ends in a quote
+            "cats or",          // the operator itself
+            "cats or dogs",     // after or: would turn OR into AND
+            "cats OR dogs",
+            "cats - dogs",
+            "o'brien", // punctuation
+            "e-mail",
+            "x:*", // tsquery syntax never reaches to_tsquery
+            "a&b",
+            "a|b",
+            "a!",
+            "(ab)",
+            "",
+        ] {
+            assert_eq!(ta(q), (q.trim(), None), "{q}");
+        }
+    }
+
+    #[test]
+    fn a_prefix_holds_letters_and_digits_only() {
+        let hostile = [
+            "ab:*", "ab&cd", "ab|cd", "ab!", "ab'", "ab\\", "ab<->cd", "ab)",
+        ];
+        for w in hostile {
+            assert_eq!(typeahead(&format!("x {w}")).prefix, None, "{w}");
+        }
+    }
 
     #[test]
     fn full_title_highlight_passes_the_guard() {
