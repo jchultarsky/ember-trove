@@ -851,6 +851,12 @@ async fn set_restoring_people(conn: &mut sqlx::PgConnection, on: bool) -> Result
         .map_err(|e| ApiError::Internal(format!("set restoring_people failed: {e}")))
 }
 
+/// Gives every node's owner an Owner grant where they hold none: migration
+/// 071's statement, run by every restore after the archive's grants.
+const OWNER_GRANTS: &str = "INSERT INTO permissions (node_id, subject_id, role, granted_by) \
+     SELECT id, owner_id, 'owner'::permission_role, owner_id FROM nodes \
+     ON CONFLICT (node_id, subject_id) DO NOTHING";
+
 /// Replaces every user's data with an archive's, on the caller's
 /// transaction: nothing is visible until it commits, and any failure rolls
 /// the whole restore back. Split out of [`execute_restore`] (#208) so the
@@ -1353,6 +1359,14 @@ pub(crate) async fn restore_into(
         .await
         .map_err(|e| ApiError::Internal(format!("insert permission failed: {e}")))?;
     }
+    // Every node's owner holds an Owner grant, whatever the archive holds
+    // (migration 071's rule): rights are read from `permissions`, and an
+    // archive without the row left its owner listed every node and refused
+    // by every node route.
+    sqlx::query(OWNER_GRANTS)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| ApiError::Internal(format!("insert owner grants failed: {e}")))?;
 
     // Insert node versions.
     for ver in &data.node_versions {

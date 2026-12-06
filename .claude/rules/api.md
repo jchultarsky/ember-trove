@@ -1877,6 +1877,12 @@ cargo check && cargo clippy -- -D warnings
   (`permissions` only); they differ for a creator whose Owner row an
   admin removed.
 
+- **A node's owner always holds an Owner grant** (migration 071, #412
+  entry 5). Node routes read `permissions` only; the lists read
+  `owner_id`. A node without the row is listed to its owner and refused
+  by every route, and only a token shows it (an admin's role passes).
+  Anything that writes nodes in bulk ends as `restore_into` does, with
+  `OWNER_GRANTS` (backup.rs) after the archive's grants.
 - **Every grant path calls `guard_canonical_owner`**: grant, update,
   revoke *and invite*. `PermissionRepo::grant` is an upsert, so any new
   route that ends in it can rewrite the creator's row.
