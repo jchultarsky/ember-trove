@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.54.0] - 2026-12-06
+
 ### Added
 
 - **Tokens can create, never change or delete (#412).** Five new scopes
