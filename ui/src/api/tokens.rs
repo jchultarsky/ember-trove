@@ -1,7 +1,7 @@
 //! Personal API tokens (#412). Session-only routes; the secret is in the
 //! create answer alone.
 
-use common::api_token::{CreateToken, CreatedToken, TokenSummary};
+use common::api_token::{CreateToken, CreatedToken, RenewToken, TokenSummary};
 use uuid::Uuid;
 
 use super::{delete_empty, get_json, post_action_json, post_json};
@@ -30,4 +30,10 @@ pub async fn revoke_all_tokens() -> Result<RevokedAll, UiError> {
 
 pub async fn delete_token(id: Uuid) -> Result<(), UiError> {
     delete_empty(&format!("/tokens/{id}")).await
+}
+
+/// A new secret for a token (same name, note and scopes); the old one
+/// stops at once. The answer holds the secret, once.
+pub async fn renew_token(id: Uuid, days: u16) -> Result<CreatedToken, UiError> {
+    post_json(&format!("/tokens/{id}/renew"), &RenewToken { days }).await
 }

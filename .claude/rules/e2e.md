@@ -426,6 +426,10 @@ CI job is too slow a feedback loop for selector work.
   (Versions, after the section is opened) and `brief-via-token` (the
   Brief's age line); a History change line ends "via an API token".
   `GET /api/nodes/{id}` is flattened: its version is `.updated_at`.
+  Renew is a row's "Renew" button, then
+  `getByRole('group', { name: 'Confirm renew' })`; the new secret is in
+  the same `token-reveal`. The old row then has two matches by name
+  (revoked and active): filter by `token-status`.
 
 ## Writing new specs
 

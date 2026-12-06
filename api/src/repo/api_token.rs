@@ -28,6 +28,16 @@ pub struct TokenAuth {
     pub revoked_at: Option<Timestamp>,
 }
 
+/// What a renewal found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Renewed {
+    /// The new token; the old one is revoked.
+    Yes(Box<TokenSummary>),
+    /// The old token was revoked: it is not renewed.
+    Revoked,
+    Missing,
+}
+
 /// What a delete found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Deleted {
@@ -55,6 +65,18 @@ pub trait ApiTokenRepo: Send + Sync {
     async fn revoke(&self, owner: &str, id: Uuid) -> Result<Option<TokenSummary>, EmberTroveError>;
     /// Revoke every token of the account that isn't already; returns how many.
     async fn revoke_all(&self, owner: &str) -> Result<u64, EmberTroveError>;
+    /// Renew a token (#412): in one transaction, revoke `old` (active or
+    /// expired, the caller's own) and store `new_id` with its name, note
+    /// and scopes, a new secret's `prefix` and `hash`, living `days`.
+    async fn renew(
+        &self,
+        owner: &str,
+        old: Uuid,
+        new_id: Uuid,
+        days: u16,
+        prefix: &str,
+        hash: &[u8; 32],
+    ) -> Result<Renewed, EmberTroveError>;
     /// Delete the record of a revoked or expired token.
     async fn delete(&self, owner: &str, id: Uuid) -> Result<Deleted, EmberTroveError>;
     /// The token whose secret hashes to `hash`, whatever its state.
@@ -205,6 +227,66 @@ impl ApiTokenRepo for PgApiTokenRepo {
         .await
         .map_err(db("revoke all"))?;
         Ok(done.rows_affected())
+    }
+
+    async fn renew(
+        &self,
+        owner: &str,
+        old: Uuid,
+        new_id: Uuid,
+        days: u16,
+        prefix: &str,
+        hash: &[u8; 32],
+    ) -> Result<Renewed, EmberTroveError> {
+        let mut tx = self.pool.begin().await.map_err(db("begin renew"))?;
+        // The old row, by id **and owner**, held so two renewals of one
+        // token can't both make a new one.
+        let found: Option<(Option<Timestamp>,)> = sqlx::query_as(
+            "SELECT revoked_at FROM api_tokens WHERE id = $1 AND owner_id = $2 FOR UPDATE",
+        )
+        .bind(old)
+        .bind(owner)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db("renew read"))?;
+        match found {
+            None => return Ok(Renewed::Missing),
+            Some((Some(_),)) => return Ok(Renewed::Revoked),
+            Some((None,)) => {}
+        }
+        sqlx::query("UPDATE api_tokens SET revoked_at = now() WHERE id = $1 AND owner_id = $2")
+            .bind(old)
+            .bind(owner)
+            .execute(&mut *tx)
+            .await
+            .map_err(db("renew revoke"))?;
+        // The old one no longer counts as active, so a renewal at the
+        // limit still goes through; the bound is checked as for a create.
+        let row = sqlx::query_as::<_, Row>(&format!(
+            "INSERT INTO api_tokens (id, owner_id, name, note, prefix, token_hash, scopes, created_at, expires_at)
+             SELECT $1, owner_id, name, note, $2, $3, scopes, now(), now() + make_interval(days => $4)
+             FROM api_tokens
+             WHERE id = $5 AND owner_id = $6
+               AND (SELECT count(*) FROM api_tokens WHERE owner_id = $6 AND {ACTIVE}) < $7
+             RETURNING {COLS}"
+        ))
+        .bind(new_id)
+        .bind(prefix)
+        .bind(hash.as_slice())
+        .bind(i32::from(days))
+        .bind(old)
+        .bind(owner)
+        .bind(MAX_ACTIVE)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db("renew insert"))?;
+        let Some(row) = row else {
+            return Err(EmberTroveError::Validation(format!(
+                "an account has at most {MAX_ACTIVE} active tokens: revoke one first"
+            )));
+        };
+        tx.commit().await.map_err(db("renew commit"))?;
+        Ok(Renewed::Yes(Box::new(row.summary(Timestamp::now()))))
     }
 
     async fn delete(&self, owner: &str, id: Uuid) -> Result<Deleted, EmberTroveError> {

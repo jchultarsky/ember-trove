@@ -246,3 +246,48 @@ test('a nodes:write token saves a body or a Brief at the version it read, marked
   await expect(versions.getByTestId('version-via-token')).toHaveCount(1);
   await expect(versions.getByTestId('version-via-token')).toContainText('e2e tok editor');
 });
+
+test('renew hands a new secret once, keeps the scopes, and stops the old one', async ({ page, request }) => {
+  const old = await makeToken(page, 'e2e tok renew', { notesWrite: true });
+  await page.getByTestId('token-reveal').getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Done' }).click();
+
+  // A token reads its own record (and no other), whatever its scopes.
+  const me = await request.get('/api/tokens/current', asToken(old));
+  expect(me.status()).toBe(200);
+  const self = await me.json();
+  expect(self.name).toBe('e2e tok renew');
+  expect(self.scopes).toEqual(['nodes:read', 'notes:write']);
+  expect(self).not.toHaveProperty('note');
+  expect((await request.get('/api/tokens', asToken(old))).status()).toBe(403);
+  expect(
+    (await request.post(`/api/tokens/${self.id}/renew`, { ...asToken(old), data: { days: 7 } })).status(),
+  ).toBe(403);
+
+  const row = page.getByTestId('token-row').filter({ hasText: 'e2e tok renew' });
+  await row.getByRole('button', { name: 'Renew' }).click();
+  await page.getByRole('group', { name: 'Confirm renew' }).getByRole('button', { name: 'Renew' }).click();
+  const reveal = page.getByTestId('token-reveal');
+  await expect(reveal).toBeVisible();
+  const fresh = (await reveal.getByTestId('token-secret').textContent()) ?? '';
+  expect(fresh).toMatch(SECRET);
+  expect(fresh).not.toBe(old);
+  await reveal.getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Done' }).click();
+
+  const oldCall = await request.get('/api/nodes', asToken(old));
+  expect(oldCall.status()).toBe(401);
+  expect(await oldCall.text()).toContain('token_revoked');
+  const now = await (await request.get('/api/tokens/current', asToken(fresh))).json();
+  expect(now.scopes).toEqual(['nodes:read', 'notes:write']);
+  expect(now.id).not.toBe(self.id);
+
+  // The old row is revoked and offers no Renew; the new one is active.
+  const rows = page.getByTestId('token-row').filter({ hasText: 'e2e tok renew' });
+  await expect(rows).toHaveCount(2);
+  const revoked = rows.filter({ has: page.getByTestId('token-status').filter({ hasText: 'Revoked' }) });
+  await expect(revoked.getByRole('button', { name: 'Renew' })).toHaveCount(0);
+  await expect(
+    rows.filter({ has: page.getByTestId('token-status').filter({ hasText: 'Active' }) }),
+  ).toHaveCount(1);
+});

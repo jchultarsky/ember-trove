@@ -23407,3 +23407,89 @@ async fn a_body_or_brief_saved_with_a_token_is_marked_and_the_mark_stays_out_of_
         .await;
     assert!(half.is_err());
 }
+
+/// Renewing a token (#412): the new one keeps the name, note and scopes,
+/// the old one is revoked in the same transaction (so it works at the
+/// active limit), a revoked one is not renewed, another account's id
+/// finds nothing, and two renewals of one token make one new token.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_renewal_replaces_a_token_in_one_step(pool: PgPool) {
+    use super::api_token::{ApiTokenRepo, PgApiTokenRepo, Renewed};
+    use common::api_token::{MAX_ACTIVE, NewToken, Scope, TokenStatus};
+    let repo = PgApiTokenRepo::new(pool.clone());
+    let new = NewToken {
+        name: "Muse".into(),
+        note: Some("journal notes".into()),
+        scopes: vec![Scope::NodesRead, Scope::NotesWrite],
+        days: 7,
+    };
+    let old = uuid::Uuid::new_v4();
+    repo.create("alice", old, &new, "p", &[1; 32])
+        .await
+        .unwrap();
+    for i in 2..=u8::try_from(MAX_ACTIVE).unwrap() {
+        repo.create("alice", uuid::Uuid::new_v4(), &new, "p", &[i; 32])
+            .await
+            .unwrap();
+    }
+    // At the limit, a renewal still goes through: the old one stops.
+    let fresh = uuid::Uuid::new_v4();
+    let Renewed::Yes(made) = repo
+        .renew("alice", old, fresh, 30, "q", &[100; 32])
+        .await
+        .unwrap()
+    else {
+        panic!("renewed")
+    };
+    assert_eq!(made.id, fresh);
+    assert_eq!(made.name, "Muse");
+    assert_eq!(made.note.as_deref(), Some("journal notes"));
+    assert_eq!(made.scopes, vec![Scope::NodesRead, Scope::NotesWrite]);
+    assert_eq!((made.expires_at - made.created_at).whole_days(), 30);
+    let was = repo.get("alice", old).await.unwrap().unwrap();
+    assert_eq!(was.status, TokenStatus::Revoked);
+    assert!(repo.authenticate(&[100; 32]).await.unwrap().is_some());
+    assert_eq!(
+        repo.authenticate(&[1; 32])
+            .await
+            .unwrap()
+            .unwrap()
+            .revoked_at,
+        was.revoked_at
+    );
+
+    assert_eq!(
+        repo.renew("alice", old, uuid::Uuid::new_v4(), 7, "r", &[101; 32])
+            .await
+            .unwrap(),
+        Renewed::Revoked
+    );
+    assert_eq!(
+        repo.renew("bob", fresh, uuid::Uuid::new_v4(), 7, "r", &[102; 32])
+            .await
+            .unwrap(),
+        Renewed::Missing
+    );
+    assert_eq!(
+        repo.get("alice", fresh).await.unwrap().unwrap().status,
+        TokenStatus::Active
+    );
+
+    // Two renewals at once: one wins, the other finds it revoked.
+    let (a, b) = tokio::join!(
+        repo.renew("alice", fresh, uuid::Uuid::new_v4(), 7, "s", &[103; 32]),
+        repo.renew("alice", fresh, uuid::Uuid::new_v4(), 7, "t", &[104; 32]),
+    );
+    let outcomes = [a.unwrap(), b.unwrap()];
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|o| matches!(o, Renewed::Yes(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        outcomes.iter().filter(|o| **o == Renewed::Revoked).count(),
+        1
+    );
+}

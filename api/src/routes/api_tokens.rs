@@ -4,11 +4,17 @@
 //!   secret or a hash.
 //! - `POST /tokens`: make one; the answer holds the secret, once.
 //! - `POST /tokens/{id}/revoke`, `POST /tokens/revoke-all`.
+//! - `POST /tokens/{id}/renew`: a new secret for an active or expired
+//!   token (same name, note and scopes); the old one is revoked at once.
 //! - `DELETE /tokens/{id}`: the record of a revoked or expired token.
+//! - `GET /tokens/current`: the **calling token's** own record
+//!   (`TokenSelf`), the one route here a token may call.
 //!
 //! SECURITY: owner only, no admin bypass (`&claims.sub`). A token can't
-//! reach these routes (they are not in `common::api_token::ROUTES`), and
-//! each handler refuses a token's call again (`session_only`).
+//! reach the other routes (they are not in `common::api_token::ROUTES`),
+//! and each of their handlers refuses a token's call again
+//! (`session_only`). A token never makes or renews a token: a stolen one
+//! could then keep itself alive.
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use axum::{
@@ -19,9 +25,11 @@ use axum::{
 };
 use common::{
     api_token::{
-        CreateToken, CreatedToken, SECRET_PREFIX, TokenSummary, display_prefix, normalize,
+        CreateToken, CreatedToken, RenewToken, SECRET_PREFIX, TokenSelf, TokenSummary,
+        display_prefix, normalize, renew_days,
     },
     auth::AuthClaims,
+    when::Timestamp,
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -29,7 +37,7 @@ use uuid::Uuid;
 use crate::{
     auth::api_token::{TokenCaller, hash},
     error::ApiError,
-    repo::api_token::Deleted,
+    repo::api_token::{Deleted, Renewed},
     state::AppState,
 };
 
@@ -38,8 +46,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
         .route("/revoke-all", post(revoke_all))
+        .route("/current", get(current))
         .route("/{id}", get(get_one).delete(delete_one))
         .route("/{id}/revoke", post(revoke))
+        .route("/{id}/renew", post(renew))
 }
 
 const MISSING: &str = "token not found";
@@ -108,6 +118,68 @@ async fn create(
         .await?;
     tracing::info!(token_id = %id, "api token created");
     Ok((StatusCode::CREATED, Json(CreatedToken { token, secret })))
+}
+
+/// The calling token's own record. Only a token's call has one: with a
+/// session it is a 404.
+async fn current(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<TokenCaller>>,
+) -> Result<Json<TokenSelf>, ApiError> {
+    let Some(Extension(caller)) = caller else {
+        return Err(ApiError::NotFound(
+            "no token in this call: this route answers a token about itself".to_string(),
+        ));
+    };
+    let token = state
+        .api_tokens
+        .get(&claims.sub, caller.id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(MISSING.to_string()))?;
+    Ok(Json(TokenSelf::of(&token, Timestamp::now())))
+}
+
+/// A new secret for a token, with its name, note and scopes; the old
+/// secret stops at once. A revoked token is not renewed (422).
+async fn renew(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<TokenCaller>>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<RenewToken>,
+) -> Result<(StatusCode, Json<CreatedToken>), ApiError> {
+    session_only(caller.as_ref())?;
+    let days = renew_days(&req).map_err(|e| ApiError::Validation(e.to_string()))?;
+    let secret = new_secret()?;
+    let new_id = Uuid::new_v4();
+    match state
+        .api_tokens
+        .renew(
+            &claims.sub,
+            id,
+            new_id,
+            days,
+            &display_prefix(&secret),
+            &hash(&secret),
+        )
+        .await?
+    {
+        Renewed::Yes(token) => {
+            tracing::info!(token_id = %new_id, renewed = %id, "api token renewed");
+            Ok((
+                StatusCode::CREATED,
+                Json(CreatedToken {
+                    token: *token,
+                    secret,
+                }),
+            ))
+        }
+        Renewed::Revoked => Err(ApiError::Validation(
+            "a revoked token can't be renewed: make a new one".to_string(),
+        )),
+        Renewed::Missing => Err(ApiError::NotFound(MISSING.to_string())),
+    }
 }
 
 async fn revoke(
