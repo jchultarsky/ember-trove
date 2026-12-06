@@ -26,6 +26,7 @@ pub mod search_presets;
 pub mod tags;
 pub mod tasks;
 pub mod templates;
+pub mod usage;
 pub mod webhooks;
 
 use axum::http::{Method, StatusCode, header};
@@ -192,7 +193,9 @@ pub fn build_router(state: AppState) -> anyhow::Result<Router> {
         .nest("/export", export::router())
         .nest("/admin", admin::router())
         .nest("/admin/backups", backup::router())
+        .nest("/admin/usage", usage::admin_router())
         .nest("/metrics", metrics::router())
+        .nest("/usage", usage::router())
         .nest("/editor-prefs", editor_prefs::router())
         .nest("/data-health", data_health::router())
         // Inner layer: runs after `require_auth` has put the claims in place.

@@ -77,7 +77,10 @@ pub async fn create_person(input: &PersonInput) -> Result<SavePerson, UiError> {
             .map_err(|e| UiError::Parse(e.to_string()))?;
         return Ok(SavePerson::Collides(warning));
     }
-    parse_json(resp).await.map(SavePerson::Saved)
+    parse_json(resp)
+        .await
+        .map(SavePerson::Saved)
+        .inspect(|_| crate::usage::did(common::usage::Action::PersonAdded))
 }
 
 /// The body of a person's save: the fields, and the version they were

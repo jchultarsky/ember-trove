@@ -101,11 +101,15 @@ pub async fn fetch_viewed_node(id: NodeId) -> Result<ViewedNode, UiError> {
 }
 
 pub async fn create_node(req: &CreateNodeRequest) -> Result<Node, UiError> {
-    post_json("/nodes", req).await
+    post_json("/nodes", req)
+        .await
+        .inspect(|_| crate::usage::did(common::usage::Action::NodeCreated))
 }
 
 pub async fn update_node(id: NodeId, req: &UpdateNodeRequest) -> Result<Node, UiError> {
-    put_json(&format!("/nodes/{id}"), req).await
+    put_json(&format!("/nodes/{id}"), req)
+        .await
+        .inspect(|_| crate::usage::did(common::usage::Action::NodeSaved))
 }
 
 /// `PUT /api/nodes/:id/project-state`: declare a Project's state (S6a).
@@ -162,7 +166,9 @@ pub async fn update_node_abortable(
             .map_err(|e| UiError::Parse(e.to_string()))
     })
     .await?;
-    parse_json(resp).await
+    parse_json(resp)
+        .await
+        .inspect(|_| crate::usage::did(common::usage::Action::NodeSaved))
 }
 
 /// `GET /api/nodes/:id/neighbors` — nodes this node links to (outgoing edges).

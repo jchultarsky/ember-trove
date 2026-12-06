@@ -1,0 +1,597 @@
+//! Anonymous usage counters (2026-12-05, owner decision).
+//!
+//! The app counts, per day, how often each page is opened, which page leads
+//! to which, and a short list of actions. Nothing else: no account, no time
+//! of day, no id, no title, no typed text. The names are a closed list
+//! ([`Page`], [`Action`]); the API stores only names it knows and drops the
+//! rest, so a tab from an older or newer release never fails.
+//!
+//! The browser sends a [`UsageBatch`] about once a minute; the API folds it
+//! with [`tally`] and adds it to the day's rows. An admin reads the totals
+//! as a [`UsageReport`].
+//!
+//! On an installation with one person the daily counts are that person's.
+//! They say how often a page was opened on a day, never what was on it.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// A page of the app, by its route, never by a real path: `/nodes/:id` is
+/// [`Page::Node`] whichever node it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Page {
+    MyDay,
+    Captures,
+    Calendar,
+    Dashboard,
+    Graph,
+    Search,
+    Nodes,
+    NodeNew,
+    Node,
+    NodeEdit,
+    Tags,
+    Notes,
+    People,
+    Person,
+    Companies,
+    Company,
+    Events,
+    Templates,
+    DataHealth,
+    Webhooks,
+    AdminUsers,
+    AdminPermissions,
+    AdminBackup,
+    AdminPerformance,
+    AdminUsage,
+    Other,
+}
+
+wire_enum!(Page {
+    MyDay => "my_day",
+    Captures => "captures",
+    Calendar => "calendar",
+    Dashboard => "dashboard",
+    Graph => "graph",
+    Search => "search",
+    Nodes => "nodes",
+    NodeNew => "node_new",
+    Node => "node",
+    NodeEdit => "node_edit",
+    Tags => "tags",
+    Notes => "notes",
+    People => "people",
+    Person => "person",
+    Companies => "companies",
+    Company => "company",
+    Events => "events",
+    Templates => "templates",
+    DataHealth => "data_health",
+    Webhooks => "webhooks",
+    AdminUsers => "admin_users",
+    AdminPermissions => "admin_permissions",
+    AdminBackup => "admin_backup",
+    AdminPerformance => "admin_performance",
+    AdminUsage => "admin_usage",
+    Other => "other",
+});
+
+impl Page {
+    /// The page a path shows. Only the path: a query string or a fragment
+    /// must be cut off first ([`Page::of_url_path`] does it). An id in the
+    /// path never reaches the result.
+    #[must_use]
+    pub fn of_path(path: &str) -> Page {
+        let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        match parts.as_slice() {
+            [] | ["tasks"] | ["tasks", "my-day"] | ["my-day"] => Page::MyDay,
+            ["tasks", "captures"] | ["tasks", "inbox"] | ["inbox"] => Page::Captures,
+            ["tasks", "calendar"] | ["calendar"] => Page::Calendar,
+            ["dashboard"] => Page::Dashboard,
+            ["graph"] => Page::Graph,
+            ["search"] => Page::Search,
+            ["nodes"] => Page::Nodes,
+            ["nodes", "new"] => Page::NodeNew,
+            ["nodes", _] => Page::Node,
+            ["nodes", _, "edit"] => Page::NodeEdit,
+            ["tags"] => Page::Tags,
+            ["notes"] => Page::Notes,
+            ["people"] => Page::People,
+            ["people", _] => Page::Person,
+            ["companies"] => Page::Companies,
+            ["companies", _] => Page::Company,
+            ["events"] => Page::Events,
+            ["templates"] => Page::Templates,
+            ["data-health"] => Page::DataHealth,
+            ["webhooks"] => Page::Webhooks,
+            ["admin"] | ["admin", "users"] => Page::AdminUsers,
+            ["admin", "permissions"] => Page::AdminPermissions,
+            ["admin", "backup"] => Page::AdminBackup,
+            ["admin", "performance"] => Page::AdminPerformance,
+            ["admin", "usage"] => Page::AdminUsage,
+            _ => Page::Other,
+        }
+    }
+
+    /// [`Page::of_path`] of a URL's path part, with any `?…` or `#…` cut.
+    #[must_use]
+    pub fn of_url_path(url_path: &str) -> Page {
+        let end = url_path.find(['?', '#']).unwrap_or(url_path.len());
+        Page::of_path(url_path.get(..end).unwrap_or(""))
+    }
+}
+
+/// Something a person did, counted where the app does it, once per success.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    NodeCreated,
+    NodeSaved,
+    NoteAdded,
+    TaskAdded,
+    TaskDone,
+    TaskPlannedToday,
+    CaptureAdded,
+    EventAdded,
+    PersonAdded,
+    FocusAdded,
+    PaletteOpened,
+    PaletteCommand,
+    Shortcut,
+}
+
+wire_enum!(Action {
+    NodeCreated => "node_created",
+    NodeSaved => "node_saved",
+    NoteAdded => "note_added",
+    TaskAdded => "task_added",
+    TaskDone => "task_done",
+    TaskPlannedToday => "task_planned_today",
+    CaptureAdded => "capture_added",
+    EventAdded => "event_added",
+    PersonAdded => "person_added",
+    FocusAdded => "focus_added",
+    PaletteOpened => "palette_opened",
+    PaletteCommand => "palette_command",
+    Shortcut => "shortcut",
+});
+
+/// One counted name: a page opened or an action done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Event {
+    Visit(Page),
+    Did(Action),
+}
+
+impl Event {
+    /// The stored name: `page:<page>` or `action:<action>`.
+    #[must_use]
+    pub fn name(&self) -> String {
+        match self {
+            Event::Visit(p) => format!("page:{}", p.as_str()),
+            Event::Did(a) => format!("action:{}", a.as_str()),
+        }
+    }
+
+    /// The event a stored name stands for; `None` for anything unknown.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Event> {
+        if let Some(p) = name.strip_prefix("page:") {
+            Page::parse(p).map(Event::Visit)
+        } else if let Some(a) = name.strip_prefix("action:") {
+            Action::parse(a).map(Event::Did)
+        } else {
+            None
+        }
+    }
+}
+
+/// At most this many entries per list in one batch; the rest are dropped.
+pub const MAX_ENTRIES: usize = 100;
+/// One entry counts at most this many times; a larger count is cut to it.
+pub const MAX_COUNT: u32 = 1_000;
+/// The largest request body the API reads for a batch, in bytes.
+pub const MAX_BODY_BYTES: usize = 16 * 1024;
+/// Days of counts kept; the daily sweep deletes older days.
+pub const KEPT_DAYS: i32 = 400;
+/// Transitions the report lists, most frequent first.
+pub const REPORT_PATHS: usize = 50;
+
+/// One name and how often, as the browser sends it. A string, not an enum,
+/// so a name this release doesn't know is dropped rather than refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct NameCount {
+    pub name: String,
+    pub count: u32,
+}
+
+/// One page leading to another, and how often.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PathCount {
+    pub from: String,
+    pub to: String,
+    pub count: u32,
+}
+
+/// What the browser sends: `POST /api/usage`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct UsageBatch {
+    #[serde(default)]
+    pub events: Vec<NameCount>,
+    #[serde(default)]
+    pub paths: Vec<PathCount>,
+}
+
+impl UsageBatch {
+    /// Nothing to send.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty() && self.paths.is_empty()
+    }
+}
+
+/// A batch as the API stores it: known names only, each once, counts cut to
+/// [`MAX_COUNT`], in a fixed order (rows are locked in that order).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub events: Vec<(Event, u32)>,
+    pub paths: Vec<(Page, Page, u32)>,
+}
+
+impl Tally {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty() && self.paths.is_empty()
+    }
+}
+
+/// Fold a batch: drop unknown names, zero counts, a page "leading" to
+/// itself and anything past [`MAX_ENTRIES`]; add up repeats; cut each total
+/// to [`MAX_COUNT`].
+#[must_use]
+pub fn tally(batch: &UsageBatch) -> Tally {
+    use std::collections::BTreeMap;
+    let mut events: BTreeMap<Event, u32> = BTreeMap::new();
+    for nc in batch.events.iter().take(MAX_ENTRIES) {
+        if let (Some(e), true) = (Event::parse(&nc.name), nc.count > 0) {
+            let slot = events.entry(e).or_default();
+            *slot = slot.saturating_add(nc.count).min(MAX_COUNT);
+        }
+    }
+    let mut paths: BTreeMap<(Page, Page), u32> = BTreeMap::new();
+    for pc in batch.paths.iter().take(MAX_ENTRIES) {
+        if let (Some(f), Some(t)) = (Page::parse(&pc.from), Page::parse(&pc.to))
+            && f != t
+            && pc.count > 0
+        {
+            let slot = paths.entry((f, t)).or_default();
+            *slot = slot.saturating_add(pc.count).min(MAX_COUNT);
+        }
+    }
+    Tally {
+        events: events.into_iter().collect(),
+        paths: paths.into_iter().map(|((f, t), c)| (f, t, c)).collect(),
+    }
+}
+
+/// What the browser has counted and not yet sent. The page it is on is
+/// kept across sends, so the first move after a send still has a "from".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Recorder {
+    events: std::collections::BTreeMap<Event, u32>,
+    paths: std::collections::BTreeMap<(Page, Page), u32>,
+    current: Option<Page>,
+}
+
+impl Recorder {
+    /// The app is showing `page`. Staying on a page (another node, a
+    /// query) counts nothing; a move counts the page and the step.
+    pub fn visit(&mut self, page: Page) {
+        if self.current == Some(page) {
+            return;
+        }
+        self.bump(Event::Visit(page));
+        if let Some(from) = self.current {
+            let slot = self.paths.entry((from, page)).or_default();
+            *slot = slot.saturating_add(1).min(MAX_COUNT);
+        }
+        self.current = Some(page);
+    }
+
+    /// `action` was done.
+    pub fn did(&mut self, action: Action) {
+        self.bump(Event::Did(action));
+    }
+
+    fn bump(&mut self, e: Event) {
+        let slot = self.events.entry(e).or_default();
+        *slot = slot.saturating_add(1).min(MAX_COUNT);
+    }
+
+    /// Everything counted since the last take, as a batch to send.
+    pub fn take(&mut self) -> UsageBatch {
+        let events = std::mem::take(&mut self.events);
+        let paths = std::mem::take(&mut self.paths);
+        UsageBatch {
+            events: events
+                .into_iter()
+                .take(MAX_ENTRIES)
+                .map(|(e, count)| NameCount {
+                    name: e.name(),
+                    count,
+                })
+                .collect(),
+            paths: paths
+                .into_iter()
+                .take(MAX_ENTRIES)
+                .map(|((f, t), count)| PathCount {
+                    from: f.as_str().to_string(),
+                    to: t.as_str().to_string(),
+                    count,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// One name's totals in the report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct EventTotal {
+    pub name: String,
+    /// Over the report's whole window.
+    pub total: i64,
+    /// The last 7 days, today included.
+    pub last_7: i64,
+    /// Days of the window on which it was counted at all.
+    pub days_used: i64,
+}
+
+/// One transition's total over the window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PathTotal {
+    pub from: String,
+    pub to: String,
+    pub total: i64,
+}
+
+/// `GET /api/admin/usage?days=N`: the counts of the last `days` days.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct UsageReport {
+    pub days: i32,
+    /// Days in the window that have any count.
+    pub days_recorded: i64,
+    /// The largest total first.
+    pub events: Vec<EventTotal>,
+    /// The most frequent first, at most [`REPORT_PATHS`].
+    pub paths: Vec<PathTotal>,
+}
+
+/// The window a report asks for, held to 1..=[`KEPT_DAYS`]; 90 by default.
+#[must_use]
+pub fn report_days(asked: Option<i32>) -> i32 {
+    asked.unwrap_or(90).clamp(1, KEPT_DAYS)
+}
+
+/// What the Usage page shows for a name: "Opened Node" or "Did note added".
+#[must_use]
+pub fn label(name: &str) -> String {
+    match Event::parse(name) {
+        Some(Event::Visit(p)) => format!("Opened {}", page_label(p)),
+        Some(Event::Did(a)) => a.as_str().replace('_', " "),
+        None => name.to_string(),
+    }
+}
+
+/// A page's name in words.
+#[must_use]
+pub fn page_label(p: Page) -> String {
+    let s = p.as_str().replace('_', " ");
+    let mut c = s.chars();
+    match c.next() {
+        Some(first) => first.to_uppercase().chain(c).collect(),
+        None => s,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_name_reads_back_as_itself() {
+        for p in Page::ALL {
+            assert_eq!(
+                Event::parse(&Event::Visit(*p).name()),
+                Some(Event::Visit(*p))
+            );
+            let json = serde_json::to_string(p).unwrap();
+            assert_eq!(json, format!("\"{}\"", p.as_str()));
+        }
+        for a in Action::ALL {
+            assert_eq!(Event::parse(&Event::Did(*a).name()), Some(Event::Did(*a)));
+            let json = serde_json::to_string(a).unwrap();
+            assert_eq!(json, format!("\"{}\"", a.as_str()));
+        }
+    }
+
+    #[test]
+    fn a_name_fits_the_column() {
+        // migrations/067: event TEXT CHECK (length(event) <= 64), pages <= 32.
+        for p in Page::ALL {
+            assert!(p.as_str().len() <= 32);
+            assert!(Event::Visit(*p).name().len() <= 64);
+        }
+        for a in Action::ALL {
+            assert!(Event::Did(*a).name().len() <= 64);
+        }
+    }
+
+    #[test]
+    fn a_path_is_its_route_never_its_id() {
+        let id = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        assert_eq!(Page::of_path("/"), Page::MyDay);
+        assert_eq!(Page::of_path("/tasks/my-day"), Page::MyDay);
+        assert_eq!(Page::of_path("/tasks/inbox"), Page::Captures);
+        assert_eq!(Page::of_path(&format!("/nodes/{id}")), Page::Node);
+        assert_eq!(Page::of_path(&format!("/nodes/{id}/edit")), Page::NodeEdit);
+        assert_eq!(Page::of_path("/nodes/new"), Page::NodeNew);
+        assert_eq!(Page::of_path(&format!("/people/{id}")), Page::Person);
+        assert_eq!(Page::of_path(&format!("/companies/{id}")), Page::Company);
+        assert_eq!(Page::of_path("/admin"), Page::AdminUsers);
+        assert_eq!(Page::of_path("/admin/usage"), Page::AdminUsage);
+        assert_eq!(Page::of_path("/nodes/a/b/c"), Page::Other);
+        assert_eq!(Page::of_path("/something-else"), Page::Other);
+        assert_eq!(
+            Page::of_url_path("/search?q=secret#frag"),
+            Page::Search,
+            "the query never matters"
+        );
+        assert_eq!(Page::of_url_path("/?capture=1#shared=x"), Page::MyDay);
+    }
+
+    #[test]
+    fn a_batch_keeps_known_names_once_and_drops_the_rest() {
+        let batch = UsageBatch {
+            events: vec![
+                NameCount {
+                    name: "page:node".into(),
+                    count: 2,
+                },
+                NameCount {
+                    name: "action:note_added".into(),
+                    count: 1,
+                },
+                NameCount {
+                    name: "page:node".into(),
+                    count: 3,
+                },
+                NameCount {
+                    name: "page:from_the_future".into(),
+                    count: 9,
+                },
+                NameCount {
+                    name: "my title".into(),
+                    count: 1,
+                },
+                NameCount {
+                    name: "action:task_done".into(),
+                    count: 0,
+                },
+            ],
+            paths: vec![
+                PathCount {
+                    from: "my_day".into(),
+                    to: "node".into(),
+                    count: 1,
+                },
+                PathCount {
+                    from: "my_day".into(),
+                    to: "node".into(),
+                    count: 1,
+                },
+                PathCount {
+                    from: "node".into(),
+                    to: "node".into(),
+                    count: 4,
+                },
+                PathCount {
+                    from: "node".into(),
+                    to: "nowhere".into(),
+                    count: 1,
+                },
+            ],
+        };
+        let t = tally(&batch);
+        assert_eq!(
+            t.events,
+            vec![
+                (Event::Visit(Page::Node), 5),
+                (Event::Did(Action::NoteAdded), 1),
+            ]
+        );
+        assert_eq!(t.paths, vec![(Page::MyDay, Page::Node, 2)]);
+    }
+
+    #[test]
+    fn a_batch_is_bounded() {
+        let batch = UsageBatch {
+            events: (0..MAX_ENTRIES + 50)
+                .map(|_| NameCount {
+                    name: "page:graph".into(),
+                    count: u32::MAX,
+                })
+                .collect(),
+            paths: vec![],
+        };
+        assert_eq!(
+            tally(&batch).events,
+            vec![(Event::Visit(Page::Graph), MAX_COUNT)]
+        );
+        let mut events: Vec<NameCount> = (0..MAX_ENTRIES)
+            .map(|_| NameCount {
+                name: "junk".into(),
+                count: 1,
+            })
+            .collect();
+        events.push(NameCount {
+            name: "page:graph".into(),
+            count: 1,
+        });
+        assert!(
+            tally(&UsageBatch {
+                events,
+                paths: vec![]
+            })
+            .is_empty(),
+            "past the cap"
+        );
+    }
+
+    #[test]
+    fn the_window_is_held_to_what_is_kept() {
+        assert_eq!(report_days(None), 90);
+        assert_eq!(report_days(Some(0)), 1);
+        assert_eq!(report_days(Some(-5)), 1);
+        assert_eq!(report_days(Some(100_000)), KEPT_DAYS);
+    }
+
+    #[test]
+    fn labels_are_words() {
+        assert_eq!(label("page:my_day"), "Opened My day");
+        assert_eq!(label("action:note_added"), "note added");
+        assert_eq!(label("weird"), "weird");
+    }
+
+    #[test]
+    fn the_recorder_counts_moves_not_stays() {
+        let mut r = Recorder::default();
+        r.visit(Page::MyDay);
+        r.visit(Page::Node);
+        r.visit(Page::Node); // another node: no new visit, no step
+        r.did(Action::NoteAdded);
+        r.visit(Page::MyDay);
+        let b = r.take();
+        let t = tally(&b);
+        assert_eq!(
+            t.events,
+            vec![
+                (Event::Visit(Page::MyDay), 2),
+                (Event::Visit(Page::Node), 1),
+                (Event::Did(Action::NoteAdded), 1),
+            ]
+        );
+        assert_eq!(
+            t.paths,
+            vec![(Page::MyDay, Page::Node, 1), (Page::Node, Page::MyDay, 1)]
+        );
+        assert!(r.take().is_empty(), "a take empties it");
+        r.visit(Page::Graph);
+        assert_eq!(
+            tally(&r.take()).paths,
+            vec![(Page::MyDay, Page::Graph, 1)],
+            "the page it was on survives a send"
+        );
+    }
+}

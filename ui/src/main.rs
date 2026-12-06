@@ -14,6 +14,7 @@ mod perf;
 mod recent;
 mod spark;
 mod templates;
+mod usage;
 mod version;
 mod wikilink;
 

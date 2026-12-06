@@ -16,13 +16,17 @@ pub async fn fetch_notes(node_id: NodeId) -> Result<Vec<ReaderNote>, UiError> {
 }
 
 pub async fn create_note(node_id: NodeId, req: &CreateNoteRequest) -> Result<Note, UiError> {
-    post_json(&format!("/nodes/{node_id}/notes"), req).await
+    post_json(&format!("/nodes/{node_id}/notes"), req)
+        .await
+        .inspect(|_| crate::usage::did(common::usage::Action::NoteAdded))
 }
 
 /// Create a note from the Notes page, on the node it names (every note has
 /// one, §9.2; quick thoughts are captures, #234).
 pub async fn create_note_global(req: &CreateFeedNoteRequest) -> Result<Note, UiError> {
-    post_json("/notes", req).await
+    post_json("/notes", req)
+        .await
+        .inspect(|_| crate::usage::did(common::usage::Action::NoteAdded))
 }
 
 /// The saved note, with the people it mentions as the writer may know

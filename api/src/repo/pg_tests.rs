@@ -23066,3 +23066,67 @@ async fn every_page_reads_a_whole_list_past_the_page_cap(pool: PgPool) {
     assert_eq!(titles.len(), n as usize);
     assert!(titles.iter().all(|t| t.starts_with("project ")));
 }
+
+/// Usage counters add up per day, read back as totals, and old days go.
+#[sqlx::test(migrations = "../migrations")]
+async fn usage_counts_add_up_per_day_and_old_days_are_swept(pool: PgPool) {
+    use super::usage::{PgUsageRepo, UsageRepo};
+    use common::usage::{Action, Event, KEPT_DAYS, Page, Tally};
+    let repo = PgUsageRepo::new(pool.clone());
+    let batch = Tally {
+        events: vec![
+            (Event::Visit(Page::Node), 3),
+            (Event::Did(Action::NoteAdded), 1),
+        ],
+        paths: vec![(Page::MyDay, Page::Node, 2)],
+    };
+    repo.record(&batch).await.unwrap();
+    repo.record(&batch).await.unwrap();
+    repo.record(&Tally::default()).await.unwrap();
+    // An older day, inside the window, and one past what is kept.
+    sqlx::query(
+        "INSERT INTO usage_daily (day, event, count) VALUES
+           (CURRENT_DATE - 10, 'page:node', 4),
+           (CURRENT_DATE - ($1::int + 1), 'page:node', 99)",
+    )
+    .bind(KEPT_DAYS)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let report = repo.report(30).await.unwrap();
+    assert_eq!(report.days, 30);
+    assert_eq!(report.days_recorded, 2);
+    let node = report
+        .events
+        .iter()
+        .find(|e| e.name == "page:node")
+        .unwrap();
+    assert_eq!((node.total, node.last_7, node.days_used), (10, 6, 2));
+    assert_eq!(report.events[0].name, "page:node", "largest first");
+    let note = report
+        .events
+        .iter()
+        .find(|e| e.name == "action:note_added")
+        .unwrap();
+    assert_eq!(note.total, 2);
+    assert_eq!(report.paths.len(), 1);
+    assert_eq!(
+        (
+            report.paths[0].from.as_str(),
+            report.paths[0].to.as_str(),
+            report.paths[0].total
+        ),
+        ("my_day", "node", 4)
+    );
+    // A one-day window holds today only.
+    let today = repo.report(1).await.unwrap();
+    assert_eq!(today.days_recorded, 1);
+
+    assert_eq!(repo.sweep().await.unwrap(), 1);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_daily")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 3);
+}

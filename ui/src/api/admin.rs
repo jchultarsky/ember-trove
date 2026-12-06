@@ -40,6 +40,11 @@ pub async fn set_user_roles(id: &str, req: &UpdateUserRolesRequest) -> Result<()
 }
 
 /// Request counts and latency per route since the API started (admin only).
+/// The anonymous usage counts of the last `days` days (admin only).
+pub async fn fetch_usage(days: i32) -> Result<common::usage::UsageReport, UiError> {
+    get_json(&format!("/admin/usage?days={days}")).await
+}
+
 pub async fn fetch_metrics() -> Result<Metrics, UiError> {
     get_json("/metrics").await
 }

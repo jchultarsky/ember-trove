@@ -239,6 +239,7 @@ async fn main() -> anyhow::Result<()> {
         node_links: Arc::new(PgNodeLinkRepo::new(pool.clone())),
         webhooks: Arc::new(PgWebhookRepo::new(pool.clone())),
         editor_prefs: Arc::new(PgEditorPrefRepo::new(pool.clone())),
+        usage: Arc::new(repo::usage::PgUsageRepo::new(pool.clone())),
         object_store,
         object_deletions: Arc::new(repo::object_deletion::PgObjectDeletionRepo::new(
             pool.clone(),
@@ -317,10 +318,17 @@ async fn main() -> anyhow::Result<()> {
         let accounts = state.accounts.clone();
         let object_deletions = state.object_deletions.clone();
         let object_store = state.object_store.clone();
+        let usage = state.usage.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
             loop {
                 interval.tick().await;
+                // Usage counters keep common::usage::KEPT_DAYS days.
+                match usage.sweep().await {
+                    Ok(swept) if swept > 0 => tracing::info!(swept, "swept old usage counts"),
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(?e, "usage sweep failed"),
+                }
                 let cutoff = Timestamp::now() - Duration::days(TOMBSTONE_RETENTION_DAYS);
                 match tasks.purge_deleted_before(cutoff).await {
                     Ok(purged) if purged > 0 => {

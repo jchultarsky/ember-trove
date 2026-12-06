@@ -31,7 +31,9 @@ pub async fn fetch_person_events(person: PersonId) -> Result<EventList, UiError>
 }
 
 pub async fn create_event(input: &EventInput) -> Result<ListedEvent, UiError> {
-    post_json("/events", input).await
+    post_json("/events", input)
+        .await
+        .inspect(|_| crate::usage::did(common::usage::Action::EventAdded))
 }
 
 /// Replace an event's fields, its node included. `based_on` is its
