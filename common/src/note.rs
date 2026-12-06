@@ -50,13 +50,7 @@ impl Note {
     /// note typed in the app.
     #[must_use]
     pub fn via_words(&self) -> Option<String> {
-        if !self.via_token {
-            return None;
-        }
-        Some(match &self.via_token_name {
-            Some(name) => format!("via API token \u{201c}{name}\u{201d}"),
-            None => "via an API token".to_string(),
-        })
+        crate::api_token::via_words(self.via_token, self.via_token_name.as_deref())
     }
 
     /// The note as `reader` may be told it: the token's name only to the

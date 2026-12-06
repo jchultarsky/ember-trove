@@ -17,6 +17,7 @@ use common::{
     activity::ActivityAction,
     brief::{BriefFields, BriefSave, ProjectBrief, save_mode, superseded_metadata},
     id::NodeId,
+    note::ViaToken,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -40,6 +41,21 @@ pub trait BriefRepo: Send + Sync {
         expected: Option<Timestamp>,
         actor: &ActivityActor,
     ) -> Result<(ProjectBrief, BriefSave), EmberTroveError>;
+    /// [`BriefRepo::save`], made with the token `via` (#412, stage 3). A
+    /// token's save never updates a Brief in place: the Brief it replaces
+    /// always goes to History, so the owner can read and restore it. The
+    /// default ignores `via`: only the Postgres repo records it.
+    async fn save_via(
+        &self,
+        node: NodeId,
+        fields: &BriefFields,
+        expected: Option<Timestamp>,
+        actor: &ActivityActor,
+        via: Option<&ViaToken>,
+    ) -> Result<(ProjectBrief, BriefSave), EmberTroveError> {
+        let _ = via;
+        self.save(node, fields, expected, actor).await
+    }
     /// Remove the node's Brief; its words go to History first. NotFound
     /// when there is none, `PreconditionFailed` when it changed since
     /// `expected`.
@@ -72,6 +88,8 @@ struct Row {
     author_id: String,
     stated_at: Timestamp,
     updated_at: Timestamp,
+    via_token: bool,
+    via_token_name: Option<String>,
 }
 
 impl From<Row> for ProjectBrief {
@@ -84,11 +102,17 @@ impl From<Row> for ProjectBrief {
             author_id: r.author_id,
             stated_at: r.stated_at,
             updated_at: r.updated_at,
+            via_token: r.via_token,
+            via_token_name: r.via_token_name,
         }
     }
 }
 
-const COLUMNS: &str = "node_id, headline, pitch, points, author_id, stated_at, updated_at";
+const COLUMNS: &str = "node_id, headline, pitch, points, author_id, stated_at, updated_at, \
+                       via_token_id IS NOT NULL AS via_token, via_token_name";
+/// The backup's columns: no token mark goes into an archive (#412).
+const BACKUP_COLUMNS: &str = "node_id, headline, pitch, points, author_id, stated_at, updated_at, \
+                              false AS via_token, NULL::text AS via_token_name";
 
 /// No content and no subject in the message: it may reach the logs.
 fn db(what: &'static str) -> impl Fn(sqlx::Error) -> EmberTroveError {
@@ -135,10 +159,18 @@ async fn record_superseded(
     old: &ProjectBrief,
     actor: &ActivityActor,
     removed: bool,
+    via_token: bool,
 ) -> Result<(), EmberTroveError> {
     let mut meta = superseded_metadata(old);
-    if removed && let Some(obj) = meta.as_object_mut() {
-        obj.insert("removed".to_string(), serde_json::Value::Bool(true));
+    if let Some(obj) = meta.as_object_mut() {
+        if removed {
+            obj.insert("removed".to_string(), serde_json::Value::Bool(true));
+        }
+        // #412 stage 3: replaced by a token's save. History is read by
+        // every viewer, so it says that a token did it, never which.
+        if via_token {
+            obj.insert("via_token".to_string(), serde_json::Value::Bool(true));
+        }
     }
     record_in(
         conn,
@@ -185,22 +217,41 @@ impl BriefRepo for PgBriefRepo {
         expected: Option<Timestamp>,
         actor: &ActivityActor,
     ) -> Result<(ProjectBrief, BriefSave), EmberTroveError> {
+        self.save_via(node, fields, expected, actor, None).await
+    }
+
+    async fn save_via(
+        &self,
+        node: NodeId,
+        fields: &BriefFields,
+        expected: Option<Timestamp>,
+        actor: &ActivityActor,
+        via: Option<&ViaToken>,
+    ) -> Result<(ProjectBrief, BriefSave), EmberTroveError> {
         let mut tx = self.pool.begin().await.map_err(db("begin"))?;
         let current = locked(&mut tx, node).await?;
         if current.as_ref().map(|c| c.updated_at) != expected {
             return Err(stale());
         }
-        let mode = save_mode(
+        let mode = match save_mode(
             current.as_ref(),
             fields,
             &actor.subject_id,
             Timestamp::now(),
-        );
+        ) {
+            // A token acts as its owner, so the in-place rule would let it
+            // rewrite the owner's own fresh words with no trace (#412).
+            BriefSave::InPlace if via.is_some() => BriefSave::Supersede,
+            m => m,
+        };
+        // The mark: this save's token, or none (a save in the app clears it).
+        let (via_id, via_name) = (via.map(|v| v.id), via.map(|v| v.name.as_str()));
         let row: Option<Row> = match (mode, current) {
             (BriefSave::Unchanged, Some(cur)) => return Ok((cur, mode)),
             (BriefSave::InPlace, Some(_)) => sqlx::query_as(&format!(
                 "UPDATE project_briefs
-                 SET headline = $2, pitch = $3, points = $4, updated_at = clock_timestamp()
+                 SET headline = $2, pitch = $3, points = $4, updated_at = clock_timestamp(),
+                     via_token_id = $5, via_token_name = $6
                  WHERE node_id = $1
                  RETURNING {COLUMNS}"
             ))
@@ -208,15 +259,18 @@ impl BriefRepo for PgBriefRepo {
             .bind(&fields.headline)
             .bind(&fields.pitch)
             .bind(&fields.points)
+            .bind(via_id)
+            .bind(via_name)
             .fetch_optional(&mut *tx)
             .await
             .map_err(db("update"))?,
             (BriefSave::Supersede, Some(cur)) => {
-                record_superseded(&mut tx, &cur, actor, false).await?;
+                record_superseded(&mut tx, &cur, actor, false, via.is_some()).await?;
                 sqlx::query_as(&format!(
                     "UPDATE project_briefs
                      SET headline = $2, pitch = $3, points = $4, author_id = $5,
-                         stated_at = clock_timestamp(), updated_at = clock_timestamp()
+                         stated_at = clock_timestamp(), updated_at = clock_timestamp(),
+                         via_token_id = $6, via_token_name = $7
                      WHERE node_id = $1
                      RETURNING {COLUMNS}"
                 ))
@@ -225,6 +279,8 @@ impl BriefRepo for PgBriefRepo {
                 .bind(&fields.pitch)
                 .bind(&fields.points)
                 .bind(&actor.subject_id)
+                .bind(via_id)
+                .bind(via_name)
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(db("supersede"))?
@@ -233,8 +289,9 @@ impl BriefRepo for PgBriefRepo {
             // loser gets 412 like any other lost race, not a 500.
             _ => sqlx::query_as(&format!(
                 "INSERT INTO project_briefs
-                     (node_id, headline, pitch, points, author_id, stated_at, updated_at)
-                 VALUES ($1, $2, $3, $4, $5, clock_timestamp(), clock_timestamp())
+                     (node_id, headline, pitch, points, author_id, stated_at, updated_at,
+                      via_token_id, via_token_name)
+                 VALUES ($1, $2, $3, $4, $5, clock_timestamp(), clock_timestamp(), $6, $7)
                  ON CONFLICT (node_id) DO NOTHING
                  RETURNING {COLUMNS}"
             ))
@@ -243,6 +300,8 @@ impl BriefRepo for PgBriefRepo {
             .bind(&fields.pitch)
             .bind(&fields.points)
             .bind(&actor.subject_id)
+            .bind(via_id)
+            .bind(via_name)
             .fetch_optional(&mut *tx)
             .await
             .map_err(|e| match &e {
@@ -273,7 +332,7 @@ impl BriefRepo for PgBriefRepo {
         if expected != Some(cur.updated_at) {
             return Err(stale());
         }
-        record_superseded(&mut tx, &cur, actor, true).await?;
+        record_superseded(&mut tx, &cur, actor, true, false).await?;
         sqlx::query("DELETE FROM project_briefs WHERE node_id = $1")
             .bind(node.0)
             .execute(&mut *tx)
@@ -295,7 +354,7 @@ pub(crate) async fn list_all_on<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
 ) -> Result<Vec<ProjectBrief>, EmberTroveError> {
     let rows: Vec<Row> = sqlx::query_as(&format!(
-        "SELECT {COLUMNS} FROM project_briefs ORDER BY node_id"
+        "SELECT {BACKUP_COLUMNS} FROM project_briefs ORDER BY node_id"
     ))
     .fetch_all(ex)
     .await

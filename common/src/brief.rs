@@ -51,6 +51,23 @@ pub struct ProjectBrief {
     /// The last save; the age the UI shows and the optimistic-concurrency
     /// version (`expected_updated_at`).
     pub updated_at: Timestamp,
+    /// Stated with a personal API token (#412, stage 3); cleared by a
+    /// save in the app. Never in a backup (the backup reads none).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub via_token: bool,
+    /// That token's name, told to `author_id` only ([`Self::for_reader`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_token_name: Option<String>,
+}
+
+impl ProjectBrief {
+    /// The Brief as `reader` may be told it: the token's name only to its
+    /// author. Every route that answers a Brief calls it.
+    pub fn for_reader(&mut self, reader: &str) {
+        self.via_token_name =
+            crate::api_token::name_for(reader, &self.author_id, self.via_token_name.as_deref())
+                .map(str::to_string);
+    }
 }
 
 /// `PUT /nodes/{id}/brief` body.
@@ -517,6 +534,8 @@ mod tests {
             author_id: author.into(),
             stated_at: now - Duration::minutes(stated_mins_ago),
             updated_at: now - Duration::minutes(1),
+            via_token: false,
+            via_token_name: None,
         }
     }
 

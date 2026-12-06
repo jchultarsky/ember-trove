@@ -654,6 +654,7 @@ async fn snapshot_body(
     node_id: NodeId,
     body: &str,
     created_by: &str,
+    via: Option<&common::note::ViaToken>,
 ) {
     let latest_body = match versions.list(node_id, 1).await {
         Ok(found) => found.into_iter().next().map(|v| v.body),
@@ -663,7 +664,7 @@ async fn snapshot_body(
         }
     };
     if version_snapshot_needed(latest_body.as_deref(), body)
-        && let Err(e) = versions.record(node_id, body, created_by).await
+        && let Err(e) = versions.record_via(node_id, body, created_by, via).await
     {
         tracing::warn!("node version snapshot failed (non-fatal): {e}");
     }
@@ -718,11 +719,21 @@ fn is_history_only(req: &UpdateNodeRequest) -> bool {
 async fn update_node(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path(id): Path<Uuid>,
     Json(mut req): Json<UpdateNodeRequest>,
 ) -> Result<Json<Node>, ApiError> {
     req.validate()
         .map_err(|e| ApiError::Validation(e.to_string()))?;
+    // A token (`nodes:write`, #412 stage 3) changes the body only, at the
+    // version it read. Decided from the request alone, so the refusal says
+    // nothing about the node.
+    let via = caller.map(|Extension(c)| c.via());
+    if via.is_some()
+        && let Some(why) = common::api_token::body_save_refusal(&req)
+    {
+        return Err(ApiError::Validation(why.to_string()));
+    }
     // A set project status is validated; blank means clear (#143).
     if let Some(Some(raw)) = &req.project_status {
         req.project_status = Some(project_status::normalize(raw).map_err(status_error)?);
@@ -735,6 +746,20 @@ async fn update_node(
         require_capability(&state, NodeId(id), Capability::ProjectStatus).await?;
     }
     let history_only = is_history_only(&req);
+    if via.is_some() {
+        // The body as it stands goes to Versions before a token changes
+        // it, so the owner can always put it back (nothing is written when
+        // the latest version already holds it).
+        let before = state.nodes.get(NodeId(id)).await?;
+        snapshot_body(
+            state.node_versions.as_ref(),
+            NodeId(id),
+            before.body.as_deref().unwrap_or(""),
+            &claims.sub,
+            None,
+        )
+        .await;
+    }
     let node = state
         .nodes
         .update(NodeId(id), req, &ActivityActor::from_claims(&claims))
@@ -751,6 +776,7 @@ async fn update_node(
         node.id,
         node.body.as_deref().unwrap_or(""),
         &claims.sub,
+        via.as_ref(),
     )
     .await;
     // A save that only changes the status label or the lifecycle is in
@@ -760,25 +786,39 @@ async fn update_node(
     // entry so autosave doesn't flood the dashboard recap. The window is
     // measured from the last *Edited* entry, so a status change in between
     // doesn't split an editing session.
-    let log_edit = !history_only
-        && match state
-            .activity
-            .latest_of(node.id, ActivityAction::Edited)
-            .await
-        {
-            Ok(latest) => edit_activity_needed(latest.as_ref(), &claims.sub, Timestamp::now()),
-            Err(e) => {
-                tracing::warn!("latest activity lookup failed (non-fatal): {e}");
-                true
-            }
-        };
+    // A token's save is never folded into the owner's own editing session:
+    // the audit trail says, each time, that a token made it.
+    let log_edit = via.is_some()
+        || !history_only
+            && match state
+                .activity
+                .latest_of(node.id, ActivityAction::Edited)
+                .await
+            {
+                // An edit after a token's is the person's own: never folded
+                // into the token's line.
+                Ok(latest) => {
+                    latest
+                        .as_ref()
+                        .is_some_and(|e| common::activity::made_with_token(&e.metadata))
+                        || edit_activity_needed(latest.as_ref(), &claims.sub, Timestamp::now())
+                }
+                Err(e) => {
+                    tracing::warn!("latest activity lookup failed (non-fatal): {e}");
+                    true
+                }
+            };
     if log_edit {
         log_activity(
             &state,
             node.id,
             &claims,
             ActivityAction::Edited,
-            json!({ "title": node.title }),
+            if via.is_some() {
+                json!({ "title": node.title, "via_token": true })
+            } else {
+                json!({ "title": node.title })
+            },
         )
         .await;
     }
@@ -1620,7 +1660,10 @@ async fn list_versions(
 ) -> Result<Json<Vec<NodeVersion>>, ApiError> {
     require_viewer(state.permissions.as_ref(), &claims, NodeId(id)).await?;
     let limit = params.limit.unwrap_or(20).clamp(1, 50);
-    let versions = state.node_versions.list(NodeId(id), limit).await?;
+    let mut versions = state.node_versions.list(NodeId(id), limit).await?;
+    for v in &mut versions {
+        v.for_reader(&claims.sub);
+    }
     Ok(Json(versions))
 }
 
@@ -1659,6 +1702,7 @@ async fn restore_version(
         node.id,
         &version.body,
         &claims.sub,
+        None,
     )
     .await;
     log_activity(
@@ -1953,6 +1997,8 @@ mod tests {
                     body: body.clone(),
                     created_by: "someone".to_string(),
                     created_at: Timestamp::now(),
+                    via_token: false,
+                    via_token_name: None,
                 })
                 .collect())
         }
@@ -1968,13 +2014,13 @@ mod tests {
         // is awaited by both the save and the restore.
         let versions = MemVersions::default();
         let node = NodeId(Uuid::new_v4());
-        snapshot_body(&versions, node, "restored", "me").await;
+        snapshot_body(&versions, node, "restored", "me", None).await;
         assert_eq!(*versions.0.lock().expect("lock"), ["restored"]);
-        snapshot_body(&versions, node, "next save", "me").await;
+        snapshot_body(&versions, node, "next save", "me", None).await;
         assert_eq!(*versions.0.lock().expect("lock"), ["restored", "next save"]);
         // The same body again (an autosave repeat, or restoring the newest
         // version) adds nothing.
-        snapshot_body(&versions, node, "next save", "me").await;
+        snapshot_body(&versions, node, "next save", "me", None).await;
         assert_eq!(versions.0.lock().expect("lock").len(), 2);
     }
 

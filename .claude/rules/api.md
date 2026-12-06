@@ -1980,8 +1980,35 @@ cargo check && cargo clippy -- -D warnings
     Everyone is told *that* a token wrote it (`via_token`).
   - Not in a backup (`BackupNote::from` leaves it out): a restored note
     loses the mark. An edit in the app keeps it.
-- **Body writes (stage 3)**: a token's body save must require
-  `expected_updated_at`, and its writes are marked in History.
+- **`nodes:write` (stage 3, migration 070) saves a body or a Brief,
+  nothing else.** Routes: `PUT /nodes/{id}` and `PUT
+  /nodes/{node_id}/brief`. Everything else that writes a node (create,
+  delete, project-state, home, edges, version restore, Brief delete,
+  duplicate) stays closed: the scope-table test and
+  `a_nodes_write_token_saves_a_body_only_and_only_at_a_stated_version`.
+  - **A body save is refused from the request alone** by
+    `common::api_token::body_save_refusal` (422, after `validate`, before
+    any read): a title, status, metadata or project status; no body; no
+    `expected_updated_at`. So the version check is always on, and a 412
+    is the usual answer to a stale read.
+  - **Reversible**: before a token's save the route snapshots the body
+    as it is (`snapshot_body`, unmarked, after `require_editor`); after
+    it, the new body is a version marked with the token
+    (`NodeVersionRepo::record_via`). The audit gets an `edited` line with
+    `"via_token": true` every time (no coalescing into or after one).
+  - **A Brief saved with a token always supersedes** (`save_via`): the
+    one it replaces goes to History (`brief_superseded`, `"via_token":
+    true`), never updated in place, even for its own author in the
+    window. A session save clears the Brief's mark.
+  - **SECURITY: the name is the maker's.** `NodeVersion::for_reader`
+    (the saver, `created_by`) and `ProjectBrief::for_reader` (the
+    author) drop it for anyone else; `list_versions`, `get_brief`,
+    `save_brief` and the dashboard's Briefs call them. History and
+    Activity metadata hold only `via_token: true`, never the name.
+  - The marks are `via_token_id` / `via_token_name` on `node_versions`
+    and `project_briefs` (set together, 1..80 chars, no foreign key).
+    Backups read `BACKUP_COLS` / `BACKUP_COLUMNS`, which leave them out.
+  - `nodes:delete` is not built (owner: separate and off).
 
 ## Usage counters (2026-12-05; `common::usage`, migration 067)
 

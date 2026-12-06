@@ -23306,3 +23306,104 @@ async fn a_note_added_with_a_token_is_marked_and_the_mark_stays_out_of_backups(p
     .await;
     assert!(half.is_err());
 }
+
+/// #412 stage 3: a body saved with a token is a version marked with the
+/// token; a Brief saved with one always supersedes (the old words go to
+/// History, marked) and is marked until a session save replaces it. The
+/// backup carries neither mark, and half a mark is refused.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_body_or_brief_saved_with_a_token_is_marked_and_the_mark_stays_out_of_backups(
+    pool: PgPool,
+) {
+    use super::brief::{BriefRepo, PgBriefRepo};
+    use super::node_version::{NodeVersionRepo, PgNodeVersionRepo};
+    use common::brief::BriefSave;
+    let via = common::note::ViaToken {
+        id: uuid::Uuid::new_v4(),
+        name: "Muse".into(),
+    };
+    let node = create_node(&pool, "owner-a", "Token writes").await.id;
+
+    // Versions.
+    let versions = PgNodeVersionRepo::new(pool.clone());
+    versions
+        .record(node, "typed in the app", "owner-a")
+        .await
+        .unwrap();
+    versions
+        .record_via(node, "written by the agent", "owner-a", Some(&via))
+        .await
+        .unwrap();
+    let listed = versions.list(node, 10).await.unwrap();
+    let by_body = |b: &str| listed.iter().find(|v| v.body == b).unwrap().clone();
+    let marked = by_body("written by the agent");
+    assert!(marked.via_token);
+    assert_eq!(marked.via_token_name.as_deref(), Some("Muse"));
+    assert!(!by_body("typed in the app").via_token);
+    let archived = super::node_version::list_all_on(&pool).await.unwrap();
+    assert!(!archived.is_empty());
+    assert!(
+        archived
+            .iter()
+            .all(|v| !v.via_token && v.via_token_name.is_none())
+    );
+    let half = sqlx::query(
+        "INSERT INTO node_versions (node_id, body, created_by, via_token_id) VALUES ($1, 'x', 'owner-a', $2)",
+    )
+    .bind(node.0)
+    .bind(uuid::Uuid::new_v4())
+    .execute(&pool)
+    .await;
+    assert!(half.is_err());
+
+    // Briefs: the author's own quick fix would update in place; made with
+    // a token it supersedes, so the words it replaced are in History.
+    let briefs = PgBriefRepo::new(pool.clone());
+    let (first, _) = briefs
+        .save(node, &brief_fields("v1"), None, &brief_actor("owner-a"))
+        .await
+        .unwrap();
+    assert!(!first.via_token);
+    let (by_token, mode) = briefs
+        .save_via(
+            node,
+            &brief_fields("v2"),
+            Some(first.updated_at),
+            &brief_actor("owner-a"),
+            Some(&via),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mode, BriefSave::Supersede);
+    assert!(by_token.via_token);
+    assert_eq!(by_token.via_token_name.as_deref(), Some("Muse"));
+    let history = brief_history(&pool, node).await;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["pitch"], "v1");
+    assert_eq!(history[0]["via_token"], true);
+    assert!(history[0].get("via_token_name").is_none());
+    assert!(briefs.get(node).await.unwrap().unwrap().via_token);
+    let backed_up = super::brief::list_all_on(&pool).await.unwrap();
+    assert!(
+        backed_up
+            .iter()
+            .all(|b| !b.via_token && b.via_token_name.is_none())
+    );
+
+    // A session save takes the mark off.
+    let (typed, _) = briefs
+        .save(
+            node,
+            &brief_fields("v3"),
+            Some(by_token.updated_at),
+            &brief_actor("owner-a"),
+        )
+        .await
+        .unwrap();
+    assert!(!typed.via_token && typed.via_token_name.is_none());
+    let half = sqlx::query("UPDATE project_briefs SET via_token_name = 'x' WHERE node_id = $1")
+        .bind(node.0)
+        .execute(&pool)
+        .await;
+    assert!(half.is_err());
+}

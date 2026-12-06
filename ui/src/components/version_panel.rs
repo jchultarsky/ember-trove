@@ -70,6 +70,11 @@ pub fn VersionPanel(
                                     {list.into_iter().enumerate().map(|(i, ver)| {
                                         let vid = ver.id.0;
                                         let ts = format_timestamp(&ver.created_at);
+                                        // #412 stage 3: saved with an API token.
+                                        let via = common::api_token::via_words(
+                                            ver.via_token,
+                                            ver.via_token_name.as_deref(),
+                                        );
                                         let is_latest = i == 0;
                                         let busy = move || restoring.get() == Some(vid);
                                         view! {
@@ -89,6 +94,12 @@ pub fn VersionPanel(
                                                         </span>
                                                         <br />
                                                         <span class="text-stone-400 dark:text-stone-500 text-[11px]">{ts}</span>
+                                                        {via.map(|words| view! {
+                                                            <span class="text-stone-400 dark:text-stone-500 text-[11px]"
+                                                                data-testid="version-via-token">
+                                                                {format!(" \u{b7} {words}")}
+                                                            </span>
+                                                        })}
                                                     </div>
                                                     {(!is_latest && is_editor).then(move || view! {
                                                         <button
