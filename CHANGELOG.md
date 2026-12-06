@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.52.0] - 2026-12-06
+
 ### Added
 
 - **Renew a token in one step (#412).** Each active or expired token on
