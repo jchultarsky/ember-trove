@@ -185,6 +185,10 @@ CI job is too slow a feedback loop for selector work.
   once, so a test that adds one and presses Cancel still has it.
   `task_dependencies.spec.ts` wipes both identities' Projects by title
   prefix before and after each test.
+- **The header search's list** (#420, search.spec.ts) is
+  `search-bar-dropdown`, with `aria-busy="true"` while it shows an older
+  query's answer; `search-bar-empty` ("No results for “…”") and
+  `search-bar-failed` sit inside it. A person row is `search-bar-person`.
 - **Service workers can't be exercised here** (2026-10-25, #129). The e2e
   origin (`http://host.docker.internal`) isn't a secure context. Mapping
   `localhost` to it (`--host-resolver-rules`) gives a secure context, but
