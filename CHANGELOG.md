@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.47.1] - 2026-12-05
+
 ### Security
 
 - **Hardening from the review of 3.43.0 to 3.47.0** (no high or medium
