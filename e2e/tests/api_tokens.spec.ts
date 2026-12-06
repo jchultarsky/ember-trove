@@ -1,4 +1,11 @@
-import { test, expect, type APIRequestContext, type Page } from './fixtures';
+import {
+  test,
+  expect,
+  createProject,
+  deleteNodesByPrefix,
+  type APIRequestContext,
+  type Page,
+} from './fixtures';
 
 /**
  * Personal API tokens (#412): made on the page, shown once, used as a
@@ -16,13 +23,22 @@ async function wipeTokens(request: APIRequestContext) {
   for (const t of list) await request.delete(`/api/tokens/${t.id}`);
 }
 
-test.beforeEach(async ({ request }) => wipeTokens(request));
-test.afterEach(async ({ request }) => wipeTokens(request));
+const NOTE_NODES = 'e2e tok notes ';
 
-async function makeToken(page: Page, name: string): Promise<string> {
+test.beforeEach(async ({ request }) => {
+  await wipeTokens(request);
+  await deleteNodesByPrefix(request, NOTE_NODES);
+});
+test.afterEach(async ({ request }) => {
+  await wipeTokens(request);
+  await deleteNodesByPrefix(request, NOTE_NODES);
+});
+
+async function makeToken(page: Page, name: string, opts: { notesWrite?: boolean } = {}): Promise<string> {
   await page.goto('/tokens');
   await expect(page.getByTestId('token-create')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('textbox', { name: 'Name' }).fill(name);
+  if (opts.notesWrite) await page.getByRole('checkbox', { name: /notes:write/ }).check();
   await page.getByRole('button', { name: 'Create token' }).click();
   const reveal = page.getByTestId('token-reveal');
   await expect(reveal).toBeVisible();
@@ -116,4 +132,42 @@ test('the sidebar links to the page', async ({ page }) => {
   await page.getByRole('link', { name: 'API tokens' }).click();
   await expect(page).toHaveURL(/\/tokens$/);
   await expect(page.getByRole('heading', { name: 'API tokens' })).toBeVisible();
+});
+
+test('a notes:write token adds a note that History marks, and changes none', async ({ page, request }) => {
+  const project = await createProject(request, `${NOTE_NODES}${Date.now()}`);
+  const secret = await makeToken(page, 'e2e tok writer', { notesWrite: true });
+  await page.getByTestId('token-reveal').getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Done' }).click();
+  const row = page.getByTestId('token-row').filter({ hasText: 'e2e tok writer' });
+  await expect(row).toContainText('notes:write');
+
+  const made = await request.post(`/api/nodes/${project.id}/notes`, {
+    ...asToken(secret),
+    data: { body: 'e2e tok note from the agent' },
+  });
+  expect(made.status()).toBe(201);
+  const note = await made.json();
+  expect(note.via_token).toBe(true);
+
+  // It may add notes only: never change or delete one.
+  for (const [method, path] of [
+    ['PATCH', `/api/notes/${note.id}`],
+    ['DELETE', `/api/notes/${note.id}`],
+    ['PUT', `/api/nodes/${project.id}`],
+  ] as const) {
+    const resp = await request.fetch(path, { method, ...asToken(secret), data: { body: 'changed' } });
+    expect(resp.status(), `${method} ${path}`).toBe(403);
+  }
+
+  await page.goto(`/nodes/${project.id}`);
+  const card = page.getByTestId('history-note').filter({ hasText: 'e2e tok note from the agent' });
+  await expect(card.getByTestId('note-via-token')).toHaveText('via API token \u201ce2e tok writer\u201d');
+  // A note typed in the app has no mark.
+  const typed = await request.post(`/api/nodes/${project.id}/notes`, { data: { body: 'e2e tok typed' } });
+  expect(typed.ok()).toBeTruthy();
+  await page.reload();
+  const plain = page.getByTestId('history-note').filter({ hasText: 'e2e tok typed' });
+  await expect(plain).toBeVisible();
+  await expect(plain.getByTestId('note-via-token')).toHaveCount(0);
 });

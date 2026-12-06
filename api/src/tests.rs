@@ -1085,6 +1085,8 @@ impl crate::repo::capture::CaptureRepo for StubCaptureRepo {
                     created_at: Timestamp::now(),
                     updated_at: Timestamp::now(),
                     edited_at: None,
+                    via_token: false,
+                    via_token_name: None,
                 })
             }
             Destination::Task { node_id, req } => {
@@ -1151,6 +1153,8 @@ fn echo_note(
             created_at: Timestamp::now(),
             updated_at: Timestamp::now(),
             edited_at: None,
+            via_token: false,
+            via_token_name: None,
         },
         may_edit: false,
         may_remove: reader.admin,
@@ -1216,6 +1220,8 @@ impl NoteRepo for StubNoteRepo {
             created_at: Timestamp::now(),
             updated_at: Timestamp::now(),
             edited_at: None,
+            via_token: false,
+            via_token_name: None,
         })
     }
     async fn purge_deleted_before(&self, _: Timestamp) -> Result<u64, EmberTroveError> {
@@ -2568,7 +2574,25 @@ struct StubTokenRepo {
 impl StubTokenRepo {
     /// Add a token for `owner` with `secret`, expiring at `expires_at`.
     fn add(&self, owner: &str, secret: &str, expires_at: Timestamp, revoked: bool) -> Uuid {
-        use common::api_token::{Scope, TokenStatus, TokenSummary};
+        self.add_scoped(
+            owner,
+            secret,
+            expires_at,
+            revoked,
+            &[common::api_token::Scope::NodesRead],
+        )
+    }
+
+    /// [`Self::add`] with the given scopes.
+    fn add_scoped(
+        &self,
+        owner: &str,
+        secret: &str,
+        expires_at: Timestamp,
+        revoked: bool,
+        scopes: &[common::api_token::Scope],
+    ) -> Uuid {
+        use common::api_token::{TokenStatus, TokenSummary};
         let id = Uuid::new_v4();
         let now = Timestamp::now();
         let revoked_at = revoked.then_some(now);
@@ -2576,7 +2600,8 @@ impl StubTokenRepo {
             crate::repo::api_token::TokenAuth {
                 id,
                 owner_id: owner.into(),
-                scopes: vec![Scope::NodesRead],
+                name: "stub".into(),
+                scopes: scopes.to_vec(),
                 expires_at,
                 revoked_at,
             },
@@ -2586,7 +2611,7 @@ impl StubTokenRepo {
                 name: "stub".into(),
                 note: None,
                 prefix: common::api_token::display_prefix(secret),
-                scopes: vec![Scope::NodesRead],
+                scopes: scopes.to_vec(),
                 status: TokenStatus::Active,
                 created_at: now,
                 expires_at,
@@ -2630,6 +2655,7 @@ impl crate::repo::api_token::ApiTokenRepo for StubTokenRepo {
             crate::repo::api_token::TokenAuth {
                 id,
                 owner_id: owner.into(),
+                name: new.name.clone(),
                 scopes: new.scopes.clone(),
                 expires_at,
                 revoked_at: None,
@@ -12552,13 +12578,23 @@ async fn token_call_on(
     uri: &str,
     bearer: &str,
 ) -> (StatusCode, String) {
+    token_call_with(state, method, uri, bearer, "{}").await
+}
+
+async fn token_call_with(
+    state: AppState,
+    method: &str,
+    uri: &str,
+    bearer: &str,
+    body: &str,
+) -> (StatusCode, String) {
     let req = Request::builder()
         .method(method)
         .uri(uri)
         .header("x-forwarded-for", "127.0.0.1")
         .header("authorization", format!("Bearer {bearer}"))
         .header("content-type", "application/json")
-        .body(Body::from("{}"))
+        .body(Body::from(body.to_string()))
         .unwrap();
     let resp = build_router(state).unwrap().oneshot(req).await.unwrap();
     let status = resp.status();
@@ -12778,7 +12814,10 @@ async fn the_token_routes_refuse_a_call_made_with_a_token() {
     state.api_tokens = Arc::new(repo.clone());
     let app = Router::new()
         .nest("/tokens", crate::routes::api_tokens::router())
-        .layer(axum::Extension(crate::auth::api_token::TokenCaller))
+        .layer(axum::Extension(crate::auth::api_token::TokenCaller {
+            id: Uuid::new_v4(),
+            name: "t".into(),
+        }))
         .layer(axum::Extension(fake_claims()))
         .with_state(state);
     for (m, uri) in [("GET", "/tokens"), ("POST", "/tokens/revoke-all")] {
@@ -12796,4 +12835,251 @@ async fn a_suspended_accounts_tokens_stop_at_once() {
     state.suspended.insert("held").await;
     let (status, _) = token_call_on(state, "GET", "/nodes", TOKEN_A).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+// ── notes:write (#412, stage 2) ──────────────────────────────────────────────
+
+/// Notes that remember what each create was marked with.
+#[derive(Default, Clone)]
+struct RecordingNoteRepo {
+    made: Arc<std::sync::Mutex<Vec<Option<common::note::ViaToken>>>>,
+}
+
+fn a_note(node: NodeId, owner: &str, via: Option<&common::note::ViaToken>) -> Note {
+    Note {
+        id: common::id::NoteId(Uuid::new_v4()),
+        node_id: node,
+        owner_id: owner.to_string(),
+        body: "added".to_string(),
+        color: "default".to_string(),
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
+        edited_at: None,
+        via_token: via.is_some(),
+        via_token_name: via.map(|v| v.name.clone()),
+    }
+}
+
+#[async_trait]
+impl NoteRepo for RecordingNoteRepo {
+    async fn create(
+        &self,
+        _: NodeId,
+        _: &str,
+        _: CreateNoteRequest,
+    ) -> Result<Note, EmberTroveError> {
+        panic!("the routes create through create_via")
+    }
+    async fn create_via(
+        &self,
+        node: NodeId,
+        owner: &str,
+        _: CreateNoteRequest,
+        via: Option<&common::note::ViaToken>,
+    ) -> Result<Note, EmberTroveError> {
+        self.made.lock().unwrap().push(via.cloned());
+        Ok(a_note(node, owner, via))
+    }
+    async fn update(
+        &self,
+        _: common::id::NoteId,
+        _: crate::repo::note::NoteActor<'_>,
+        _: common::note::UpdateNoteRequest,
+    ) -> Result<Note, EmberTroveError> {
+        panic!("a token never reaches a note's edit")
+    }
+    async fn delete(
+        &self,
+        _: common::id::NoteId,
+        _: crate::repo::note::NoteActor<'_>,
+    ) -> Result<(), EmberTroveError> {
+        panic!("a token never reaches a note's delete")
+    }
+    async fn restore(
+        &self,
+        _: common::id::NoteId,
+        _: crate::repo::note::NoteActor<'_>,
+    ) -> Result<Note, EmberTroveError> {
+        panic!("a token never reaches a note's restore")
+    }
+    async fn purge_deleted_before(&self, _: Timestamp) -> Result<u64, EmberTroveError> {
+        Ok(0)
+    }
+    async fn list_for_node(
+        &self,
+        node: NodeId,
+        _: crate::repo::note::NoteActor<'_>,
+    ) -> Result<Vec<common::note::ReaderNote>, EmberTroveError> {
+        let via = common::note::ViaToken {
+            id: Uuid::new_v4(),
+            name: "Muse".into(),
+        };
+        Ok(["test-sub", "someone-else"]
+            .into_iter()
+            .map(|owner| common::note::ReaderNote {
+                note: a_note(node, owner, Some(&via)),
+                may_edit: false,
+                may_remove: false,
+                mentions: Vec::new(),
+            })
+            .collect())
+    }
+    async fn feed(
+        &self,
+        _: Option<&str>,
+        _: crate::repo::note::NoteActor<'_>,
+        _: &crate::repo::note::NoteFeedFilter,
+    ) -> Result<Vec<FeedNote>, EmberTroveError> {
+        Ok(Vec::new())
+    }
+    async fn list_all(&self) -> Result<Vec<Note>, EmberTroveError> {
+        Ok(Vec::new())
+    }
+}
+
+#[tokio::test]
+async fn a_notes_write_token_adds_notes_that_carry_its_mark_and_nothing_more() {
+    use common::api_token::Scope;
+    let tokens = StubTokenRepo::default();
+    let id = tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesRead, Scope::NotesWrite],
+    );
+    let notes = RecordingNoteRepo::default();
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens.clone());
+    state.notes = Arc::new(notes.clone());
+    let edit = az_node(AZ_EDIT_NODE).0;
+    let body = r#"{"body":"from the agent"}"#;
+
+    let (status, answer) = token_call_with(
+        state.clone(),
+        "POST",
+        &format!("/nodes/{edit}/notes"),
+        TOKEN_A,
+        body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    let (status, _) = token_call_with(
+        state.clone(),
+        "POST",
+        "/notes",
+        TOKEN_A,
+        &format!(r#"{{"node_id":"{edit}","body":"from the agent"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let made = notes.made.lock().unwrap().clone();
+    assert_eq!(made.len(), 2);
+    for via in &made {
+        let via = via.as_ref().expect("marked with the token");
+        assert_eq!((via.id, via.name.as_str()), (id, "stub"));
+    }
+    let saved: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(saved["via_token"], true);
+
+    // Its owner's rights still decide: a node they only view is refused,
+    // and the repo is never asked.
+    let view = az_node(AZ_VIEW_NODE).0;
+    let (status, _) = token_call_with(
+        state.clone(),
+        "POST",
+        &format!("/nodes/{view}/notes"),
+        TOKEN_A,
+        body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(notes.made.lock().unwrap().len(), 2);
+
+    // It changes no note (the repo panics if reached).
+    let note = Uuid::new_v4();
+    for (m, uri) in [
+        ("PATCH", format!("/notes/{note}")),
+        ("DELETE", format!("/notes/{note}")),
+        ("POST", format!("/notes/{note}/restore")),
+    ] {
+        let (status, answer) = token_call_with(state.clone(), m, &uri, TOKEN_A, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}");
+        assert!(answer.contains("token's scopes"), "{m} {uri}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_read_only_token_adds_no_note() {
+    let tokens = StubTokenRepo::default();
+    tokens.add("test-sub", TOKEN_A, a_day_from_now(), false);
+    let notes = RecordingNoteRepo::default();
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens);
+    state.notes = Arc::new(notes.clone());
+    let edit = az_node(AZ_EDIT_NODE).0;
+    let (status, answer) = token_call_with(
+        state,
+        "POST",
+        &format!("/nodes/{edit}/notes"),
+        TOKEN_A,
+        r#"{"body":"x"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(answer.contains("token's scopes"));
+    assert!(notes.made.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_note_typed_in_the_app_is_never_marked_whatever_its_body_says() {
+    let notes = RecordingNoteRepo::default();
+    let mut state = test_state();
+    state.notes = Arc::new(notes.clone());
+    let app = Router::new()
+        .nest(
+            "/nodes/{node_id}/notes",
+            crate::routes::notes::node_note_router(),
+        )
+        .layer(axum::Extension(fake_claims()))
+        .with_state(state);
+    let edit = az_node(AZ_EDIT_NODE).0;
+    let (status, answer) = admin_call(
+        &app,
+        "POST",
+        &format!("/nodes/{edit}/notes"),
+        r#"{"body":"x","via_token":true,"via_token_name":"Forged","via_token_id":"00000000-0000-0000-0000-000000000001"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    assert_eq!(notes.made.lock().unwrap().clone(), vec![None]);
+    assert!(!answer.contains("via_token"), "{answer}");
+}
+
+#[tokio::test]
+async fn a_tokens_name_is_told_to_the_notes_author_only() {
+    let notes = RecordingNoteRepo::default();
+    let mut state = test_state();
+    state.notes = Arc::new(notes);
+    let app = Router::new()
+        .nest(
+            "/nodes/{node_id}/notes",
+            crate::routes::notes::node_note_router(),
+        )
+        .layer(axum::Extension(fake_claims()))
+        .with_state(state);
+    let view = az_node(AZ_VIEW_NODE).0;
+    let (status, answer) = admin_call(&app, "GET", &format!("/nodes/{view}/notes"), "").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let list: Vec<serde_json::Value> = serde_json::from_str(&answer).unwrap();
+    let by = |owner: &str| {
+        list.iter()
+            .find(|n| n["owner_id"] == owner)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by("test-sub")["via_token_name"], "Muse");
+    let theirs = by("someone-else");
+    assert_eq!(theirs["via_token"], true);
+    assert!(theirs.get("via_token_name").is_none(), "{theirs}");
 }

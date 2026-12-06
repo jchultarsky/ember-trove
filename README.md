@@ -647,6 +647,7 @@ of its scopes; every other route answers 403.
 | Scope | Routes |
 |-------|--------|
 | `nodes:read` | `GET /api/nodes`, `/nodes/titles`, `/nodes/slug/{slug}`, `/nodes/{id}` and its `neighbors`, `backlinks`, `edges`, `blockers`, `home`, `tags`, `activity`, `versions`, `notes`, `tasks`, `brief`; `POST /api/search`, `/nodes/lookup`, `/nodes/resolve-titles`; `GET /api/graph`, `/api/tags` |
+| `notes:write` | `POST /api/nodes/{id}/notes`, `POST /api/notes`: add a note to a node the owner may edit. Nothing can be changed or deleted. The note says "via API token" in History (the token's name to its author only) |
 
 A refused token answers 401 with `token_invalid`, `token_expired` or
 `token_revoked`. Tokens expire after 7, 30 or 90 days; at most 10 are

@@ -44,15 +44,20 @@ pub enum Scope {
     /// Read nodes, their links, notes, tasks and History; search; the graph.
     #[serde(rename = "nodes:read")]
     NodesRead,
+    /// Add notes to nodes the owner may edit (stage 2). Never edit or
+    /// delete one: an agent appends, the person curates.
+    #[serde(rename = "notes:write")]
+    NotesWrite,
 }
 
 impl Scope {
-    pub const ALL: &'static [Scope] = &[Scope::NodesRead];
+    pub const ALL: &'static [Scope] = &[Scope::NodesRead, Scope::NotesWrite];
 
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Scope::NodesRead => "nodes:read",
+            Scope::NotesWrite => "notes:write",
         }
     }
 
@@ -68,6 +73,10 @@ impl Scope {
             Scope::NodesRead => {
                 "Read your nodes, their links, notes, tasks and History; search; the graph. \
                  Nothing can be changed. People, companies, events, files and the export stay closed."
+            }
+            Scope::NotesWrite => {
+                "Add notes to nodes you can edit. A token can't change or delete a note, and \
+                 each note it adds says so in History."
             }
         }
     }
@@ -100,6 +109,9 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("POST", "/search", Scope::NodesRead),
     ("GET", "/graph", Scope::NodesRead),
     ("GET", "/tags", Scope::NodesRead),
+    // notes:write (stage 2): adding a note, never changing or deleting one.
+    ("POST", "/nodes/{node_id}/notes", Scope::NotesWrite),
+    ("POST", "/notes", Scope::NotesWrite),
 ];
 
 /// The scope a call needs, or `None` when no token may make it. `pattern`
@@ -359,14 +371,39 @@ mod tests {
     }
 
     #[test]
-    fn every_open_route_reads() {
-        for (m, p, _) in ROUTES {
-            // The POSTs are reads that carry typed text in a body (#393).
-            assert!(
-                *m == "GET" || ["/nodes/lookup", "/nodes/resolve-titles", "/search"].contains(p),
-                "{m} {p}"
-            );
+    fn nodes_read_only_reads_and_notes_write_only_adds_notes() {
+        for (m, p, s) in ROUTES {
+            match s {
+                // The POSTs are reads that carry typed text in a body (#393).
+                Scope::NodesRead => assert!(
+                    *m == "GET"
+                        || ["/nodes/lookup", "/nodes/resolve-titles", "/search"].contains(p),
+                    "{m} {p}"
+                ),
+                Scope::NotesWrite => assert!(
+                    *m == "POST" && ["/nodes/{node_id}/notes", "/notes"].contains(p),
+                    "{m} {p}"
+                ),
+            }
         }
+        // A token changes or deletes no note, and adds nothing else.
+        for (m, p) in [
+            ("PATCH", "/api/notes/{note_id}"),
+            ("DELETE", "/api/notes/{note_id}"),
+            ("POST", "/api/notes/{note_id}/restore"),
+            ("POST", "/api/notes/feed"),
+            ("PUT", "/api/nodes/{id}"),
+            ("POST", "/api/nodes"),
+            ("POST", "/api/nodes/{node_id}/tasks"),
+            ("POST", "/api/captures"),
+        ] {
+            assert_eq!(scope_for(m, p), None, "{m} {p}");
+        }
+        assert_eq!(
+            scope_for("POST", "/api/nodes/{node_id}/notes/"),
+            Some(Scope::NotesWrite)
+        );
+        assert_eq!(scope_for("POST", "/api/notes/"), Some(Scope::NotesWrite));
     }
 
     #[test]

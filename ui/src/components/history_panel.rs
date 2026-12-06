@@ -234,22 +234,28 @@ impl NoteCtx {
 
 /// A note's date line: when it was written, and "edited" when its words
 /// were changed since (with when, on hover). The date never moves.
-fn note_dates(note: &ReaderNote) -> (String, Option<String>) {
+fn note_dates(note: &ReaderNote) -> (String, Option<String>, Option<String>) {
     (
         format_timestamp(&note.created_at),
         note.edited_at
             .map(|at| format!("Edited {}", format_timestamp(&at))),
+        // #412 stage 2: added with an API token (text, never HTML).
+        note.via_words(),
     )
 }
 
 #[component]
-fn NoteDate(written: String, edited: Option<String>) -> impl IntoView {
+fn NoteDate(written: String, edited: Option<String>, via: Option<String>) -> impl IntoView {
     view! {
         <span class="text-xs text-stone-400 dark:text-stone-500">
             {written}
             {edited.map(|when| view! {
                 " \u{b7} "
                 <span title=when.clone() aria-label=when data-testid="note-edited">"edited"</span>
+            })}
+            {via.map(|words| view! {
+                " \u{b7} "
+                <span data-testid="note-via-token">{words}</span>
             })}
         </span>
     }
@@ -262,7 +268,7 @@ fn NoteDate(written: String, edited: Option<String>) -> impl IntoView {
 fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
     let note_id = note.id;
     let (may_edit, may_remove) = (note.may_edit, note.may_remove);
-    let (written, edited) = note_dates(&note);
+    let (written, edited, via) = note_dates(&note);
 
     let editing = RwSignal::new(false);
     let edit_body = RwSignal::new(note.body.clone());
@@ -356,7 +362,7 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
             {move || (!editing.get()).then({
                 let body_html = body_html.clone();
                 let title = title.clone();
-                let (written, edited) = (written.clone(), edited.clone());
+                let (written, edited, via) = (written.clone(), edited.clone(), via.clone());
                 move || {
                     let folded = ctx.is_collapsed(note_id.0);
                     let toggle_label = if folded { "Expand note" } else { "Collapse note" };
@@ -392,7 +398,7 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
                                                 {title.clone()}
                                             </span>
                                             <span class="shrink-0">
-                                                <NoteDate written=written.clone() edited=edited.clone() />
+                                                <NoteDate written=written.clone() edited=edited.clone() via=via.clone() />
                                             </span>
                                         </button>
                                     }.into_any()
@@ -405,7 +411,7 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
                                             inner_html=body_html.clone()
                                         />
                                         <div class="flex items-center justify-between mt-1.5">
-                                            <p><NoteDate written=written.clone() edited=edited.clone() /></p>
+                                            <p><NoteDate written=written.clone() edited=edited.clone() via=via.clone() /></p>
                                             // Offered only where it works: the API says, per
                                             // note, what this reader may do.
                                             {(may_edit || may_remove).then(|| view! {

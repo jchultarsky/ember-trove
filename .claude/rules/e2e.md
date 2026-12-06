@@ -419,7 +419,9 @@ CI job is too slow a feedback loop for selector work.
   `token-prefix`, `token-expiry`, `token-last-used`, `token-danger`.
   Done is `aria-disabled`: click it with `{ force: true }` to prove it
   does nothing. Wipe both before and after (`wipeTokens`): at most 10
-  are active.
+  are active. A note's token mark is `note-via-token` (History and the
+  Notes page); a `notes:write` token is made with
+  `makeToken(page, name, { notesWrite: true })`.
 
 ## Writing new specs
 
