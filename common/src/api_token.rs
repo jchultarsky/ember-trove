@@ -52,10 +52,21 @@ pub enum Scope {
     /// stated version. Never a title, a status, a link, a task or a delete.
     #[serde(rename = "nodes:write")]
     NodesWrite,
+    /// Look up the owner's People to match a name or an address (owner
+    /// decision, 2026-12-06): name, company line, position and email
+    /// addresses only (`common::person_directory`). Its own scope, so a
+    /// token that reads nodes doesn't also read contacts.
+    #[serde(rename = "people:read")]
+    PeopleRead,
 }
 
 impl Scope {
-    pub const ALL: &'static [Scope] = &[Scope::NodesRead, Scope::NotesWrite, Scope::NodesWrite];
+    pub const ALL: &'static [Scope] = &[
+        Scope::NodesRead,
+        Scope::NotesWrite,
+        Scope::NodesWrite,
+        Scope::PeopleRead,
+    ];
 
     #[must_use]
     pub fn as_str(&self) -> &'static str {
@@ -63,6 +74,7 @@ impl Scope {
             Scope::NodesRead => "nodes:read",
             Scope::NotesWrite => "notes:write",
             Scope::NodesWrite => "nodes:write",
+            Scope::PeopleRead => "people:read",
         }
     }
 
@@ -77,7 +89,8 @@ impl Scope {
         match self {
             Scope::NodesRead => {
                 "Read your nodes, their links, notes, tasks and History; search; the graph. \
-                 Nothing can be changed. People, companies, events, files and the export stay closed."
+                 Nothing can be changed. People need people:read; companies, events, files and the \
+                 export stay closed."
             }
             Scope::NotesWrite => {
                 "Add notes to nodes you can edit. A token can't change or delete a note, and \
@@ -89,6 +102,11 @@ impl Scope {
                  in History; both say the token made the change. Nothing else can be changed \
                  or deleted."
             }
+            Scope::PeopleRead => {
+                "Look up your People: each one's name, company, position and email addresses, \
+                 to match a name or an address to the right person. Never a phone number, a \
+                 postal address, a birthday or the notes. Nothing can be changed."
+            }
         }
     }
 }
@@ -97,7 +115,7 @@ impl Scope {
 /// the router matched it) and the scope it needs. Anything else is refused.
 ///
 /// SECURITY: only add a route here after asking what it answers. The
-/// export, people, companies, events, attachments, webhooks, permissions,
+/// export, people (but their directory), companies, events, attachments, webhooks, permissions,
 /// admin, metrics, backups, auth and token routes are left out on purpose.
 pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("GET", "/nodes", Scope::NodesRead),
@@ -127,6 +145,11 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     // in the route) and a Brief, each at a stated version.
     ("PUT", "/nodes/{id}", Scope::NodesWrite),
     ("PUT", "/nodes/{node_id}/brief", Scope::NodesWrite),
+    // people:read: the directory only, never `/people` itself (the whole
+    // card) or a person's other routes.
+    ("GET", "/people/directory", Scope::PeopleRead),
+    ("POST", "/people/directory/search", Scope::PeopleRead),
+    ("GET", "/people/directory/{id}", Scope::PeopleRead),
 ];
 
 /// Why a token's `PUT /nodes/{id}` is refused, from the request alone, or
@@ -570,6 +593,10 @@ mod tests {
             ("GET", "/api/nodes/{id}/export"),
             ("GET", "/api/people"),
             ("GET", "/api/people/{id}"),
+            ("POST", "/api/people/search"),
+            ("GET", "/api/people/{id}/mentions"),
+            ("GET", "/api/people/birthdays"),
+            ("PUT", "/api/people/{id}"),
             ("GET", "/api/companies"),
             ("POST", "/api/companies/{id}/accounts/{account_id}/reveal"),
             ("GET", "/api/events"),
@@ -607,6 +634,13 @@ mod tests {
                     *m == "PUT" && ["/nodes/{id}", "/nodes/{node_id}/brief"].contains(p),
                     "{m} {p}"
                 ),
+                // The directory and nothing else of People; the one POST
+                // is its search, which carries the typed text in a body.
+                Scope::PeopleRead => assert!(
+                    p.starts_with("/people/directory")
+                        && (*m == "GET" || *p == "/people/directory/search"),
+                    "{m} {p}"
+                ),
             }
         }
         // A token changes or deletes no note, and adds nothing else.
@@ -632,6 +666,10 @@ mod tests {
             Some(Scope::NotesWrite)
         );
         assert_eq!(scope_for("POST", "/api/notes/"), Some(Scope::NotesWrite));
+        assert_eq!(
+            scope_for("GET", "/api/people/directory/{id}"),
+            Some(Scope::PeopleRead)
+        );
         assert_eq!(scope_for("PUT", "/api/nodes/{id}"), Some(Scope::NodesWrite));
     }
 

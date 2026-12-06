@@ -70,6 +70,7 @@ pub mod ontology;
 pub mod permission;
 pub mod person;
 pub mod person_carry;
+pub mod person_directory;
 pub mod person_merge;
 pub mod picker;
 pub mod plan;

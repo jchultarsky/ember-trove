@@ -2023,6 +2023,27 @@ cargo check && cargo clippy -- -D warnings
     and `project_briefs` (set together, 1..80 chars, no foreign key).
     Backups read `BACKUP_COLS` / `BACKUP_COLUMNS`, which leave them out.
   - `nodes:delete` is not built (owner: separate and off).
+- **`people:read` reads the People directory, nothing more** (owner
+  decision 2026-12-06; no migration: scopes are a `TEXT[]` with no list
+  in SQL). Routes: `GET /people/directory`, `POST
+  /people/directory/search {q}`, `GET /people/directory/{id}`
+  (`routes/people.rs`; open to a session too, owner only, no admin
+  bypass). `/people` itself, a person's card and every other People
+  route stay closed to every token.
+  - **SECURITY: its own scope**, not part of `nodes:read`: a leaked
+    reader of notes must not also read contacts.
+  - **Fields**: `common::person_directory::DirectoryEntry` (id, name,
+    company line, position, the email addresses without labels).
+    `DirectoryEntry::of` names each field it takes, so a field added to
+    `Person` is not told to a token until someone decides it is. Never
+    phones, postal addresses, a birthday, the notes, the owner or dates
+    (`a_token_is_told_the_matching_fields_and_nothing_else`).
+  - **The search matches those fields only** (`DirectoryEntry::matches`,
+    in Rust over the owner's list, at most `DIRECTORY_SEARCHED`), never
+    the repo's `q`: that one also matches phones, and a token could learn
+    a number one digit at a time. The text is in the body.
+  - Linked companies are not in an entry (Companies stay closed): a
+    person whose line a link replaced (S10b) has `company: null`.
 
 ## Usage counters (2026-12-05; `common::usage`, migration 067)
 

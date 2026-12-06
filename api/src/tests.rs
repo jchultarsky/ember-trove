@@ -13291,3 +13291,118 @@ async fn a_token_reads_its_own_record_and_a_session_has_none() {
     let (status, _) = admin_call(&app, "GET", "/tokens/current", "").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+// ── people:read (#412, owner decision 2026-12-06) ────────────────────────────
+
+#[tokio::test]
+async fn a_people_read_token_reads_the_directory_and_nothing_more_of_a_person() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    repo.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::PeopleRead],
+    );
+    let ada = Uuid::from_u128(AZ_PERSON);
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo.clone());
+
+    let (status, body) = token_call_on(state.clone(), "GET", "/people/directory", TOKEN_A).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("\"more\":false"), "{body}");
+
+    // One entry: the matching fields, never the birthday the card holds.
+    let (status, body) = token_call_on(
+        state.clone(),
+        "GET",
+        &format!("/people/directory/{ada}"),
+        TOKEN_A,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let entry: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(entry["display_name"], "Ada");
+    for hidden in [
+        "birthday",
+        "phones",
+        "addresses",
+        "notes",
+        "owner_id",
+        "updated_at",
+    ] {
+        assert!(entry.get(hidden).is_none(), "{hidden} told: {body}");
+    }
+
+    // Another account's id, or none at all, is the same 404.
+    let (status, _) = token_call_on(
+        state.clone(),
+        "GET",
+        &format!("/people/directory/{}", Uuid::new_v4()),
+        TOKEN_A,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body) = token_call_with(
+        state.clone(),
+        "POST",
+        "/people/directory/search",
+        TOKEN_A,
+        r#"{"q":"ada"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = token_call_with(
+        state.clone(),
+        "POST",
+        "/people/directory/search",
+        TOKEN_A,
+        r#"{"q":"   "}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The whole card, and every other People route, stay closed.
+    for (m, uri) in [
+        ("GET", "/people".to_string()),
+        ("POST", "/people/search".to_string()),
+        ("GET", format!("/people/{ada}")),
+        ("GET", format!("/people/{ada}/mentions")),
+        ("GET", format!("/people/{ada}/companies")),
+        (
+            "GET",
+            "/people/birthdays?from=2026-01-01&to=2026-01-31".to_string(),
+        ),
+        ("PUT", format!("/people/{ada}")),
+        ("GET", format!("/nodes/{ada}")),
+        ("GET", "/companies".to_string()),
+    ] {
+        let (status, answer) = token_call_on(state.clone(), m, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_without_people_read_has_no_directory() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    repo.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesRead, Scope::NotesWrite, Scope::NodesWrite],
+    );
+    let ada = Uuid::from_u128(AZ_PERSON);
+    for (m, uri) in [
+        ("GET", "/people/directory".to_string()),
+        ("POST", "/people/directory/search".to_string()),
+        ("GET", format!("/people/directory/{ada}")),
+    ] {
+        let (status, answer) = token_call(&repo, m, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}: {answer}");
+        assert!(answer.contains("token's scopes"), "{answer}");
+    }
+}

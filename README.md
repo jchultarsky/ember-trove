@@ -649,6 +649,7 @@ of its scopes; every other route answers 403.
 | `nodes:read` | `GET /api/nodes`, `/nodes/titles`, `/nodes/slug/{slug}`, `/nodes/{id}` and its `neighbors`, `backlinks`, `edges`, `blockers`, `home`, `tags`, `activity`, `versions`, `notes`, `tasks`, `brief`; `POST /api/search`, `/nodes/lookup`, `/nodes/resolve-titles`; `GET /api/graph`, `/api/tags` |
 | `notes:write` | `POST /api/nodes/{id}/notes`, `POST /api/notes`: add a note to a node the owner may edit. Nothing can be changed or deleted. The note says "via API token" in History (the token's name to its author only) |
 | `nodes:write` | `PUT /api/nodes/{id}` with `{body, expected_updated_at}` only (anything else is 422; a stale version is 412), and `PUT /api/nodes/{id}/brief`, on a node the owner may edit. The old body stays in Versions, an old Brief goes to History; both writes are marked "via API token". No create, delete, rename or status change |
+| `people:read` | `GET /api/people/directory`, `POST /api/people/directory/search {q}`, `GET /api/people/directory/{id}`: each person's name, company line, position and email addresses, to match a name or an address. Never phones, postal addresses, birthdays or notes; the search never matches a phone. `/api/people` itself stays closed |
 
 A refused token answers 401 with `token_invalid`, `token_expired` or
 `token_revoked`. Tokens expire after 7, 30 or 90 days; at most 10 are
