@@ -6,6 +6,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Renew a token in one step (#412).** Each active or expired token on
+  the API tokens page has **Renew**: it asks first, then makes a new
+  secret with the same name, note and scopes, for as many days as the
+  token was made for, and revokes the old one in the same transaction.
+  The new secret is shown once, as on create. A revoked token is not
+  renewed. `POST /api/tokens/{id}/renew {days}`.
+- **A token can read its own expiry.** `GET /api/tokens/current` answers
+  the calling token's name, scopes, expiry, days left and whether it is
+  time to renew, so an assistant can ask for a renewal before it meets a
+  401.
+
+### Security
+
+- Renewing needs a signed-in session, like creating: a token never
+  makes or renews a token, or a stolen one could keep itself alive.
+  `GET /api/tokens/current` is the one token route outside the scope
+  table (`SELF_ROUTE`, checked by `token_may_call`), and it answers only
+  the calling token's own record, without its note or last call.
+
 ## [3.51.0] - 2026-12-06
 
 ### Added

@@ -3,11 +3,12 @@
 //! SECURITY: the secret is on the page only between the create answer and
 //! Done, in one signal of this page (never a draft, storage, URL, title or
 //! toast). The list shows prefixes. Revoke and Revoke all ask first; a
-//! record is deleted only once its token is revoked or expired.
+//! record is deleted only once its token is revoked or expired. Renew asks
+//! first too, and its new secret is shown by the same `Reveal`.
 
 use common::api_token::{
     CreateToken, DEFAULT_DAYS, EXPIRY_DAYS, MAX_NAME, MAX_NOTE, Scope, TokenStatus, TokenSummary,
-    expires_soon, expiry_hint, normalize,
+    expires_soon, expiry_hint, lifetime_days, normalize, renewable,
 };
 use common::when::{Duration, Timestamp};
 use leptos::prelude::*;
@@ -66,7 +67,13 @@ pub fn ApiTokensView() -> impl IntoView {
                 }>
                     {move || tokens.get().map(|r| match r {
                         Err(_) => view! { <LoadError what="your tokens" on_retry=reread /> }.into_any(),
-                        Ok(list) => view! { <TokenList list=list on_changed=reread /> }.into_any(),
+                        Ok(list) => view! {
+                            <TokenList list=list on_changed=reread
+                                on_renewed=Callback::new(move |s: String| {
+                                    secret.set(Some(s));
+                                    reread.run(());
+                                }) />
+                        }.into_any(),
                     })}
                 </Transition>
             </div>
@@ -195,9 +202,16 @@ fn CreateForm(on_created: Callback<String>) -> impl IntoView {
 fn Reveal(secret: String, on_done: Callback<()>) -> impl IntoView {
     let stored = RwSignal::new(false);
     let copy = secret.clone();
+    // A renewal is pressed far down the list: bring the secret into view.
+    let here = NodeRef::<leptos::html::Section>::new();
+    Effect::new(move |_| {
+        if let Some(el) = here.get() {
+            el.scroll_into_view();
+        }
+    });
     view! {
         <section class="space-y-3 rounded-lg border border-amber-300 dark:border-amber-800 p-4"
-            data-testid="token-reveal">
+            node_ref=here data-testid="token-reveal">
             <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-200">"Your new token"</h2>
             <p class="text-sm text-amber-800 dark:text-amber-300" role="alert">
                 "You won't be able to see this token again. Copy it now and keep it somewhere safe."
@@ -246,7 +260,11 @@ fn status_chip(s: TokenStatus) -> impl IntoView {
 }
 
 #[component]
-fn TokenList(list: Vec<TokenSummary>, on_changed: Callback<()>) -> impl IntoView {
+fn TokenList(
+    list: Vec<TokenSummary>,
+    on_changed: Callback<()>,
+    on_renewed: Callback<String>,
+) -> impl IntoView {
     if list.is_empty() {
         return view! {
             <p class="text-sm text-stone-500 dark:text-stone-400" data-testid="no-tokens">
@@ -266,7 +284,7 @@ fn TokenList(list: Vec<TokenSummary>, on_changed: Callback<()>) -> impl IntoView
                 </p>
             })}
             <ul class="divide-y divide-stone-100 dark:divide-stone-800 rounded-lg border border-stone-200 dark:border-stone-800">
-                {list.into_iter().map(|t| view! { <TokenRow token=t on_changed=on_changed /> }).collect_view()}
+                {list.into_iter().map(|t| view! { <TokenRow token=t on_changed=on_changed on_renewed=on_renewed /> }).collect_view()}
             </ul>
         </section>
         {any_active.then(|| view! {
@@ -311,14 +329,20 @@ enum Asking {
     No,
     Revoke,
     Delete,
+    Renew,
 }
 
 #[component]
-fn TokenRow(token: TokenSummary, on_changed: Callback<()>) -> impl IntoView {
+fn TokenRow(
+    token: TokenSummary,
+    on_changed: Callback<()>,
+    on_renewed: Callback<String>,
+) -> impl IntoView {
     let now = Timestamp::now();
     let asking = RwSignal::new(Asking::No);
     let id = token.id;
     let name = token.name.clone();
+    let name_r = token.name.clone();
     let soon = token.status == TokenStatus::Active && expires_soon(token.expires_at, now);
     let expiry_class = if soon {
         "text-amber-700 dark:text-amber-400 font-medium"
@@ -344,12 +368,21 @@ fn TokenRow(token: TokenSummary, on_changed: Callback<()>) -> impl IntoView {
         .revoked_at
         .map(|at| format!("Revoked {}", format_timestamp(&at)));
     let status = token.status;
+    // A renewal lives as long as the token was made to.
+    let days = lifetime_days(token.created_at, token.expires_at);
     let act = move |what: Asking| {
         asking.set(Asking::No);
         wasm_bindgen_futures::spawn_local(async move {
             let done = match what {
                 Asking::Revoke => api::revoke_token(id).await.map(|_| "Revoked."),
                 Asking::Delete => api::delete_token(id).await.map(|()| "Deleted."),
+                Asking::Renew => match api::renew_token(id, days).await {
+                    Ok(made) => {
+                        on_renewed.try_run(made.secret);
+                        Ok("Renewed. Store the new token now: the old one has stopped.")
+                    }
+                    Err(e) => Err(e),
+                },
                 Asking::No => return,
             };
             match done {
@@ -398,8 +431,29 @@ fn TokenRow(token: TokenSummary, on_changed: Callback<()>) -> impl IntoView {
                             on_cancel=Callback::new(move |()| asking.set(Asking::No))
                         />
                     }.into_any(),
+                    Asking::Renew => view! {
+                        <InlineConfirm
+                            question=format!(
+                                "Make a new secret for \u{201c}{name_r}\u{201d}, good for {days} days? \
+                                 The current one stops at once.",
+                                name_r = name_r.clone(),
+                            )
+                            commit="Renew"
+                            on_confirm=Callback::new(move |()| act(Asking::Renew))
+                            on_cancel=Callback::new(move |()| asking.set(Asking::No))
+                        />
+                    }.into_any(),
                     Asking::No if status == TokenStatus::Active => view! {
-                        <button type="button" class=DANGER_CLASS on:click=move |_| asking.set(Asking::Revoke)>"Revoke"</button>
+                        <span class="inline-flex gap-2">
+                            <button type="button" class=QUIET_CLASS on:click=move |_| asking.set(Asking::Renew)>"Renew"</button>
+                            <button type="button" class=DANGER_CLASS on:click=move |_| asking.set(Asking::Revoke)>"Revoke"</button>
+                        </span>
+                    }.into_any(),
+                    Asking::No if renewable(status) => view! {
+                        <span class="inline-flex gap-2">
+                            <button type="button" class=QUIET_CLASS on:click=move |_| asking.set(Asking::Renew)>"Renew"</button>
+                            <button type="button" class=QUIET_CLASS on:click=move |_| asking.set(Asking::Delete)>"Delete record"</button>
+                        </span>
                     }.into_any(),
                     Asking::No => view! {
                         <button type="button" class=QUIET_CLASS on:click=move |_| asking.set(Asking::Delete)>"Delete record"</button>

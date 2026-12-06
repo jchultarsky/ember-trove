@@ -16,6 +16,9 @@ Keep it current as part of each change (see `POLICY.md` §10).
   required `expected_updated_at`, nothing else in the request) or a
   Brief; old body in Versions, old Brief in History, both marked.
   **Next:** `nodes:delete` stays unbuilt and off until the owner asks.
+- **API tokens, renew and self-check** (unreleased; #412; Muse's friction report of
+  2026-12-06): Renew on the page (one step, same name/note/scopes, old revoked)
+  and `GET /api/tokens/current` for a token's own expiry. No migration.
 - **v3.48.0 shipped: usage counters** (PR #411; migration 067; owner decision of
   2026-12-05: anonymous is fine). Pages by route, steps between pages
   and a short list of actions, per day, no account. Admin → Usage. The

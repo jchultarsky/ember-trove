@@ -5,7 +5,8 @@
 //!   account, so `subject_scope` filters by owner and `require_admin`
 //!   refuses.
 //! - The route must be in `common::api_token::ROUTES` for one of the
-//!   token's scopes; anything else is 403, routes added later included.
+//!   token's scopes, or be `SELF_ROUTE` (the token's own record); anything
+//!   else is 403, routes added later included (`token_may_call`).
 //! - The secret is never logged or stored: only its SHA-256 is looked up,
 //!   and the log line names the token's id.
 
@@ -15,7 +16,7 @@ use axum::{
     response::Response,
 };
 use common::{
-    api_token::{Refusal, TokenStatus, scope_for, status_at, well_formed},
+    api_token::{Refusal, TokenStatus, status_at, token_may_call, well_formed},
     auth::AuthClaims,
     when::Timestamp,
 };
@@ -90,8 +91,7 @@ pub async fn authenticate(
         crate::routes::metrics::route_label(&method, request.extensions().get::<MatchedPath>());
     let allowed = pattern
         .as_deref()
-        .and_then(|p| scope_for(&method, p))
-        .is_some_and(|needed| token.scopes.contains(&needed));
+        .is_some_and(|p| token_may_call(&token.scopes, &method, p));
     if !allowed {
         tracing::info!(token_id = %token.id, route, "api token refused: route not in its scopes");
         let _ = state.api_tokens.touch(token.id, &route, 403).await;

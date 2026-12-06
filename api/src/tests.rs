@@ -2710,6 +2710,42 @@ impl crate::repo::api_token::ApiTokenRepo for StubTokenRepo {
                 r.2.clone()
             }))
     }
+    async fn renew(
+        &self,
+        owner: &str,
+        old: Uuid,
+        new_id: Uuid,
+        days: u16,
+        prefix: &str,
+        hash: &[u8; 32],
+    ) -> Result<crate::repo::api_token::Renewed, EmberTroveError> {
+        use crate::repo::api_token::Renewed;
+        let (name, note, scopes) = {
+            let mut rows = self.rows.lock().unwrap();
+            let Some(r) = rows
+                .iter_mut()
+                .find(|r| r.0.owner_id == owner && r.0.id == old)
+            else {
+                return Ok(Renewed::Missing);
+            };
+            if r.0.revoked_at.is_some() {
+                return Ok(Renewed::Revoked);
+            }
+            let now = Timestamp::now();
+            r.0.revoked_at = Some(now);
+            r.2.revoked_at = Some(now);
+            r.2.status = common::api_token::TokenStatus::Revoked;
+            (r.2.name.clone(), r.2.note.clone(), r.2.scopes.clone())
+        };
+        let new = common::api_token::NewToken {
+            name,
+            note,
+            scopes,
+            days,
+        };
+        let made = self.create(owner, new_id, &new, prefix, hash).await?;
+        Ok(Renewed::Yes(Box::new(made)))
+    }
     async fn revoke_all(&self, owner: &str) -> Result<u64, EmberTroveError> {
         let mut n = 0;
         for r in self
@@ -13171,4 +13207,87 @@ async fn a_token_without_nodes_write_changes_no_body_or_brief() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
         assert!(answer.contains("token's scopes"), "{uri}: {answer}");
     }
+}
+
+// ── Renew and the token's own record (#412, friction) ───────────────────────
+
+const TOKEN_C: &str = "et_pat_00000000000000000000000000000000000000000000000000000000000000cc";
+
+#[tokio::test]
+async fn a_renewal_hands_a_new_secret_and_stops_the_old_one_at_once() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    let owner = fake_claims().sub;
+    let old = repo.add_scoped(
+        &owner,
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesRead, Scope::NotesWrite],
+    );
+    let gone = repo.add(&owner, TOKEN_C, a_day_from_now(), true);
+
+    // A token can't renew a token, its own included.
+    let (status, _) = token_call(&repo, "POST", &format!("/tokens/{old}/renew"), TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let app = token_routes_app(&repo, fake_claims());
+    let renew = |id: Uuid| format!("/tokens/{id}/renew");
+    let (status, _) = admin_call(&app, "POST", &renew(old), r#"{"days":365}"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, body) = admin_call(&app, "POST", &renew(gone), r#"{"days":7}"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("revoked"), "{body}");
+    let (status, _) = admin_call(&app, "POST", &renew(Uuid::new_v4()), r#"{"days":7}"#).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Another account's token is the same 404.
+    let theirs = repo.add(
+        "someone-else",
+        "et_pat_00000000000000000000000000000000000000000000000000000000000000dd",
+        a_day_from_now(),
+        false,
+    );
+    let (status, _) = admin_call(&app, "POST", &renew(theirs), r#"{"days":7}"#).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body) = admin_call(&app, "POST", &renew(old), r#"{"days":7}"#).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let made: common::api_token::CreatedToken = serde_json::from_str(&body).unwrap();
+    assert_ne!(made.token.id, old);
+    assert_eq!(made.token.scopes, vec![Scope::NodesRead, Scope::NotesWrite]);
+    assert!(common::api_token::well_formed(&made.secret));
+
+    // The old secret is refused at once; the new one works.
+    let (status, answer) = token_call(&repo, "GET", "/nodes", TOKEN_A).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(answer.contains("token_revoked"), "{answer}");
+    let (status, _) = token_call(&repo, "GET", "/tokens/current", &made.secret).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_token_reads_its_own_record_and_a_session_has_none() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    let mine = repo.add_scoped(
+        "token-owner",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NotesWrite],
+    );
+    let (status, answer) = token_call(&repo, "GET", "/tokens/current", TOKEN_A).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let me: common::api_token::TokenSelf = serde_json::from_str(&answer).unwrap();
+    assert_eq!(me.id, mine);
+    assert_eq!(me.scopes, vec![Scope::NotesWrite]);
+    assert!(me.renew_soon);
+    // Still no list of the account's tokens, and no other token's record.
+    let (status, _) = token_call(&repo, "GET", "/tokens", TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = token_call(&repo, "GET", &format!("/tokens/{mine}"), TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let app = token_routes_app(&repo, fake_claims());
+    let (status, _) = admin_call(&app, "GET", "/tokens/current", "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

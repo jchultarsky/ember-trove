@@ -1961,6 +1961,20 @@ cargo check && cargo clippy -- -D warnings
   token). Never `DATA_KEY`. The secret is in `CreatedToken` alone, whose
   `Debug` hides it; it is never logged. The log names the token's id.
 - `touch` writes the last-used snapshot at most once a minute per token.
+- **Renew** (`POST /tokens/{id}/renew`, session only): `ApiTokenRepo::renew`
+  holds the old row `FOR UPDATE` (by id **and owner**), refuses a revoked
+  one (`Renewed::Revoked`, 422: it was stopped on purpose), revokes it,
+  then inserts the new one copying name, note and scopes, under the same
+  active-count bound, all in one transaction. Two renewals of one token
+  make one new token (`a_renewal_replaces_a_token_in_one_step`). The
+  page renews for `lifetime_days` of the old token.
+- **`GET /tokens/current`** is the only token route a token may call:
+  `common::api_token::SELF_ROUTE`, allowed for every scope by
+  `token_may_call` (the auth layer's one rule), and kept out of
+  `ROUTES`. It answers `TokenSelf` (no note, no last call) for
+  `TokenCaller.id` and the claims' owner; with a session, 404. **Never
+  let a token make, renew, list or revoke tokens**: each such handler
+  calls `session_only`.
 - **Purge, backup**: `api_tokens` is in `SETTINGS` (the purge deletes an
   account's tokens and the preview counts them). Tokens are in no backup
   (no credential goes into an archive) and a restore leaves them alone.
