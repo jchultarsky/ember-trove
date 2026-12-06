@@ -19,6 +19,12 @@ Keep it current as part of each change (see `POLICY.md` §10).
 - **API tokens, renew and self-check** (v3.52.0 shipped 2026-12-06; #412; Muse's friction report of
   2026-12-06): Renew on the page (one step, same name/note/scopes, old revoked)
   and `GET /api/tokens/current` for a token's own expiry. No migration.
+- **API tokens, `people:read`** (unreleased; #412; owner decision of 2026-12-06,
+  relayed by Muse, shape confirmed in chat: a separate scope, matching
+  fields only): the People directory for a token. No migration.
+- **Idea, not approved: be ready when a quiet customer project returns**
+  (brainstorm of 2026-12-06): prep → call → debrief → park. Owner: "not
+  yet, no rush". Build nothing of it until asked.
 - **v3.48.0 shipped: usage counters** (PR #411; migration 067; owner decision of
   2026-12-05: anonymous is fine). Pages by route, steps between pages
   and a short list of actions, per day, no account. Admin → Usage. The
