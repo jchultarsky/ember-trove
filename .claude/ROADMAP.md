@@ -27,6 +27,10 @@ Keep it current as part of each change (see `POLICY.md` §10).
 - **API tokens, the create scopes** (v3.54.0 shipped 2026-12-06; #412; owner decision of
   2026-12-06 in chat): `nodes:create`, `edges:write`, `people:write`,
   `events:read`, `events:write`; create only. No migration.
+- **Search reads the last word as a prefix** (v3.55.0 shipped 2026-12-06; #420): typeahead
+  in full-text search, and the header search says No results. No migration.
+- **Owner grants again** (v3.55.0 shipped 2026-12-06; #412 friction entry 5; migration 071):
+  35 nodes lacked their owner's grant; a restore now adds them too.
 - **Idea, not approved: be ready when a quiet customer project returns**
   (brainstorm of 2026-12-06): prep → call → debrief → park. Owner: "not
   yet, no rush". Build nothing of it until asked.

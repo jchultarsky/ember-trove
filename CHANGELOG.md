@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.55.0] - 2026-12-06
+
 ### Fixed
 
 - **A node's owner holds their Owner grant again (#412, friction entry
