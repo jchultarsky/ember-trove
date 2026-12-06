@@ -288,7 +288,7 @@ impl CaptureRepo for PgCaptureRepo {
                 Made::Node(Box::new(node))
             }
             Destination::Note { node_id, req } => {
-                Made::Note(super::note::insert_note(&mut tx, node_id, owner, &req).await?)
+                Made::Note(super::note::insert_note(&mut tx, node_id, owner, &req, None).await?)
             }
             Destination::Task { node_id, req } => Made::Task {
                 project: node_id,

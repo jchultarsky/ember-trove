@@ -982,6 +982,8 @@ mod tests {
             created_at: never.created_at,
             updated_at: never.updated_at,
             edited_at: None,
+            via_token: false,
+            via_token_name: None,
         });
         assert_eq!(from_note.edited_at, Some(None));
     }

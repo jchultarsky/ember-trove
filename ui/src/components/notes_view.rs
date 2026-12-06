@@ -486,6 +486,7 @@ pub fn NotesView() -> impl IntoView {
                                         "Edited {}",
                                         crate::components::format_helpers::format_timestamp(&at)
                                     ));
+                                    let via = feed_note.note.note.via_words();
                                     // Offered only where it works (S6d): the API
                                     // says whether this reader may remove it.
                                     let may_remove = feed_note.note.may_remove;
@@ -547,6 +548,10 @@ pub fn NotesView() -> impl IntoView {
                                                 {edited.map(|when| view! {
                                                     " \u{b7} "
                                                     <span title=when.clone() aria-label=when data-testid="note-edited">"edited"</span>
+                                                })}
+                                                {via.map(|words| view! {
+                                                    " \u{b7} "
+                                                    <span data-testid="note-via-token">{words}</span>
                                                 })}
                                             </p>
                                         </div>

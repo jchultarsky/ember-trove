@@ -34,6 +34,46 @@ pub struct Note {
     /// text sets it: not a colour, not a delete and restore.
     #[serde(default)]
     pub edited_at: Option<Timestamp>,
+    /// Added with a personal API token (#412, stage 2), not typed in the
+    /// app. Told to every reader: History says who or what wrote it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub via_token: bool,
+    /// That token's name when it was used. Its author's own label, so it
+    /// is told to the note's author only ([`Note::for_reader`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_token_name: Option<String>,
+}
+
+impl Note {
+    /// How a note added with a token says so on the page: with the
+    /// token's name for its author, plainly for anyone else. `None` for a
+    /// note typed in the app.
+    #[must_use]
+    pub fn via_words(&self) -> Option<String> {
+        if !self.via_token {
+            return None;
+        }
+        Some(match &self.via_token_name {
+            Some(name) => format!("via API token \u{201c}{name}\u{201d}"),
+            None => "via an API token".to_string(),
+        })
+    }
+
+    /// The note as `reader` may be told it: the token's name only to the
+    /// note's author. Every route that answers a note calls it.
+    pub fn for_reader(&mut self, reader: &str) {
+        if self.owner_id != reader {
+            self.via_token_name = None;
+        }
+    }
+}
+
+/// The token a note is added with (#412, stage 2), recorded on the note.
+/// Set by the route from the authenticated token, never read from a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViaToken {
+    pub id: uuid::Uuid,
+    pub name: String,
 }
 
 /// A note as one reader may act on it (S6d): the note, and whether this
@@ -379,6 +419,40 @@ mod edited_tests {
     }
 
     #[test]
+    fn a_tokens_name_is_told_to_the_notes_author_only() {
+        let mut note = Note {
+            id: NoteId(uuid::Uuid::from_u128(1)),
+            node_id: NodeId(uuid::Uuid::from_u128(2)),
+            owner_id: "alice".into(),
+            body: "hello".into(),
+            color: "default".into(),
+            created_at: at(0, 0),
+            updated_at: at(0, 0),
+            edited_at: None,
+            via_token: true,
+            via_token_name: Some("Muse".into()),
+        };
+        let mut theirs = note.clone();
+        note.for_reader("alice");
+        assert_eq!(note.via_token_name.as_deref(), Some("Muse"));
+        theirs.for_reader("bob");
+        assert!(theirs.via_token && theirs.via_token_name.is_none());
+        assert_eq!(
+            note.via_words().as_deref(),
+            Some("via API token \u{201c}Muse\u{201d}")
+        );
+        assert_eq!(theirs.via_words().as_deref(), Some("via an API token"));
+        let json = serde_json::to_value(&theirs).expect("json");
+        assert_eq!(json["via_token"], true);
+        assert!(json.get("via_token_name").is_none());
+        // A note typed in the app says nothing of tokens.
+        theirs.via_token = false;
+        let json = serde_json::to_value(&theirs).expect("json");
+        assert!(json.get("via_token").is_none());
+        assert_eq!(theirs.via_words(), None);
+    }
+
+    #[test]
     fn a_readers_note_is_the_note_with_two_flags_beside_it() {
         let note = Note {
             id: NoteId(uuid::Uuid::from_u128(1)),
@@ -389,6 +463,8 @@ mod edited_tests {
             created_at: at(0, 0),
             updated_at: at(0, 0),
             edited_at: None,
+            via_token: false,
+            via_token_name: None,
         };
         let reader = ReaderNote {
             mentions: Vec::new(),

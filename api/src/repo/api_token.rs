@@ -21,6 +21,8 @@ use uuid::Uuid;
 pub struct TokenAuth {
     pub id: Uuid,
     pub owner_id: String,
+    /// The token's name, for the mark on what it writes.
+    pub name: String,
     pub scopes: Vec<Scope>,
     pub expires_at: Timestamp,
     pub revoked_at: Option<Timestamp>,
@@ -229,12 +231,13 @@ impl ApiTokenRepo for PgApiTokenRepo {
         struct A {
             id: Uuid,
             owner_id: String,
+            name: String,
             scopes: Vec<String>,
             expires_at: Timestamp,
             revoked_at: Option<Timestamp>,
         }
         let row = sqlx::query_as::<_, A>(
-            "SELECT id, owner_id, scopes, expires_at, revoked_at FROM api_tokens WHERE token_hash = $1",
+            "SELECT id, owner_id, name, scopes, expires_at, revoked_at FROM api_tokens WHERE token_hash = $1",
         )
         .bind(hash.as_slice())
         .fetch_optional(&self.pool)
@@ -244,6 +247,7 @@ impl ApiTokenRepo for PgApiTokenRepo {
             id: a.id,
             scopes: scopes_of(&a.scopes),
             owner_id: a.owner_id,
+            name: a.name,
             expires_at: a.expires_at,
             revoked_at: a.revoked_at,
         }))

@@ -8,7 +8,10 @@ Keep it current as part of each change (see `POLICY.md` §10).
 - **API tokens, stage 1** (v3.49.0 shipped 2026-12-06; #412; migration 068; owner
   decisions of 2026-12-05 in the issue, review comment of 2026-12-06):
   read-only `nodes:read`, the API tokens page, revoke and revoke all.
-  **Next:** stage 2 `notes:write` (the journal), then `nodes:write` with
+- **API tokens, stage 2** (unreleased; #412; migration 069): `notes:write`
+  adds notes only (no edit, delete or restore), marked "via API token"
+  in History, the name told to the author alone.
+  **Next:** `nodes:write` with
   a required `expected_updated_at` and History marked "via token", then
   `nodes:delete` off by default.
 - **v3.48.0 shipped: usage counters** (PR #411; migration 067; owner decision of
