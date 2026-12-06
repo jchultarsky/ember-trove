@@ -11587,6 +11587,100 @@ async fn apply_migrations(pool: &PgPool, wanted: impl Fn(i64) -> bool) {
     }
 }
 
+/// Every grant on the database, as (node, subject, role), in order.
+async fn all_grants(pool: &PgPool) -> Vec<(uuid::Uuid, String, String)> {
+    sqlx::query_as(
+        "SELECT node_id, subject_id, role::text FROM permissions ORDER BY node_id, subject_id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+}
+
+/// Migration 071 (#412, friction entry 5): a node whose owner holds no
+/// grant on it gets the owner's Owner row; every row that exists stays as
+/// it was, a lesser grant of the owner's included; a second run changes
+/// nothing.
+#[sqlx::test(migrations = false)]
+async fn migration_071_gives_each_owner_their_grant_and_changes_no_other(pool: PgPool) {
+    apply_migrations(&pool, |version| version < 71).await;
+    let grant = |node: uuid::Uuid, who: &'static str, role: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO permissions (node_id, subject_id, role, granted_by) \
+                 VALUES ($1, $2, $3::permission_role, $2)",
+            )
+            .bind(node)
+            .bind(who)
+            .bind(role)
+            .execute(&pool)
+            .await
+            .expect("grant");
+        }
+    };
+    let bare = insert_raw_node(&pool, "alice", "project", "no grant at all", "").await;
+    let owned = insert_raw_node(&pool, "alice", "article", "has its grant", "").await;
+    grant(owned, "alice", "owner").await;
+    let shared = insert_raw_node(&pool, "alice", "area", "only a sharee", "").await;
+    grant(shared, "bob", "editor").await;
+    let lesser = insert_raw_node(&pool, "carol", "article", "a lesser grant", "").await;
+    grant(lesser, "carol", "viewer").await;
+    let before = all_grants(&pool).await;
+
+    apply_migrations(&pool, |version| version == 71).await;
+    let after = all_grants(&pool).await;
+    let mut want = before.clone();
+    want.push((bare, "alice".into(), "owner".into()));
+    want.push((shared, "alice".into(), "owner".into()));
+    want.sort();
+    assert_eq!(after, want);
+
+    apply_migrations(&pool, |version| version == 71).await;
+    assert_eq!(
+        all_grants(&pool).await,
+        want,
+        "a second run changes nothing"
+    );
+    apply_migrations(&pool, |version| version > 71).await;
+}
+
+/// A restore gives every node's owner their grant, even from an archive
+/// that holds none (migration 071's rule), and keeps the archive's own.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_restore_gives_each_node_its_owners_grant(pool: PgPool) {
+    let kept = create_node(&pool, "alice", "grant in the archive").await;
+    own(&pool, kept.id, "alice").await;
+    let lost = create_node(&pool, "alice", "grant not in the archive").await;
+    let mut tx = crate::backup::begin_snapshot(&pool).await.expect("begin");
+    let mut data = crate::backup::read_snapshot(&mut tx).await.expect("read");
+    drop(tx);
+    assert!(data.permissions.iter().all(|p| p.node_id != lost.id));
+
+    let mut tx = pool.begin().await.expect("tx");
+    crate::backup::restore_into(&mut tx, &data)
+        .await
+        .expect("restore");
+    tx.commit().await.expect("commit");
+    let owner = |n: common::id::NodeId| (n.0, "alice".to_string(), "owner".to_string());
+    let grants = all_grants(&pool).await;
+    assert!(
+        grants.contains(&owner(kept.id)) && grants.contains(&owner(lost.id)),
+        "{grants:?}"
+    );
+
+    // An archive with no grants at all.
+    data.permissions.clear();
+    let mut tx = pool.begin().await.expect("tx");
+    crate::backup::restore_into(&mut tx, &data)
+        .await
+        .expect("restore");
+    tx.commit().await.expect("commit");
+    let mut want = vec![owner(kept.id), owner(lost.id)];
+    want.sort();
+    assert_eq!(all_grants(&pool).await, want);
+}
+
 /// Migration 053: the repeat rule and the link to the task that scheduled
 /// this one are dropped, with the link's index and foreign key. No task is
 /// removed and nothing else about any task changes, in the trash or out of

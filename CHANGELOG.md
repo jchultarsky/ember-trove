@@ -6,6 +6,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A node's owner holds their Owner grant again (#412, friction entry
+  5).** Some nodes had no grant for their own owner. Rights on a node are
+  read from its grants, while the lists read who owns it, so those nodes
+  were listed to their owner and refused by every node route. An admin's
+  role passes those checks, so the browser never showed it; an API token
+  carries no role and was refused. Migration 071 gives each such node its
+  owner's Owner grant (the statement of migration 011) and changes no
+  grant that exists. A restore now does the same after putting back the
+  archive's grants, so an archive without them can't bring this back.
+
 ## [3.54.0] - 2026-12-06
 
 ### Added
