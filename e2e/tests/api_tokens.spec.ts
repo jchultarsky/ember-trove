@@ -24,26 +24,42 @@ async function wipeTokens(request: APIRequestContext) {
 }
 
 const NOTE_NODES = 'e2e tok notes ';
+const PEOPLE = 'e2e tok person ';
+
+async function wipePeople(request: APIRequestContext) {
+  const list = await (await request.get('/api/people?limit=500')).json();
+  for (const p of list) {
+    if (p.display_name.startsWith(PEOPLE)) await request.delete(`/api/people/${p.id}`);
+  }
+}
 
 test.beforeEach(async ({ request }) => {
   await wipeTokens(request);
   await deleteNodesByPrefix(request, NOTE_NODES);
+  await wipePeople(request);
 });
 test.afterEach(async ({ request }) => {
   await wipeTokens(request);
   await deleteNodesByPrefix(request, NOTE_NODES);
+  await wipePeople(request);
 });
 
 async function makeToken(
   page: Page,
   name: string,
-  opts: { notesWrite?: boolean; nodesWrite?: boolean } = {},
+  // peopleRead makes a token with people:read alone.
+  opts: { notesWrite?: boolean; nodesWrite?: boolean; peopleRead?: boolean } = {},
 ): Promise<string> {
   await page.goto('/tokens');
   await expect(page.getByTestId('token-create')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('textbox', { name: 'Name' }).fill(name);
   if (opts.notesWrite) await page.getByRole('checkbox', { name: /notes:write/ }).check();
   if (opts.nodesWrite) await page.getByRole('checkbox', { name: /nodes:write/ }).check();
+  // Anchored: nodes:read's words mention people:read.
+  if (opts.peopleRead) {
+    await page.getByRole('checkbox', { name: /^people:read/ }).check();
+    await page.getByRole('checkbox', { name: /^nodes:read/ }).uncheck();
+  }
   await page.getByRole('button', { name: 'Create token' }).click();
   const reveal = page.getByTestId('token-reveal');
   await expect(reveal).toBeVisible();
@@ -290,4 +306,66 @@ test('renew hands a new secret once, keeps the scopes, and stops the old one', a
   await expect(
     rows.filter({ has: page.getByTestId('token-status').filter({ hasText: 'Active' }) }),
   ).toHaveCount(1);
+});
+
+test('a people:read token finds a person by name or address and is told nothing else', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const made = await request.post('/api/people', {
+    data: {
+      display_name: `${PEOPLE}Ada ${stamp}`,
+      company: 'Analytical Engines',
+      emails: [{ label: 'work', value: `ada${stamp}@engines.example`, preferred: true }],
+      phones: [{ label: 'cell', value: '+1 555 0199', preferred: false }],
+      notes: 'met at the salon',
+    },
+  });
+  expect(made.ok()).toBeTruthy();
+  const ada = await made.json();
+
+  const reader = await makeToken(page, 'e2e tok nodes only');
+  const people = await makeToken(page, 'e2e tok people', { peopleRead: true });
+
+  // A token without the scope has no directory.
+  expect((await request.get('/api/people/directory', asToken(reader))).status()).toBe(403);
+
+  const search = await request.post('/api/people/directory/search', {
+    ...asToken(people),
+    data: { q: `ada${stamp}@engines` },
+  });
+  expect(search.status()).toBe(200);
+  const found = await search.json();
+  expect(found.more).toBe(false);
+  expect(found.people).toEqual([
+    {
+      id: ada.id,
+      display_name: `${PEOPLE}Ada ${stamp}`,
+      company: 'Analytical Engines',
+      position: null,
+      emails: [`ada${stamp}@engines.example`],
+    },
+  ]);
+  // Never by phone.
+  const byPhone = await request.post('/api/people/directory/search', {
+    ...asToken(people),
+    data: { q: '555 0199' },
+  });
+  expect((await byPhone.json()).people).toEqual([]);
+
+  const one = await request.get(`/api/people/directory/${ada.id}`, asToken(people));
+  expect(one.status()).toBe(200);
+  expect(JSON.stringify(await one.json())).not.toContain('salon');
+
+  // The card itself and the rest of People stay closed.
+  for (const [m, url] of [
+    ['GET', '/api/people'],
+    ['GET', `/api/people/${ada.id}`],
+    ['POST', '/api/people/search'],
+    ['GET', '/api/nodes'],
+  ] as const) {
+    const res = await request.fetch(url, { method: m, ...asToken(people), data: m === 'POST' ? {} : undefined });
+    expect(res.status(), `${m} ${url}`).toBe(403);
+  }
 });

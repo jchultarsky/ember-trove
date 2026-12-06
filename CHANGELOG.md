@@ -6,6 +6,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **A token can look up your People (#412).** A new scope, `people:read`,
+  opens a directory: `GET /api/people/directory`,
+  `POST /api/people/directory/search {q}` and
+  `GET /api/people/directory/{id}`. An assistant can match a name or an
+  email address to the right person, for a mention or an event, instead
+  of guessing.
+
+### Security
+
+- `people:read` is its own scope, not part of `nodes:read`, so a token
+  that reads your notes does not also read your contacts. It answers
+  each person's name, company line, position and email addresses only:
+  never a phone number, a postal address, a birthday or the notes, and
+  the search never matches a phone (a token could otherwise learn a
+  number one digit at a time). Your People cards and every other People
+  route stay closed to every token.
+
 ## [3.52.0] - 2026-12-06
 
 ### Added

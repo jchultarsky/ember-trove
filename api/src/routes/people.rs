@@ -35,6 +35,7 @@ use common::{
         DuplicateMatch, DuplicateWarning, MembershipInput, MembershipUpdate, MembershipView,
         Person, PersonBody, PersonUsage, RoleCount, Stored, normalize, normalize_membership,
     },
+    person_directory::{self, Directory, DirectoryEntry, DirectorySearch},
     person_merge::{MergePlan, MergeRequest},
 };
 
@@ -61,6 +62,10 @@ pub fn router() -> Router<AppState> {
         // The typed search goes in a body: a query string reaches the
         // proxy's error log and the browser's history (2026-12-03).
         .route("/search", axum::routing::post(search_people))
+        // What a `people:read` token reads (#412): a few fields only.
+        .route("/directory", get(directory))
+        .route("/directory/search", axum::routing::post(directory_search))
+        .route("/directory/{id}", get(directory_entry))
         .route(
             "/{id}",
             get(get_person).put(update_person).delete(delete_person),
@@ -147,6 +152,49 @@ async fn people_matching(
         .list(&claims.sub, params.q.as_deref(), limit)
         .await?;
     Ok(Json(people))
+}
+
+/// How many of the owner's people a directory search looks through. A
+/// bound on the work, far above any registry so far.
+const DIRECTORY_SEARCHED: i64 = 10_000;
+
+/// `GET /people/directory`: the caller's people as a `people:read` token
+/// sees them (`common::person_directory`). SECURITY: the caller's own,
+/// no admin bypass (a token's claims carry no role anyway).
+async fn directory(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+) -> Result<Json<Directory>, ApiError> {
+    let limit = i64::try_from(person_directory::MAX_ENTRIES + 1).unwrap_or(i64::MAX);
+    let people = state.people.list(&claims.sub, None, limit).await?;
+    Ok(Json(person_directory::directory(&people, None)))
+}
+
+/// `POST /people/directory/search {q}`: the directory, filtered on the
+/// fields it shows and nothing else (never a phone). The text is in the
+/// body, as on `/people/search`.
+async fn directory_search(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Json(req): Json<DirectorySearch>,
+) -> Result<Json<Directory>, ApiError> {
+    let q = person_directory::search_text(&req).map_err(|e| ApiError::Validation(e.into()))?;
+    let people = state
+        .people
+        .list(&claims.sub, None, DIRECTORY_SEARCHED)
+        .await?;
+    Ok(Json(person_directory::directory(&people, Some(q))))
+}
+
+/// `GET /people/directory/{id}`: one person's entry. Another account's id
+/// is the same 404 as a missing one (`PersonRepo::get`).
+async fn directory_entry(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<DirectoryEntry>, ApiError> {
+    let p = state.people.get(&claims.sub, PersonId(id)).await?;
+    Ok(Json(DirectoryEntry::of(&p)))
 }
 
 /// The refusal of a save that would give two of the caller's people one
