@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.51.0] - 2026-12-06
+
 ### Added
 
 - **API tokens may save a node's body or its Brief (#412, stage 3).** A
