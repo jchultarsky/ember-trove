@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.49.0] - 2026-12-06
+
 ### Added
 
 - **Personal API tokens, read-only (#412).** On a new **API tokens**
