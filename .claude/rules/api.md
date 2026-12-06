@@ -2023,6 +2023,19 @@ cargo check && cargo clippy -- -D warnings
     and `project_briefs` (set together, 1..80 chars, no foreign key).
     Backups read `BACKUP_COLS` / `BACKUP_COLUMNS`, which leave them out.
   - `nodes:delete` is not built (owner: separate and off).
+- **The create scopes create, never change or delete** (owner decision
+  2026-12-06): `nodes:create` (`POST /nodes`), `edges:write` (`POST
+  /edges`), `people:write` (`POST /people`, `POST /nodes/{node_id}/people`),
+  `events:read` (`GET /events`, `/events/{id}`, `/nodes/{id}/events`),
+  `events:write` (`POST /events`, `PUT /events/{id}/people/{person_id}`).
+  Every route keeps its own checks; the gate only lets it run.
+  `each_create_scope_opens_its_routes_and_no_change_or_delete` holds the
+  closed list (delete, rename, convert, home replace, person edit,
+  membership change, event change).
+  - A node a token creates logs `created` with `"via_token": true`
+    (`node_created(.., via_token)`), so Activity says "via an API
+    token". Links, people, memberships and events have no History and
+    no mark.
 - **`tasks:write` adds and changes tasks, nothing more** (owner
   decision 2026-12-06; no migration). Routes: `POST
   /nodes/{node_id}/tasks`, `POST /tasks`, `PATCH /tasks/{id}`, each with

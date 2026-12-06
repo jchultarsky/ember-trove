@@ -488,6 +488,7 @@ pub(crate) fn initial_project_status(req: &mut CreateNodeRequest) -> Result<(), 
 async fn create_node(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Json(mut req): Json<CreateNodeRequest>,
 ) -> Result<(StatusCode, Json<Node>), ApiError> {
     req.validate()
@@ -509,7 +510,8 @@ async fn create_node(
         .await
         .map_err(|e| ApiError::Internal(format!("auto-grant owner permission failed: {e}")))?;
 
-    node_created(&state, &claims, &node, template_id).await?;
+    // A node a token made (`nodes:create`) says so in its Activity.
+    node_created(&state, &claims, &node, template_id, caller.is_some()).await?;
     Ok((StatusCode::CREATED, Json(node)))
 }
 
@@ -521,6 +523,7 @@ pub(crate) async fn node_created(
     claims: &AuthClaims,
     node: &Node,
     template_id: Option<common::id::TemplateId>,
+    via_token: bool,
 ) -> Result<(), ApiError> {
     let linked = sync_wikilinks(
         state,
@@ -538,6 +541,9 @@ pub(crate) async fn node_created(
         (ActivityAction::Created, json!({ "title": node.title }))
     };
     with_initial_status(&mut meta, node.project_status.as_deref());
+    if via_token {
+        meta["via_token"] = json!(true);
+    }
     log_activity(state, node.id, claims, action, meta).await;
     dispatch(
         state.webhooks.clone(),
