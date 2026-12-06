@@ -4,6 +4,7 @@ use common::{
     EmberTroveError,
     id::{NodeId, NodeVersionId},
     node_version::NodeVersion,
+    note::ViaToken,
 };
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
@@ -21,6 +22,20 @@ pub trait NodeVersionRepo: Send + Sync + 'static {
         created_by: &str,
     ) -> Result<(), EmberTroveError>;
 
+    /// [`NodeVersionRepo::record`], marked as saved with the token `via`
+    /// (#412, stage 3). The default ignores `via`: only the Postgres repo
+    /// records it.
+    async fn record_via(
+        &self,
+        node_id: NodeId,
+        body: &str,
+        created_by: &str,
+        via: Option<&ViaToken>,
+    ) -> Result<(), EmberTroveError> {
+        let _ = via;
+        self.record(node_id, body, created_by).await
+    }
+
     /// List up to `limit` most-recent versions for a node, newest first.
     async fn list(&self, node_id: NodeId, limit: i64) -> Result<Vec<NodeVersion>, EmberTroveError>;
 
@@ -37,7 +52,16 @@ struct NodeVersionRow {
     body: String,
     created_by: String,
     created_at: Timestamp,
+    via_token: bool,
+    via_token_name: Option<String>,
 }
+
+/// The columns of a [`NodeVersionRow`] for a live read: with the token
+/// mark. The backup reads [`BACKUP_COLS`], without it.
+const COLS: &str = "id, node_id, body, created_by, created_at, via_token_id IS NOT NULL AS via_token, via_token_name";
+/// The backup's columns: no token mark goes into an archive.
+const BACKUP_COLS: &str =
+    "id, node_id, body, created_by, created_at, false AS via_token, NULL::text AS via_token_name";
 
 impl NodeVersionRow {
     fn into_version(self) -> NodeVersion {
@@ -47,6 +71,8 @@ impl NodeVersionRow {
             body: self.body,
             created_by: self.created_by,
             created_at: self.created_at,
+            via_token: self.via_token,
+            via_token_name: self.via_token_name,
         }
     }
 }
@@ -68,10 +94,9 @@ impl PgNodeVersionRepo {
 pub(crate) async fn list_all_on<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
 ) -> Result<Vec<NodeVersion>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, NodeVersionRow>(
-        "SELECT id, node_id, body, created_by, created_at
-         FROM node_versions ORDER BY created_at ASC",
-    )
+    let rows = sqlx::query_as::<_, NodeVersionRow>(&format!(
+        "SELECT {BACKUP_COLS} FROM node_versions ORDER BY created_at ASC"
+    ))
     .fetch_all(ex)
     .await
     .map_err(|e| EmberTroveError::Internal(format!("list_all node_versions failed: {e}")))?;
@@ -91,24 +116,36 @@ impl NodeVersionRepo for PgNodeVersionRepo {
         body: &str,
         created_by: &str,
     ) -> Result<(), EmberTroveError> {
-        sqlx::query("INSERT INTO node_versions (node_id, body, created_by) VALUES ($1, $2, $3)")
-            .bind(node_id.0)
-            .bind(body)
-            .bind(created_by)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| EmberTroveError::Internal(format!("record node version failed: {e}")))?;
+        self.record_via(node_id, body, created_by, None).await
+    }
+
+    async fn record_via(
+        &self,
+        node_id: NodeId,
+        body: &str,
+        created_by: &str,
+        via: Option<&ViaToken>,
+    ) -> Result<(), EmberTroveError> {
+        sqlx::query(
+            "INSERT INTO node_versions (node_id, body, created_by, via_token_id, via_token_name)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(node_id.0)
+        .bind(body)
+        .bind(created_by)
+        .bind(via.map(|v| v.id))
+        .bind(via.map(|v| v.name.as_str()))
+        .execute(&self.pool)
+        .await
+        .map_err(|e| EmberTroveError::Internal(format!("record node version failed: {e}")))?;
         Ok(())
     }
 
     async fn list(&self, node_id: NodeId, limit: i64) -> Result<Vec<NodeVersion>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, NodeVersionRow>(
-            r#"SELECT id, node_id, body, created_by, created_at
-               FROM node_versions
-               WHERE node_id = $1
-               ORDER BY created_at DESC
-               LIMIT $2"#,
-        )
+        let rows = sqlx::query_as::<_, NodeVersionRow>(&format!(
+            "SELECT {COLS} FROM node_versions WHERE node_id = $1
+             ORDER BY created_at DESC LIMIT $2"
+        ))
         .bind(node_id.0)
         .bind(limit)
         .fetch_all(&self.pool)
@@ -119,9 +156,9 @@ impl NodeVersionRepo for PgNodeVersionRepo {
     }
 
     async fn get(&self, id: NodeVersionId) -> Result<NodeVersion, EmberTroveError> {
-        sqlx::query_as::<_, NodeVersionRow>(
-            "SELECT id, node_id, body, created_by, created_at FROM node_versions WHERE id = $1",
-        )
+        sqlx::query_as::<_, NodeVersionRow>(&format!(
+            "SELECT {COLS} FROM node_versions WHERE id = $1"
+        ))
         .bind(id.0)
         .fetch_optional(&self.pool)
         .await

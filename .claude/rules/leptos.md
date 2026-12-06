@@ -983,7 +983,10 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   or scopes is decided in the page beyond `normalize` before sending.
   A note added with a token shows `Note::via_words` beside its date
   (`note-via-token`), as text; the API has already dropped the token's
-  name for anyone but the author.
+  name for anyone but the author. A version and a Brief do the same
+  (`version-via-token`, `brief-via-token`), and a log line whose
+  metadata says `via_token` ends "· via an API token"
+  (`activity_lines::action_detail`, `common::activity::made_with_token`).
 - **Usage counters** (`ui/src/usage.rs`, `common::usage`): `Layout`
   counts the page on every path change and sends the counts once a
   minute (`SEND_EVERY_MS`) and on `visibilitychange` (hidden) and

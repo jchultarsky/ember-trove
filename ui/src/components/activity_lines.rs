@@ -38,8 +38,21 @@ pub fn actor_display(entry: &ActivityEntry) -> String {
         .to_string()
 }
 
-/// Returns a short detail string for extra context (tag id, filename, role, etc.)
+/// Returns a short detail string for extra context (tag id, filename, role, etc.),
+/// and says when a personal API token made the change (#412, stage 3).
 pub fn action_detail(entry: &ActivityEntry) -> Option<String> {
+    let detail = entry_detail(entry);
+    if !common::activity::made_with_token(&entry.metadata) {
+        return detail;
+    }
+    let via = common::activity::VIA_TOKEN_WORDS;
+    Some(match detail {
+        Some(d) => format!("{d} \u{b7} {via}"),
+        None => via.to_string(),
+    })
+}
+
+fn entry_detail(entry: &ActivityEntry) -> Option<String> {
     match entry.action {
         ActivityAction::TagAdded | ActivityAction::TagRemoved => entry
             .metadata

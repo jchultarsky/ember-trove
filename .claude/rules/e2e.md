@@ -421,7 +421,11 @@ CI job is too slow a feedback loop for selector work.
   does nothing. Wipe both before and after (`wipeTokens`): at most 10
   are active. A note's token mark is `note-via-token` (History and the
   Notes page); a `notes:write` token is made with
-  `makeToken(page, name, { notesWrite: true })`.
+  `makeToken(page, name, { notesWrite: true })`, a `nodes:write` one
+  with `{ nodesWrite: true }`. Stage 3's marks: `version-via-token`
+  (Versions, after the section is opened) and `brief-via-token` (the
+  Brief's age line); a History change line ends "via an API token".
+  `GET /api/nodes/{id}` is flattened: its version is `.updated_at`.
 
 ## Writing new specs
 

@@ -48,16 +48,21 @@ pub enum Scope {
     /// delete one: an agent appends, the person curates.
     #[serde(rename = "notes:write")]
     NotesWrite,
+    /// Change a node's body and a Project's Brief (stage 3), always at a
+    /// stated version. Never a title, a status, a link, a task or a delete.
+    #[serde(rename = "nodes:write")]
+    NodesWrite,
 }
 
 impl Scope {
-    pub const ALL: &'static [Scope] = &[Scope::NodesRead, Scope::NotesWrite];
+    pub const ALL: &'static [Scope] = &[Scope::NodesRead, Scope::NotesWrite, Scope::NodesWrite];
 
     #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Scope::NodesRead => "nodes:read",
             Scope::NotesWrite => "notes:write",
+            Scope::NodesWrite => "nodes:write",
         }
     }
 
@@ -77,6 +82,12 @@ impl Scope {
             Scope::NotesWrite => {
                 "Add notes to nodes you can edit. A token can't change or delete a note, and \
                  each note it adds says so in History."
+            }
+            Scope::NodesWrite => {
+                "Change the body of a node you can edit, and a Project's Brief, always at the \
+                 version it read. The body before the change stays in Versions and the old Brief \
+                 in History; both say the token made the change. Nothing else can be changed \
+                 or deleted."
             }
         }
     }
@@ -112,7 +123,51 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     // notes:write (stage 2): adding a note, never changing or deleting one.
     ("POST", "/nodes/{node_id}/notes", Scope::NotesWrite),
     ("POST", "/notes", Scope::NotesWrite),
+    // nodes:write (stage 3): a body (and nothing else of the node, checked
+    // in the route) and a Brief, each at a stated version.
+    ("PUT", "/nodes/{id}", Scope::NodesWrite),
+    ("PUT", "/nodes/{node_id}/brief", Scope::NodesWrite),
 ];
+
+/// Why a token's `PUT /nodes/{id}` is refused, from the request alone, or
+/// `None` when it may go on (stage 3). A token changes a body, nothing
+/// else, and always says which version it read: an agent has no tab to
+/// excuse a save without one.
+#[must_use]
+pub fn body_save_refusal(req: &crate::node::UpdateNodeRequest) -> Option<&'static str> {
+    if req.title.is_some()
+        || req.metadata.is_some()
+        || req.status.is_some()
+        || req.project_status.is_some()
+    {
+        return Some("a token may change a node's body only");
+    }
+    if req.body.is_none() {
+        return Some("a token's save must carry the body");
+    }
+    if req.expected_updated_at.is_none() {
+        return Some("a token's save must carry expected_updated_at, the version it read");
+    }
+    None
+}
+
+/// How a change made with a token says so on a page (#412): with the
+/// token's name when the reader was told it (the one who made the change),
+/// plainly otherwise. `None` for a change made in the app.
+#[must_use]
+pub fn via_words(via_token: bool, name: Option<&str>) -> Option<String> {
+    via_token.then(|| match name {
+        Some(name) => format!("via API token \u{201c}{name}\u{201d}"),
+        None => "via an API token".to_string(),
+    })
+}
+
+/// The name of the token behind a change, as `reader` may be told it: to
+/// the person who made the change (`author`), and to nobody else.
+#[must_use]
+pub fn name_for<'a>(reader: &str, author: &str, name: Option<&'a str>) -> Option<&'a str> {
+    (reader == author).then_some(name).flatten()
+}
 
 /// The scope a call needs, or `None` when no token may make it. `pattern`
 /// is the matched route, with or without the `/api` it is nested under.
@@ -343,8 +398,9 @@ mod tests {
         assert_eq!(scope_for("GET", "/nodes/{id}"), Some(Scope::NodesRead));
         assert_eq!(scope_for("GET", "/api/nodes/"), Some(Scope::NodesRead));
         assert_eq!(scope_for("POST", "/api/search"), Some(Scope::NodesRead));
+        // PUT /nodes/{id} is nodes:write's (stage 3), and no other scope's.
+        assert_eq!(scope_for("PUT", "/api/nodes/{id}"), Some(Scope::NodesWrite));
         for (m, p) in [
-            ("PUT", "/api/nodes/{id}"),
             ("DELETE", "/api/nodes/{id}"),
             ("POST", "/api/nodes"),
             ("GET", "/api/export"),
@@ -384,6 +440,10 @@ mod tests {
                     *m == "POST" && ["/nodes/{node_id}/notes", "/notes"].contains(p),
                     "{m} {p}"
                 ),
+                Scope::NodesWrite => assert!(
+                    *m == "PUT" && ["/nodes/{id}", "/nodes/{node_id}/brief"].contains(p),
+                    "{m} {p}"
+                ),
             }
         }
         // A token changes or deletes no note, and adds nothing else.
@@ -392,8 +452,13 @@ mod tests {
             ("DELETE", "/api/notes/{note_id}"),
             ("POST", "/api/notes/{note_id}/restore"),
             ("POST", "/api/notes/feed"),
-            ("PUT", "/api/nodes/{id}"),
             ("POST", "/api/nodes"),
+            ("DELETE", "/api/nodes/{id}"),
+            ("DELETE", "/api/nodes/{node_id}/brief"),
+            ("PUT", "/api/nodes/{id}/project-state"),
+            ("PUT", "/api/nodes/{id}/home"),
+            ("POST", "/api/nodes/{id}/versions/{version_id}/restore"),
+            ("POST", "/api/edges"),
             ("POST", "/api/nodes/{node_id}/tasks"),
             ("POST", "/api/captures"),
         ] {
@@ -404,6 +469,52 @@ mod tests {
             Some(Scope::NotesWrite)
         );
         assert_eq!(scope_for("POST", "/api/notes/"), Some(Scope::NotesWrite));
+        assert_eq!(scope_for("PUT", "/api/nodes/{id}"), Some(Scope::NodesWrite));
+    }
+
+    #[test]
+    fn a_tokens_body_save_changes_the_body_at_a_stated_version_and_nothing_else() {
+        let ok = crate::node::UpdateNodeRequest {
+            title: None,
+            body: Some("text".into()),
+            metadata: None,
+            status: None,
+            project_status: None,
+            expected_updated_at: Some(Timestamp::now()),
+        };
+        assert_eq!(body_save_refusal(&ok), None);
+        let bad = |f: fn(&mut crate::node::UpdateNodeRequest)| {
+            let mut r = ok.clone();
+            f(&mut r);
+            body_save_refusal(&r)
+        };
+        let body_only = Some("a token may change a node's body only");
+        assert_eq!(bad(|r| r.title = Some("t".into())), body_only);
+        assert_eq!(bad(|r| r.metadata = Some(serde_json::json!({}))), body_only);
+        assert_eq!(
+            bad(|r| r.status = Some(crate::node::NodeStatus::Archived)),
+            body_only
+        );
+        assert_eq!(bad(|r| r.project_status = Some(None)), body_only);
+        assert!(bad(|r| r.body = None).is_some());
+        assert!(bad(|r| r.expected_updated_at = None).is_some());
+    }
+
+    #[test]
+    fn a_change_made_with_a_token_says_so() {
+        assert_eq!(
+            via_words(true, Some("Muse")).as_deref(),
+            Some("via API token \u{201c}Muse\u{201d}")
+        );
+        assert_eq!(via_words(true, None).as_deref(), Some("via an API token"));
+        assert_eq!(via_words(false, Some("Muse")), None);
+    }
+
+    #[test]
+    fn a_tokens_name_goes_to_the_one_who_made_the_change() {
+        assert_eq!(name_for("a", "a", Some("Muse")), Some("Muse"));
+        assert_eq!(name_for("b", "a", Some("Muse")), None);
+        assert_eq!(name_for("a", "a", None), None);
     }
 
     #[test]
