@@ -24,7 +24,7 @@ test.describe('editor exit buttons (#197)', () => {
       await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
       // Nothing to revert before an edit.
-      await expect(page.getByRole('button', { name: 'Revert' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Revert', exact: true })).toHaveCount(0);
 
       await editor.fill('as opened, then edited');
       // Done right away, inside the 2 s debounce: it must still save.
@@ -49,7 +49,7 @@ test.describe('editor exit buttons (#197)', () => {
       // Let autosave put the edit on the server first: the risky case.
       await expect(page.getByText(/^Saved · /)).toBeVisible({ timeout: 10_000 });
 
-      const revert = page.getByRole('button', { name: 'Revert' });
+      const revert = page.getByRole('button', { name: 'Revert', exact: true });
       await expect(revert).toBeVisible();
       await revert.click();
       await expect(page).toHaveURL(new RegExp(`/nodes/${node.id}$`));
@@ -69,9 +69,9 @@ test.describe('editor exit buttons (#197)', () => {
     try {
       const editor = await openEditor(page, node.id);
       await editor.fill('changed');
-      await expect(page.getByRole('button', { name: 'Revert' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Revert', exact: true })).toBeVisible();
       await editor.fill('as opened');
-      await expect(page.getByRole('button', { name: 'Revert' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Revert', exact: true })).toHaveCount(0);
     } finally {
       await request.delete(`/api/nodes/${node.id}`);
     }
@@ -83,7 +83,7 @@ test.describe('editor exit buttons (#197)', () => {
     await expect(page.getByRole('button', { name: 'Create', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Done', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Revert' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Revert', exact: true })).toHaveCount(0);
 
     // Cancel inside the draft debounce: the forgotten timer must not panic
     // on the disposed editor (a pageerror fails the test).
