@@ -13,6 +13,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   export does. It wrote the stored `[name](vault:slug)` form. The JSON
   download keeps the stored form (#417).
 
+### Security
+
+- `serde_json` 1.0.154 → 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650
+  (published 2026-12-06), which failed `cargo audit`.
+
 ## [3.59.0] - 2026-12-07
 
 ### Added
