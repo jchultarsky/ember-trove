@@ -1266,13 +1266,16 @@ mod tests {
             ),
         ];
         let kept = restorable(&records);
-        let summary: Vec<(&str, &str)> = kept
+        // Ties on time come back in id order: compare as a set.
+        let mut summary: Vec<(&str, &str)> = kept
             .iter()
             .map(|r| (r.owner_id.as_str(), r.vault.slug.as_str()))
             .collect();
+        summary.sort_unstable();
         assert_eq!(summary, vec![("alice", "mine"), ("bob", "mine")]);
         // The archive's shape: the vault's fields beside its account.
-        let json = serde_json::to_value(&kept[0]).unwrap();
+        let alices = kept.iter().find(|r| r.owner_id == "alice").unwrap();
+        let json = serde_json::to_value(alices).unwrap();
         assert_eq!(json["owner_id"], "alice");
         assert_eq!(json["slug"], "mine");
     }
