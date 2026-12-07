@@ -101,6 +101,7 @@ newest
 node
 none
 nothing
+notifications
 oldest
 open_in_new
 owner
@@ -113,6 +114,7 @@ person_off
 person_remove
 phone
 picture_as_pdf
+plan
 play_circle
 progress_activity
 public

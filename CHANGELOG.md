@@ -6,6 +6,31 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Notifications** (#433): a bell in the sidebar (and the phone's top bar)
+  with a count of what is unread, opening a plain list of your day:
+  - **To do today:** tasks due today and still to do; today's events (your
+    private ones and those on nodes you own or were given); for the admin,
+    a late automatic backup (none for over a day).
+  - **For your information:** your People's birthdays today; an API token
+    of yours that expires within a week; Data health findings in your data.
+  - Every item leads to what it is about. Dismiss one, or mark all as read.
+  - The list is worked out for your own day, from your browser's date, each
+    time it is read (on load, every ten minutes, and when the bell opens).
+    Nothing is sent or generated in the background, so a task moved or
+    done leaves the list at once. An item of a day you never opened Trove
+    is not kept.
+  - Only what you did with an item is stored (migration 074,
+    `notification_marks`), for 30 days.
+
+### Security
+
+- Notifications are each account's own, with no admin bypass: every item
+  comes from a read that already holds its reader's rule of sight, and a
+  write marks only items on the list as it is. No API token can reach
+  them. The marks are deleted with the account and are not in a backup.
+
 ## [3.59.2] - 2026-12-07
 
 ### Security

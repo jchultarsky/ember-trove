@@ -710,6 +710,23 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   person with no birthday. A new place that edits a person sends the
   birthday it loaded: `PersonInput` always carries the key, and `null`
   clears.
+- **The bell** (#433; `components/notifications.rs`). One
+  `Notifications` handle (context, provided in `app.rs`) is shared by the
+  sidebar's bell and the phone's: the list is read once, on sign-in, every
+  `REREAD_EVERY_MS` and when a bell opens, always for `local_today()`.
+  - What is listed, in what order, and the count are the server's answer
+    (`common::notification`): don't filter, sort or count in the page.
+  - Up to three bells are in the DOM at once (others hidden by CSS),
+    each with its own test id: `notification-bell` beside the sidebar's
+    search box, `notification-bell-collapsed` in the header of a
+    collapsed sidebar, `notification-bell-mobile` in the phone's top bar.
+    Not in the header's icon row: it pushed "Ember Trove" off its line.
+  - A dismiss takes the row off at once and puts it back if the server
+    refuses; the keyboard goes to the panel (`tabindex="-1"`), not to the
+    page. Escape closes the panel and returns to the bell
+    (`stop_propagation`); a press outside closes it.
+  - A title is text, never `inner_html`. An item's tier is told by a
+    warm left edge **and** words for screen readers, never colour alone.
 - **Vault references** (#417; `ui/src/vault.rs`,
   `components/vault_insert.rs`): a chip, written as events like a mention,
   before the HTML, the sanitizer last. Its tags hold only the slug; the

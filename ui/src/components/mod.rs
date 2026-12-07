@@ -45,6 +45,7 @@ pub mod node_plan;
 pub mod node_section;
 pub mod node_view;
 pub mod notes_view;
+pub mod notifications;
 pub mod page_header;
 pub mod people_view;
 pub mod performance_view;

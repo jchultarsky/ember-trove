@@ -72,8 +72,13 @@ pub fn Sidebar(
                     }.into_any()
                 } else {
                     view! {
-                        <div class="px-1 mb-1">
-                            <SearchBar />
+                        // The bell sits beside the search box (#433): in the
+                        // header it pushed the app's name off its line.
+                        <div class="px-1 mb-1 flex items-center gap-1">
+                            <div class="flex-1 min-w-0">
+                                <SearchBar />
+                            </div>
+                            <crate::components::notifications::NotificationBell test_id="notification-bell" />
                         </div>
                     }.into_any()
                 }
