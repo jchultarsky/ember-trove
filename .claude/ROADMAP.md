@@ -36,7 +36,7 @@ Keep it current as part of each change (see `POLICY.md` §10).
 - **Recent is the account's** (v3.57.0 shipped 2026-12-06; #422): `recent_nodes`
   (migration 072), the same list on every device with current titles; the
   browser's old list is seeded once. Owner only, no token, not backed up.
-- **Vault references, part A** (#417; unreleased): `[name](vault:slug)`, a lock
+- **Vault references, part A** (#417; shipped in 3.58.0): `[name](vault:slug)`, a lock
   chip with no address (the reader's registry decides where a click goes),
   presets only, insert form, export as `Vault: "name"`, Data health
   (malformed + convert). No migration. **Part B next:** user-defined vaults

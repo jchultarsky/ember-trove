@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.58.0] - 2026-12-06
+
 ### Added
 
 - **Vault references (#417).** A note, a node's body or a Brief can point
