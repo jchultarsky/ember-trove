@@ -264,6 +264,23 @@ Every node carries **External Links**: a first-class list of named URLs
 - The Company entity's key-links list (§8) is the entity analogue of this
   same pattern.
 
+### 5.1 Vault references
+
+A **vault reference** points from text to a secret kept in an external
+password manager, by the secret's **name** in that vault:
+`[Example Service Admin](vault:zoho-vault)`. Trove never holds the value.
+
+- It lives anywhere Markdown does (a body, a note, a Brief), and is no node
+  and no entity: the ontology keeps four kinds.
+- A vault (a provider) is data: a name, a slug and the web address a click
+  opens. The text names the vault; it never says where a click goes.
+- A click copies the name and opens the vault, whose own sign-in guards the
+  value. Whether the named secret still exists can't be known here: a
+  rename in the vault breaks the reference silently.
+- Data health lists references that can't be used (an unknown vault, no
+  name) and the owner's older plain-text habit (`zoho:"Name"`), which one
+  click converts.
+
 ## 6. Edges and the graph
 
 The graph is **mixed**: nodes, People, Companies, and Tasks are vertices,
@@ -1134,6 +1151,7 @@ model's semantics never widen what anyone can see or change.
 | 2026-11-30 | **The Calendar and birthdays** (§11; S11b). Decided by the owner: a birthday is a month and a day on the Person, with the year when it is known, and the age is shown only with a year; the Calendar's day composer makes a Task, an Event or a capture, by an explicit choice; the Calendar stays a tab of Tasks. Decided by the developer: the 29th of February is shown on the 28th in a year without one; a year is between 1800 and 2200; a birthday is its owner's alone, with no admin access, and is never part of what a sharee is told of a member; a merge or a carry-over fills a missing birthday or year and keeps one that differs in words | Owner and developer, S11b planning (#383) |
 | 2026-11-30 | **The Project Plan** (§10; S12). Decided by the owner: the Plan is a timeline of days, with no start date on a Task and no bars; on a Project's page it takes the place of the Events section, and an Area keeps Events; an Event is made a Milestone with a switch in its form, which writes the label `milestone`; the next Milestone on the dashboard's Project card is left to a later slice. Decided by the developer: the label is read whatever its case; a Milestone leads its day and says how many Tasks are still to do and due by then; overdue Tasks lead the Plan and Tasks with no due date are counted in one line; a sub-project's plan is not rolled up | Owner and developer, S12 planning (#386) |
 | 2026-12-01 | **The next Milestone on a Project's card** (§10; S12b). Decided by the developer, on the owner's word to go by the recommendations: the dashboard's and Focus's Project cards say the project's next Milestone in one line (title, day, how far off), with no count of Tasks; parked Projects show theirs; "next" is counted from the reader's own day, which the page sends, and a request that names no day is answered none | Developer, S12b planning (#388) |
+| 2026-12-06 | **Vault references** (§5.1; #417). Decided by the owner: a reference is a vault and the secret's name, stored inline in the Markdown like a mention and shown as a lock chip; a click copies the name and opens the vault's web UI; vaults are data, with presets and, later, the owner's own; the export writes `Vault: name`; the older plain-text habit converts in one click; Data health lists malformed references only. Decided by the developer: a reference carries no address of its own, so a co-editor can't send a click to a look-alike page (the owner's "optional item URL" is left out); the name holds no `[`, `]`, `\`, `<` or backtick, as a mention's label; plain text converts only when quoted, or when the name is one word and the rest of its line; notes are not scanned by Data health yet | Owner (Muse's review) and developer, #417 |
 | 2026-12-03 | **The mixed graph** (§6; S13). Decided by the owner: the graph draws the caller's own People and Companies only (no admin bypass, and none of a shared Project's members); Tasks still to do, hidden until the legend shows them; a dragged Person, Company or Task keeps its place, per account; mentions are not drawn. Decided by the developer: the links are the stored rows (a membership with its role, a Person's link to a Company with the title, a Task to its node) and nothing is stored as a relation for the graph; a Task is drawn only with its node; the node page's small graph is unchanged | Owner and developer, S13 planning (#390) |
 | 2026-11-18 | How S8b is built. In the browser, as an ordinary edit of the existing Person: no new route, and the database's rule still decides on Save. The merge is made when their editor opens, against the Person as just read (or an unsaved edit of them the device had kept, which the review then says), never at the click. A typed name, company or position that differs is said and not used. Over a limit the entry is added and the save is refused in words until something is removed. A phone is the same number by its digits; notes are compared by whole lines and theirs stay to the letter; an address that belongs to a third Person is left out and said. Nothing is carried over that the device cannot keep, so backing out always has the typed input to go back to. **For S8c:** a Person save should carry the version it was based on, as a node save does | Developer, building S8b; in the plan the owner approved |
 | 2026-11-16 | An Area is never a `derived_from` origin (§6.5): new such links are refused, and Data health lists the old ones. Their fixes: the Area becomes the node's home where the kinds allow and it has none; a Reference, never contained, is linked as a source of the Area (the link converted and turned round); otherwise the link is removed. "Active", in the delete and archive warning of §6.3, means not archived and not a complete or cancelled Project. The delete warning is a count of links from such nodes that the reader can see, apart from what the delete destroys. A node's links are shown in named groups, and a remove control only where the remove would pass | Developer, building S7a (#342); in the plan the owner approved |

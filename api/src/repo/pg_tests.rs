@@ -23838,3 +23838,70 @@ async fn a_renewal_replaces_a_token_in_one_step(pool: PgPool) {
         1
     );
 }
+
+/// #417: Data health lists the reader's own bodies with vault references it
+/// can't use, and plain-text ones it would convert. Someone else's node is
+/// never read for them, even one they were given; the admin's counts cover
+/// every account.
+#[sqlx::test(migrations = "../migrations")]
+async fn data_health_lists_vault_references_in_the_readers_own_bodies(pool: PgPool) {
+    use super::data_health::{DataHealthRepo, PgDataHealthRepo};
+    use common::data_health::RuleId;
+
+    let broken = insert_raw_node(
+        &pool,
+        "alice",
+        "article",
+        "broken",
+        "[](vault:zoho-vault) and [x](vault:nowhere)",
+    )
+    .await;
+    let plain = insert_raw_node(&pool, "alice", "article", "plain", "Pw: ZOHO:\"Admin\"").await;
+    insert_raw_node(
+        &pool,
+        "alice",
+        "article",
+        "fine",
+        "[Admin](vault:zoho-vault)",
+    )
+    .await;
+    insert_raw_node(&pool, "alice", "article", "prose", "Zoho: we should talk").await;
+    let bobs = insert_raw_node(&pool, "bob", "article", "bob's", "zoho:\"Bob's\"").await;
+    raw_exec(
+        &pool,
+        "INSERT INTO permissions (node_id, subject_id, role, granted_by) \
+         VALUES ($1, 'alice', 'viewer', 'bob')",
+        &[bobs],
+    )
+    .await;
+
+    let report = health(&pool, "alice").await;
+    assert_eq!(
+        subjects(&report, RuleId::VaultReferenceMalformed),
+        vec![broken]
+    );
+    assert_eq!(
+        subjects(&report, RuleId::VaultReferenceConvertible),
+        vec![plain]
+    );
+    let words = &report[&RuleId::VaultReferenceMalformed].items[0].vault;
+    assert_eq!(
+        words,
+        &vec![
+            "has no secret name".to_string(),
+            "names a vault Trove doesn't know".to_string()
+        ]
+    );
+    assert_eq!(
+        report[&RuleId::VaultReferenceConvertible].items[0].vault,
+        vec!["ZOHO:\"Admin\"".to_string()]
+    );
+
+    let counts = PgDataHealthRepo::new(pool.clone())
+        .counts_all()
+        .await
+        .expect("counts");
+    let count = |rule| counts.iter().find(|c| c.rule == rule).map(|c| c.count);
+    assert_eq!(count(RuleId::VaultReferenceMalformed), Some(1));
+    assert_eq!(count(RuleId::VaultReferenceConvertible), Some(2));
+}

@@ -1531,6 +1531,8 @@ pub fn NodeEditor(node: Option<NodeId>) -> impl IntoView {
                             "Retry"
                         </button>
                     })}
+                    // A vault reference at the cursor (#417).
+                    <crate::components::vault_insert::VaultInsert value=body textarea=textarea_ref />
                     // Preview toggle button
                     <button
                         class=move || {

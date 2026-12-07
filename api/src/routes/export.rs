@@ -77,7 +77,10 @@ async fn export_all(
                 node.updated_at.strf("%Y-%m-%dT%H:%M:%SZ"),
             );
 
-            let body = node.body.as_deref().unwrap_or("");
+            // A vault reference is written as plain text, `Zoho Vault:
+            // "name"` (#417, decision 6): the owner's own convention, which
+            // converts back.
+            let body = common::vault::as_plain_text(node.body.as_deref().unwrap_or(""));
             let content = format!("{front_matter}{body}");
 
             // Sanitise slug for the filename (already URL-safe, but clamp length).

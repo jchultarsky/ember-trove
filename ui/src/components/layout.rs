@@ -325,6 +325,26 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
     };
     on_cleanup(move || handle.remove());
 
+    // ── Vault references (#417) ───────────────────────────────────────────
+    // One listener for every chip on every page: a click, or Enter or Space
+    // on a chip with the focus, copies the secret's name and opens its
+    // vault (`crate::vault::activate`, which acts only on a chip a render
+    // wrote).
+    {
+        let click = window_event_listener(ev::click, |ev: web_sys::MouseEvent| {
+            if ev.button() == 0 {
+                crate::vault::activate(&ev);
+            }
+        });
+        let key = window_event_listener(ev::keydown, |ev: web_sys::KeyboardEvent| {
+            crate::vault::activate_by_key(&ev);
+        });
+        on_cleanup(move || {
+            click.remove();
+            key.remove();
+        });
+    }
+
     // ── Anonymous usage counters (common::usage) ──────────────────────────
     // A page is counted by its route, never its path; counts go out once a
     // minute and when the page is hidden or left.

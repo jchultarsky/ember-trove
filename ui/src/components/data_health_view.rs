@@ -80,6 +80,36 @@ enum Fix {
     /// Merge the person with one they share an address with (S8c): the
     /// merge dialog, which shows what it does first.
     Merge,
+    /// Make a body's plain-text vault names real references (#417): an
+    /// ordinary save of the converted body, at the version just read.
+    ConvertVault,
+}
+
+/// Read the node, convert its plain-text vault names
+/// (`common::vault::convert`) and save the body at the version read: a
+/// change made meanwhile is a 412, said, and nothing is written over it.
+/// The save is the editor's own route, so the old text stays in Versions.
+async fn convert_vault_names(node: NodeId) -> Result<String, String> {
+    let current = api::fetch_node(node)
+        .await
+        .map_err(|e| format!("Couldn't read the node: {e}"))?;
+    let body = current.body.unwrap_or_default();
+    let converted = common::vault::convert(&body);
+    if converted == body {
+        return Ok("Nothing left to convert".to_string());
+    }
+    let req = UpdateNodeRequest {
+        title: None,
+        body: Some(converted),
+        metadata: None,
+        status: None,
+        project_status: None,
+        expected_updated_at: Some(current.updated_at),
+    };
+    api::update_node(node, &req)
+        .await
+        .map(|_| "Converted to vault references".to_string())
+        .map_err(|e| format!("Couldn't convert: {e}"))
 }
 
 /// The words on a state fix's button, and what its toast says.
@@ -130,6 +160,9 @@ fn fixes_for(rule: RuleId, v: &Violation) -> Vec<Fix> {
             vec![Fix::MoveToProject, Fix::DeleteTask]
         }
         RuleId::StatusOnNonProject => vec![Fix::ClearStatus],
+        RuleId::VaultReferenceConvertible if v.subject.kind == RefKind::Node => {
+            vec![Fix::ConvertVault]
+        }
         // What the label reads as, then what the project is (S6a). Either
         // is a declaration, which settles the item.
         RuleId::LabelReadsAsAnotherState => v.label_reading.as_ref().map_or_else(Vec::new, |r| {
@@ -543,6 +576,14 @@ fn rule_card(report: RuleReport, on_fixed: Callback<()>) -> impl IntoView {
                                     )}
                                 </span>
                             })}
+                            // What a vault-reference item found (#417): the
+                            // reasons, or the text that would be converted.
+                            {(!v.vault.is_empty()).then(|| view! {
+                                <span class="text-xs text-stone-500 dark:text-stone-400 break-all"
+                                    data-testid="vault-found">
+                                    {v.vault.join(" \u{00b7} ")}
+                                </span>
+                            })}
                             // What is still open under it (S6b).
                             {v.still_open.map(|s| view! {
                                 <span class="text-xs text-stone-500 dark:text-stone-400"
@@ -855,6 +896,25 @@ fn FixControl(
                 <button type="button" class=FIX_BUTTON disabled=move || busy.get() on:click=clear>
                     <span class="material-symbols-outlined" style="font-size: 14px;" aria-hidden="true">"close"</span>
                     "Clear status"
+                </button>
+            }
+            .into_any()
+        }
+        Fix::ConvertVault => {
+            let node = NodeId(item.subject.id);
+            let convert = move |_| {
+                if busy.get_untracked() {
+                    return;
+                }
+                busy.set(true);
+                wasm_bindgen_futures::spawn_local(async move {
+                    finish(convert_vault_names(node).await);
+                });
+            };
+            view! {
+                <button type="button" class=FIX_BUTTON disabled=move || busy.get() on:click=convert>
+                    <span class="material-symbols-outlined" style="font-size: 14px;" aria-hidden="true">"lock"</span>
+                    "Convert"
                 </button>
             }
             .into_any()
@@ -1408,6 +1468,16 @@ mod tests {
 
     /// S8c: two of the reader's people with one address can be merged
     /// from the report. A person with nobody named beside them can't.
+    #[test]
+    fn plain_vault_names_offer_a_conversion_and_broken_references_none() {
+        let node = Violation::new(Ref::node(Uuid::nil(), "n", false), vec![]);
+        assert_eq!(
+            fixes_for(RuleId::VaultReferenceConvertible, &node),
+            vec![Fix::ConvertVault]
+        );
+        assert!(fixes_for(RuleId::VaultReferenceMalformed, &node).is_empty());
+    }
+
     #[test]
     fn people_who_share_an_address_offer_a_merge() {
         let (ada, abe) = (Uuid::from_u128(1), Uuid::from_u128(2));

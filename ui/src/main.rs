@@ -15,6 +15,7 @@ mod recent;
 mod spark;
 mod templates;
 mod usage;
+mod vault;
 mod version;
 mod wikilink;
 
