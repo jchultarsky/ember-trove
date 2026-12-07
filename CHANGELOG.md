@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.60.0] - 2026-12-07
+
 ### Added
 
 - **Notifications** (#433): a bell in the sidebar (and the phone's top bar)
