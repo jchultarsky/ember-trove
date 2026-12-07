@@ -730,6 +730,14 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     inserts with `insertText` at the box's selection (UTF-16 offsets:
     `splice_utf16`), so Ctrl+Z takes it back. A value-like name
     (`looks_like_a_value`) needs a second press.
+  - **The registry is the reader's** (part B): `crate::vault::own()`, a
+    thread-local signal made by the app (`install`) and filled at sign-in
+    (`load`) and by the Vaults page (`set_own`). Renders read it
+    **tracked** (`with_vault_refs`), so a page drawn before it arrives is
+    drawn again; handlers use `own_untracked()`. Never build a
+    `Registry` from `PRESETS` alone in the page.
+  - The Vaults page (`vaults_view.rs`) checks `checked_vault` before
+    sending; a refusal is the API's sentence (`UiError::explained`).
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.

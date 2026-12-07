@@ -40,8 +40,13 @@ async fn export_all(
             .map_err(ApiError::from)?
     };
 
+    // The exporter's own vaults (#417, part B): a reference is written in
+    // the words of the registry of whoever exports, never the writer's.
+    let vaults = state.vaults.list(&claims.sub).await?;
+
     // Build ZIP in memory.
     let buf = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, ApiError> {
+        let registry = common::vault::Registry::new(&vaults);
         let cursor = std::io::Cursor::new(Vec::new());
         let mut zip = zip::ZipWriter::new(cursor);
         let options = zip::write::SimpleFileOptions::default()
@@ -80,7 +85,7 @@ async fn export_all(
             // A vault reference is written as plain text, `Zoho Vault:
             // "name"` (#417, decision 6): the owner's own convention, which
             // converts back.
-            let body = common::vault::as_plain_text(node.body.as_deref().unwrap_or(""));
+            let body = common::vault::as_plain_text(node.body.as_deref().unwrap_or(""), &registry);
             let content = format!("{front_matter}{body}");
 
             // Sanitise slug for the filename (already URL-safe, but clamp length).

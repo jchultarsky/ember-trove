@@ -240,6 +240,7 @@ async fn main() -> anyhow::Result<()> {
         webhooks: Arc::new(PgWebhookRepo::new(pool.clone())),
         editor_prefs: Arc::new(PgEditorPrefRepo::new(pool.clone())),
         recent: Arc::new(repo::recent::PgRecentRepo::new(pool.clone())),
+        vaults: Arc::new(repo::vault::PgVaultRepo::new(pool.clone())),
         usage: Arc::new(repo::usage::PgUsageRepo::new(pool.clone())),
         api_tokens: Arc::new(repo::api_token::PgApiTokenRepo::new(pool.clone())),
         object_store,

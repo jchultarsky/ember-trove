@@ -437,6 +437,8 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
         .into_iter()
         .map(|(owner_id, position)| common::backup::BackupVertexPosition { owner_id, position })
         .collect();
+    // Each account's own vaults (#417, part B): names and addresses only.
+    let vault_providers = repo::vault::list_all_on(&mut *conn).await?;
     // Activity (#208): the History record (ONTOLOGY §10).
     let activity = repo::activity::list_all_on(&mut *conn).await?;
     // Format 5 (#281): what a restore onto an empty database used to lose.
@@ -477,6 +479,7 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
         events: Some(events),
         event_people: Some(event_people),
         graph_vertex_positions: Some(graph_vertex_positions),
+        vault_providers: Some(vault_providers),
     })
 }
 
@@ -1582,6 +1585,7 @@ pub(crate) async fn restore_into(
     restore_companies(&mut *conn, data).await?;
     restore_company_links(&mut *conn, &links).await?;
     restore_company_accounts(&mut *conn, &accounts, data.company_accounts.is_some()).await?;
+    restore_vaults(&mut *conn, data).await?;
 
     // Kept places (S13), last: their people, companies and tasks are all
     // back by now. Each comes back only where its vertex is there and, for
@@ -1603,6 +1607,28 @@ pub(crate) async fn restore_into(
         .await
         .map_err(|e| ApiError::Internal(format!("unqueue restored files failed: {e}")))?;
 
+    Ok(())
+}
+
+/// Replaces the accounts' own vaults (#417, part B; format 23) when the
+/// archive carries them. An older archive has `None`, and the live ones
+/// stay: nothing a restore replaces holds a vault.
+///
+/// SECURITY: only what `common::vault::restorable` lets through comes back
+/// (an address the page must not open, or a slug that would take over a
+/// preset's words, is left out), and the error never carries the
+/// driver's detail, which can quote an address.
+async fn restore_vaults(conn: &mut sqlx::PgConnection, data: &BackupData) -> Result<(), ApiError> {
+    let Some(vaults) = &data.vault_providers else {
+        return Ok(());
+    };
+    sqlx::query("DELETE FROM vault_providers")
+        .execute(&mut *conn)
+        .await
+        .map_err(|_| ApiError::Internal("delete vaults failed".into()))?;
+    for record in common::vault::restorable(vaults) {
+        repo::vault::insert_restored_on(&mut *conn, &record).await?;
+    }
     Ok(())
 }
 

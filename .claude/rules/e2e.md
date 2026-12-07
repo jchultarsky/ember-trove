@@ -460,6 +460,10 @@ CI job is too slow a feedback loop for selector work.
   `context.route`) and the toast, not what was copied. Data health's
   cards are `data-health-vault_reference_convertible` /
   `…_malformed`, the found text `vault-found`. Fixtures hold `e2e vt`.
+  The Vaults page is `vaults-page`; rows `vault-row` (`data-vault-slug`)
+  with `vault-name`, `vault-slug`, `vault-url`; the form `vault-form`
+  (textboxes "Name", "Web address (optional)"). Vaults belong to the
+  identity: wipe them through `/api/vaults` before and after.
 
 ## Writing new specs
 

@@ -19,12 +19,68 @@
 //!
 //! A chip that falls into a writer's attribute leaks nothing: everything in
 //! it is in the text already. So, unlike a mention, it is not checked.
+//!
+//! **The registry is the reader's** (part B of #417): the presets and the
+//! reader's own vaults ([`own`]), read once when they sign in. A render
+//! reads them tracked, so a page drawn before they arrive is drawn again
+//! with their names; a click reads them as they are then.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 
+use common::vault::{Registry, UserVault};
+use leptos::prelude::*;
 use pulldown_cmark::{CowStr, Event, Tag, TagEnd};
 use uuid::Uuid;
+
+thread_local! {
+    /// The page's one copy of the reader's own vaults: made by the app
+    /// ([`install`]), filled by [`load`] and by the Vaults page.
+    static OWN: RefCell<Option<RwSignal<Vec<UserVault>>>> = const { RefCell::new(None) };
+}
+
+/// Makes the page's copy of the reader's vaults. Called once, by the app.
+pub fn install() {
+    OWN.with(|own| {
+        own.borrow_mut()
+            .get_or_insert_with(|| RwSignal::new(Vec::new()));
+    });
+}
+
+fn own_signal() -> Option<RwSignal<Vec<UserVault>>> {
+    OWN.with(|own| *own.borrow())
+}
+
+/// The reader's own vaults, read **tracked**: a view or a render that
+/// calls it runs again when they change. None before [`install`] (a test).
+pub fn own() -> Vec<UserVault> {
+    own_signal().and_then(|s| s.try_get()).unwrap_or_default()
+}
+
+/// [`own`], untracked: for an event handler.
+pub fn own_untracked() -> Vec<UserVault> {
+    own_signal()
+        .and_then(|s| s.try_get_untracked())
+        .unwrap_or_default()
+}
+
+/// Replaces the page's copy (the Vaults page, after a change).
+pub fn set_own(vaults: Vec<UserVault>) {
+    if let Some(s) = own_signal() {
+        s.try_set(vaults);
+    }
+}
+
+/// Reads the reader's vaults from the server. A failure keeps the presets
+/// alone: a chip of their own vault then says its slug and only copies.
+pub fn load() {
+    wasm_bindgen_futures::spawn_local(async {
+        if let Ok(vaults) = crate::api::list_vaults().await {
+            set_own(vaults);
+        }
+    });
+}
 
 /// One reference in a text, as `common::vault::references` reads it in the
 /// text **as written**, and where it is in the text the parser is given.
@@ -56,10 +112,10 @@ pub fn new_mark() -> String {
     format!("m-{}", Uuid::new_v4().simple())
 }
 
-/// The events one reference becomes.
-fn chip<'a>(token: &VaultToken, mark: &str) -> [Event<'a>; 7] {
-    let provider = common::vault::display_name(&token.slug).to_string();
-    let action = match common::vault::provider(&token.slug).and_then(|p| p.url) {
+/// The events one reference becomes, in the words of `registry`.
+fn chip<'a>(token: &VaultToken, mark: &str, registry: &Registry<'_>) -> [Event<'a>; 7] {
+    let provider = registry.display_name(&token.slug).to_string();
+    let action = match registry.provider(&token.slug).and_then(|p| p.url) {
         Some(_) => "copy the name and open the vault",
         None => "copy the name",
     };
@@ -90,6 +146,8 @@ pub fn with_vault_refs<'a>(
     if tokens.is_empty() {
         return events;
     }
+    let own = own();
+    let registry = Registry::new(&own);
     let tokens: HashMap<usize, &VaultToken> = tokens.iter().map(|t| (t.start, t)).collect();
     let mut out = Vec::with_capacity(events.len());
     let mut in_image = 0usize;
@@ -122,7 +180,11 @@ pub fn with_vault_refs<'a>(
                 break;
             }
         }
-        out.extend(chip(token, mark).into_iter().map(|e| (e, range.clone())));
+        out.extend(
+            chip(token, mark, &registry)
+                .into_iter()
+                .map(|e| (e, range.clone())),
+        );
     }
     out
 }
@@ -161,7 +223,9 @@ pub fn activate(ev: &web_sys::Event) -> bool {
         .flatten()
         .and_then(|n| n.text_content())
         .unwrap_or_default();
-    let provider = common::vault::provider(&slug);
+    let own = own_untracked();
+    let registry = Registry::new(&own);
+    let provider = registry.provider(&slug);
     let Some(window) = web_sys::window() else {
         return true;
     };
@@ -179,7 +243,7 @@ pub fn activate(ev: &web_sys::Event) -> bool {
             .open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer")
             .is_ok()
     });
-    let vault = common::vault::display_name(&slug).to_string();
+    let vault = registry.display_name(&slug).to_string();
     wasm_bindgen_futures::spawn_local(async move {
         use crate::components::toast::{ToastLevel, push_toast};
         let copied = match copied {

@@ -74,6 +74,7 @@ test('no page scrolls sideways at phone width', async ({ page, request }) => {
       '/templates',
       '/webhooks',
       '/data-health',
+      '/vaults',
     ]) {
       await page.goto(path);
       const main = page.locator('main');
