@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.59.2] - 2026-12-07
+
 ### Security
 
 - `xxhash-rust` 0.8.15 → 0.8.16 (GHSA-6g2r-675j-hx59, low), found once
