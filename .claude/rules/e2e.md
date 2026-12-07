@@ -381,6 +381,15 @@ CI job is too slow a feedback loop for selector work.
   `wipe` deletes people, then companies, then people again. Other
   specs' people carry lines too: scope a suggestion with
   `filter({ hasText: stamp })`.
+- **The bell** (#433, notifications.spec.ts): `notification-bell` (beside
+  the sidebar's search box; `notification-bell-collapsed` and
+  `notification-bell-mobile` are in the DOM too, so scope the count to one),
+  `notification-count`, `notification-panel` (a `dialog`), rows
+  `notification` with `data-tier` (`act`/`info`) and `data-read`, and
+  `no-notifications`. Other specs leave Data health findings and events
+  behind, so never assert the count's number or the list's length: scope
+  to a row with `filter({ hasText: stamp })`. Days come from `localISO`,
+  the browser's own. A row's dismiss button is "Dismiss <title>".
 - **Account numbers** (S10c, company_accounts.spec.ts): test ids
   `company-accounts`, `company-account-row`, `account-label`,
   `account-number`, `add-account-form`, `edit-account-form`,

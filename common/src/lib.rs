@@ -66,6 +66,7 @@ pub mod node;
 pub mod node_link;
 pub mod node_version;
 pub mod note;
+pub mod notification;
 pub mod ontology;
 pub mod permission;
 pub mod person;

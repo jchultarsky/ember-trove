@@ -987,7 +987,8 @@ impl TaskRepo for StubTaskRepo {
         _: Date,
         _: Date,
     ) -> Result<Vec<MyDayTask>, EmberTroveError> {
-        unimplemented!()
+        // No task is due (the notifications' route reads this).
+        Ok(vec![])
     }
     async fn reorder(&self, _: &[(TaskId, i32)], _: Option<&str>) -> Result<(), EmberTroveError> {
         unimplemented!()
@@ -1538,7 +1539,8 @@ impl BackupRepo for StubBackupRepo {
         unimplemented!()
     }
     async fn list_all(&self) -> Result<Vec<BackupJob>, EmberTroveError> {
-        unimplemented!()
+        // No backup yet: nothing is overdue (the notifications' route).
+        Ok(vec![])
     }
     async fn get(&self, _: Uuid) -> Result<BackupJob, EmberTroveError> {
         unimplemented!()
@@ -2886,6 +2888,72 @@ impl crate::repo::recent::RecentRepo for StubRecentRepo {
     }
 }
 
+/// What people did with their notifications (#433), in memory, per account.
+#[derive(Clone, Default)]
+struct StubNotificationRepo {
+    rows: Arc<std::sync::Mutex<Vec<(String, common::notification::Mark)>>>,
+}
+
+#[async_trait]
+impl crate::repo::notification::NotificationRepo for StubNotificationRepo {
+    async fn marks(
+        &self,
+        subject: &str,
+        keys: &[String],
+    ) -> Result<Vec<common::notification::Mark>, EmberTroveError> {
+        Ok(self
+            .rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(s, m)| s == subject && keys.contains(&m.key))
+            .map(|(_, m)| m.clone())
+            .collect())
+    }
+    async fn mark_read(&self, subject: &str, keys: &[String]) -> Result<(), EmberTroveError> {
+        for key in keys {
+            self.put(subject, key, false);
+        }
+        Ok(())
+    }
+    async fn dismiss(&self, subject: &str, key: &str) -> Result<(), EmberTroveError> {
+        self.put(subject, key, true);
+        Ok(())
+    }
+    async fn prune(&self, _: i64) -> Result<u64, EmberTroveError> {
+        Ok(0)
+    }
+}
+
+impl StubNotificationRepo {
+    fn put(&self, subject: &str, key: &str, dismissed: bool) {
+        let mut rows = self.rows.lock().unwrap();
+        match rows.iter_mut().find(|(s, m)| s == subject && m.key == key) {
+            Some((_, m)) => {
+                m.read = true;
+                m.dismissed |= dismissed;
+            }
+            None => rows.push((
+                subject.to_string(),
+                common::notification::Mark {
+                    key: key.to_string(),
+                    read: true,
+                    dismissed,
+                },
+            )),
+        }
+    }
+    fn keys_of(&self, subject: &str) -> Vec<String> {
+        self.rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(s, _)| s == subject)
+            .map(|(_, m)| m.key.clone())
+            .collect()
+    }
+}
+
 /// The account's vaults (#417, part B), in memory, with the rules of the
 /// real repo (`checked_vault`), so a route test sees whose vaults were
 /// read and written.
@@ -3030,6 +3098,7 @@ fn test_state() -> AppState {
         editor_prefs: Arc::new(StubEditorPrefRepo),
         recent: Arc::new(StubRecentRepo::default()),
         vaults: Arc::new(StubVaultRepo::default()),
+        notifications: Arc::new(StubNotificationRepo::default()),
         usage: Arc::new(StubUsageRepo::default()),
         api_tokens: Arc::new(StubTokenRepo::default()),
         accounts: Arc::new(StubAccountRepo::default()),
@@ -13995,6 +14064,135 @@ async fn no_token_reaches_the_vaults() {
         ("DELETE", format!("/vaults/{id}")),
     ] {
         let (status, answer) = token_call(&repo, method, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");
+        assert!(answer.contains("no token may call it"), "{answer}");
+    }
+}
+
+// ── In-app notifications (#433) ──────────────────────────────────────────────
+
+fn private_event(owner: &str, on: Date) -> common::event::Event {
+    common::event::Event {
+        id: common::id::EventId(Uuid::new_v4()),
+        owner_id: owner.to_string(),
+        node_id: None,
+        title: format!("Dentist of {owner}"),
+        on_day: on,
+        at_time: None,
+        label: None,
+        body: None,
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
+    }
+}
+
+fn notifications_app(
+    who: common::auth::AuthClaims,
+    events: &Arc<StubEventRepo>,
+    marks: &StubNotificationRepo,
+) -> Router {
+    let mut state = test_state();
+    state.events = events.clone();
+    state.notifications = Arc::new(marks.clone());
+    Router::new()
+        .nest("/notifications", crate::routes::notifications::router())
+        .layer(axum::Extension(who))
+        .with_state(state)
+}
+
+/// The list is the caller's own, for their day: another account's event is
+/// not in it, an admin included. A write marks only what is listed now, so
+/// a key made up is never stored; read items stay, dismissed ones go.
+#[tokio::test]
+async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
+    let today = Timestamp::now().date();
+    let events = Arc::new(StubEventRepo::default());
+    let mine = private_event("test-sub", today);
+    events.rows.lock().unwrap().extend([
+        mine.clone(),
+        private_event("someone-else", today),
+        private_event("test-sub", today.next_day().unwrap()),
+    ]);
+    let marks = StubNotificationRepo::default();
+    let app = notifications_app(fake_claims(), &events, &marks);
+    let key = format!("event:{}:{today}", mine.id);
+
+    let (status, body) =
+        vault_call(&app, "GET", &format!("/notifications?today={today}"), "").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let list: common::notification::NotificationList = serde_json::from_str(&body).unwrap();
+    let keys: Vec<&str> = list.items.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, vec![key.as_str()]);
+    assert_eq!(list.unread, 1);
+    assert_eq!(list.items[0].link, "/events");
+
+    // A made-up key and a real one: only the real one is marked.
+    let read = serde_json::json!({ "today": today, "keys": [key, "event:made-up:2026-12-07"] });
+    let (status, body) = vault_call(&app, "POST", "/notifications/read", &read.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let list: common::notification::NotificationList = serde_json::from_str(&body).unwrap();
+    assert!(list.items[0].read);
+    assert_eq!(list.unread, 0);
+    assert_eq!(marks.keys_of("test-sub"), vec![key.clone()]);
+
+    let made_up = serde_json::json!({ "today": today, "key": "event:made-up:2026-12-07" });
+    let (status, _) =
+        vault_call(&app, "POST", "/notifications/dismiss", &made_up.to_string()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(marks.keys_of("test-sub"), vec![key.clone()]);
+    let dismiss = serde_json::json!({ "today": today, "key": key });
+    let (status, _) =
+        vault_call(&app, "POST", "/notifications/dismiss", &dismiss.to_string()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = vault_call(&app, "GET", &format!("/notifications?today={today}"), "").await;
+    let list: common::notification::NotificationList = serde_json::from_str(&body).unwrap();
+    assert!(list.items.is_empty());
+    assert_eq!(list.unread, 0);
+
+    // An admin of another account is told nothing of test-sub's day, and
+    // their marks are their own.
+    let admin = common::auth::AuthClaims {
+        sub: "admin-sub".to_string(),
+        ..admin_claims()
+    };
+    let as_admin = notifications_app(admin, &events, &marks);
+    let (status, body) = vault_call(
+        &as_admin,
+        "GET",
+        &format!("/notifications?today={today}"),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let list: common::notification::NotificationList = serde_json::from_str(&body).unwrap();
+    assert!(list.items.is_empty(), "{body}");
+    assert!(
+        events
+            .asked_for
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|s| s == "test-sub" || s == "admin-sub")
+    );
+
+    // A day that can't be anyone's today is refused.
+    let far = today + common::when::Duration::days(3);
+    let (status, _) = vault_call(&app, "GET", &format!("/notifications?today={far}"), "").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn no_token_reaches_the_notifications() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    let every: Vec<Scope> = Scope::ALL.to_vec();
+    repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, &every);
+    for (method, uri) in [
+        ("GET", "/notifications?today=2026-12-07"),
+        ("POST", "/notifications/read"),
+        ("POST", "/notifications/dismiss"),
+    ] {
+        let (status, answer) = token_call(&repo, method, uri, TOKEN_A).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");
         assert!(answer.contains("no token may call it"), "{answer}");
     }

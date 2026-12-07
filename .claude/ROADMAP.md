@@ -44,6 +44,10 @@ Keep it current as part of each change (see `POLICY.md` §10).
   (`vault_providers`, migration 073; `/vaults` page and API; backup format
   23; purged with the account). Every reader's own registry decides chips,
   clicks, conversion, "unknown" and the export.
+- **Notifications** (#433): the bell. Worked out on read for the
+  browser's day (no sweep: Trove stores no time zone); only marks are
+  stored (`notification_marks`, migration 074, 30 days, purged, not backed
+  up). Deferred: notifications about other people's actions, email/push.
 - **Idea, not approved: be ready when a quiet customer project returns**
   (brainstorm of 2026-12-06): prep → call → debrief → park. Owner: "not
   yet, no rush". Build nothing of it until asked.

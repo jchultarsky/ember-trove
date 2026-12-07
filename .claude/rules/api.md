@@ -221,6 +221,33 @@ cargo check && cargo clippy -- -D warnings
 - Tests that need a pair call `people_who_share` (it uses the restore's
   setting); the migration test follows the 053 pattern.
 
+## Notifications (#433)
+
+- **Worked out on read, never by a sweep.** `GET /notifications?today=`
+  takes the browser's day (`plausible_today`: within a day of UTC, else
+  422) and builds the list from reads that exist already
+  (`routes/notifications.rs::current`): the Calendar's tasks
+  (`list_by_due_range`, reader-bound) and events (`EventRepo::list`), the
+  owner's birthdays, tokens and Data health, and, for an admin, the newest
+  automatic backup. Trove stores no time zone: a job on the server can't
+  know anyone's "today". Don't add one without an owner decision.
+- **The rules are `common::notification`**: which items exist
+  (`task_due`, `event`, …), their key, tier, words and link, the order
+  and the unread count (`assemble`). A new kind adds a constructor there
+  and a line in `current`; its key holds ids and a day, never words.
+- **SECURITY: the caller's own, no admin bypass.** Every read passes
+  `&claims.sub` (tasks also `subject_scope` for the node title's
+  visibility only). A new source must already hold its reader's rule of
+  sight: the bell must never show what the source's own page would not.
+- **Only marks are stored** (`notification_marks`, migration 074): read
+  and dismissed per `(subject, key)`. A write recomputes the list and
+  marks only keys on it (`markable`), so no row holds a key the caller
+  made up; a dismiss of anything else is the same 204. Marks are pruned
+  after `MARK_KEPT_DAYS` by the daily loop, purged with the account
+  (SETTINGS), and never backed up (screen state, like Recent).
+- No token reaches `/notifications` (not in `api_token::ROUTES`).
+- Nothing about a notification goes to a log with its words.
+
 ## Vault references (#417; ONTOLOGY §5.1)
 
 - `[name](vault:slug)` in any Markdown text. `common::vault` is the one

@@ -5774,6 +5774,17 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
         .await
         .unwrap();
     }
+    // And has dismissed a notification (#433).
+    for owner in [PURGE_A, PURGE_B] {
+        sqlx::query(
+            "INSERT INTO notification_marks (subject_id, key, read_at, dismissed_at) \
+             VALUES ($1, 'data_health:2026-12-07', now(), now())",
+        )
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
 
     let preview = repo.deletion_preview(PURGE_A).await.unwrap();
     let removed = repo.purge(PURGE_A, Some("ann@example.com")).await.unwrap();
@@ -5798,9 +5809,9 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
         // handed over, and B's on A's node goes with the node, uncounted.
         events: 2,
         files: 1,
-        // The six settings tables, A's two Focus entries, A's API token
-        // and A's vault.
-        settings: 10,
+        // The six settings tables, A's two Focus entries, A's API token,
+        // A's vault and A's notification mark.
+        settings: 11,
     };
     assert_eq!(removed, expected);
     assert_eq!(preview, expected, "the preview predicts the purge");
@@ -24087,4 +24098,72 @@ async fn a_backup_carries_the_vaults_and_a_restore_replaces_them(pool: PgPool) {
         .expect("restore");
     tx.commit().await.expect("commit");
     assert_eq!(repo.list("alice").await.unwrap(), vec![kept]);
+}
+
+/// #433: a person's marks are their own; reading twice keeps the first
+/// time, a dismissal also reads, and the daily prune takes old marks only.
+#[sqlx::test(migrations = "../migrations")]
+async fn notification_marks_are_their_owners_and_old_ones_are_pruned(pool: PgPool) {
+    use super::notification::{NotificationRepo, PgNotificationRepo};
+    let repo = PgNotificationRepo::new(pool.clone());
+    let a = "task:one:2026-12-07".to_string();
+    let b = "event:two:2026-12-07".to_string();
+    let both = vec![a.clone(), b.clone()];
+
+    repo.mark_read("ann", std::slice::from_ref(&a))
+        .await
+        .unwrap();
+    let first: (Timestamp,) =
+        sqlx::query_as("SELECT read_at FROM notification_marks WHERE subject_id = 'ann'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    repo.mark_read("ann", &both).await.unwrap();
+    let again: (Timestamp,) = sqlx::query_as(
+        "SELECT read_at FROM notification_marks WHERE subject_id = 'ann' AND key = $1",
+    )
+    .bind(&a)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(first.0, again.0, "a second read keeps the first time");
+    repo.dismiss("ann", &b).await.unwrap();
+
+    let mut marks = repo.marks("ann", &both).await.unwrap();
+    marks.sort_by(|x, y| x.key.cmp(&y.key));
+    assert_eq!(
+        marks,
+        vec![
+            common::notification::Mark {
+                key: b.clone(),
+                read: true,
+                dismissed: true
+            },
+            common::notification::Mark {
+                key: a.clone(),
+                read: true,
+                dismissed: false
+            },
+        ]
+    );
+    // Another account sees none of them.
+    assert!(repo.marks("bob", &both).await.unwrap().is_empty());
+    repo.dismiss("bob", &a).await.unwrap();
+    assert_eq!(repo.marks("ann", &both).await.unwrap().len(), 2);
+
+    sqlx::query("UPDATE notification_marks SET created_at = now() - interval '31 days' WHERE subject_id = 'ann' AND key = $1")
+        .bind(&a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(repo.prune(30).await.unwrap(), 1);
+    let left: Vec<String> = repo
+        .marks("ann", &both)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| m.key)
+        .collect();
+    assert_eq!(left, vec![b]);
+    assert_eq!(repo.marks("bob", &both).await.unwrap().len(), 1);
 }

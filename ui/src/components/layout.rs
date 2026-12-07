@@ -84,6 +84,7 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
     // then, so the old list is theirs.
     {
         let recent = expect_context::<crate::recent::RecentList>();
+        let notifications = expect_context::<crate::components::notifications::Notifications>();
         let loaded = StoredValue::new(false);
         Effect::new(move |_| {
             if matches!(auth_state.get(), AuthStatus::Authenticated(_)) && !loaded.get_value() {
@@ -91,6 +92,22 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                 crate::recent::load(recent);
                 // #417, part B: the reader's own vaults, for chips.
                 crate::vault::load();
+                // #433: the bell's list, then again every few minutes.
+                notifications.load();
+            }
+        });
+        let every = gloo_timers::callback::Interval::new(
+            crate::components::notifications::REREAD_EVERY_MS,
+            move || {
+                if loaded.try_get_value().unwrap_or(false) {
+                    notifications.load();
+                }
+            },
+        );
+        let every = StoredValue::new_local(Some(every));
+        on_cleanup(move || {
+            if let Some(i) = every.try_update_value(Option::take).flatten() {
+                i.cancel();
             }
         });
     }
@@ -428,6 +445,8 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                             "Ember Trove"
                         </span>
                     </div>
+                    <div class="flex items-center gap-1">
+                    <crate::components::notifications::NotificationBell align_right=true test_id="notification-bell-mobile" />
                     <button
                         on:click=move |_| mobile_open.update(|o| *o = !*o)
                         class="p-2 rounded-lg text-stone-500 hover:bg-stone-100
@@ -438,6 +457,7 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                             {move || if mobile_open.get() { "close" } else { "menu" }}
                         </span>
                     </button>
+                    </div>
                 </header>
 
                 // ── Mobile backdrop ────────────────────────────────────────────────────
@@ -611,7 +631,7 @@ fn SidebarHeader(collapsed: SidebarCollapsed) -> impl IntoView {
     // doesn't render the button (no crash).
     let help_toggle: Option<ShowHelp> = use_context();
     view! {
-        <div class="flex items-center border-b border-stone-200 dark:border-stone-800 px-3 py-4 gap-2">
+        <div class="flex flex-wrap items-center border-b border-stone-200 dark:border-stone-800 px-3 py-4 gap-2">
             <div class="flex-shrink-0 w-8 h-8">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" class="w-full h-full">
                     <defs>
@@ -672,6 +692,11 @@ fn SidebarHeader(collapsed: SidebarCollapsed) -> impl IntoView {
                     })}
                     <DarkModeToggle />
                 </div>
+            </div>
+            // A collapsed sidebar hides the title, and with it the bell
+            // beside the search box: this one stands in for it (#433).
+            <div class:hidden=move || !collapsed.get()>
+                <crate::components::notifications::NotificationBell test_id="notification-bell-collapsed" />
             </div>
         </div>
     }
