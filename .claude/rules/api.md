@@ -245,8 +245,38 @@ cargo check && cargo clippy -- -D warnings
 - Convert is the page's ordinary `PUT /nodes/{id}` with
   `expected_updated_at` (412 on a change meanwhile; the old body stays in
   Versions). There is no conversion route.
-- Providers are presets (`PRESETS`) until the user-defined slice; a slug
-  no provider has is copy-only and listed as malformed.
+- **The registry is the reader's** (part B): `common::vault::Registry`,
+  the presets and the reader's own vaults. Every function that reads a
+  provider takes one (`malformed`, `legacy`, `convert`, `as_plain_text`):
+  Data health reads each body against **its owner's** vaults
+  (`vault_reports(bodies, registry_of)`; the admin's counts group by
+  `owner_id`), the export against the exporter's. Never the writer's: a
+  slug in a shared text resolves per reader, or is copy-only.
+- **An account's own vaults** (`vault_providers`, migration 073;
+  `repo/vault.rs`, `routes/vaults.rs`):
+  - **SECURITY: owner only, no admin bypass, no token route.** `VaultRepo`
+    takes the owner as `&str`; the routes pass `&claims.sub`. Another
+    account's id is the same 404 as a missing one.
+  - The rules are `common::vault::checked_vault`, run **in the repo**
+    after `pg_advisory_xact_lock(hashtext('ember.vaults.' || owner))`,
+    against the account's vaults read under it: two saves at once can't
+    give two vaults one word
+    (`a_vault_is_its_owners_and_two_saves_cannot_share_a_word`).
+  - A vault's words are its name (ASCII lower case) and its slug; none may
+    be a preset's slug or alias or another vault's word, so `words()`
+    never gives one word two providers.
+  - The slug is `slug_for(name)` at creation and never changes (texts
+    hold it). `PUT` changes the name and the address, and requires
+    `expected_updated_at` (412).
+  - The address is `https` only, no user info, `{name}` never in the host;
+    `VaultInput`'s `Debug` shows nothing and the repo drops the driver's
+    message: never log an address.
+  - `ILIKE` patterns of a vault's words go through `escape_like` (a name
+    may hold `_` or `%`).
+  - Backup format 23: `vault_providers: Option<Vec<VaultRecord>>`, read
+    by `repo::vault::list_all_on` in the snapshot. `Some` replaces them
+    with what `vault::restorable` lets through; `None` leaves the live
+    ones. Purge: `SETTINGS`.
 
 ## Mentions of people in text (S9, #360; ONTOLOGY §7.3, §14)
 

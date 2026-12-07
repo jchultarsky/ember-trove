@@ -82,6 +82,8 @@ pub struct AppState {
     pub editor_prefs: Arc<dyn EditorPrefRepo>,
     /// The Recent list (#422): owner-only, no token access.
     pub recent: Arc<dyn crate::repo::recent::RecentRepo>,
+    /// The account's own vaults (#417, part B): owner-only, no token access.
+    pub vaults: Arc<dyn crate::repo::vault::VaultRepo>,
     /// Anonymous usage counters (`common::usage`): no account in any row.
     pub usage: Arc<dyn crate::repo::usage::UsageRepo>,
     /// Personal API tokens (#412): hashes only, owner-scoped.

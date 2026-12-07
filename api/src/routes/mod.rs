@@ -29,6 +29,7 @@ pub mod tags;
 pub mod tasks;
 pub mod templates;
 pub mod usage;
+pub mod vaults;
 pub mod webhooks;
 
 use axum::http::{Method, StatusCode, header};
@@ -201,6 +202,7 @@ pub fn build_router(state: AppState) -> anyhow::Result<Router> {
         .nest("/tokens", api_tokens::router())
         .nest("/editor-prefs", editor_prefs::router())
         .nest("/recent", recent::router())
+        .nest("/vaults", vaults::router())
         .nest("/data-health", data_health::router())
         // Inner layer: runs after `require_auth` has put the claims in place.
         .layer(middleware::from_fn_with_state(

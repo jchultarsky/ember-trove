@@ -74,5 +74,6 @@ pub mod toast;
 pub mod update_banner;
 pub mod usage_view;
 pub mod vault_insert;
+pub mod vaults_view;
 pub mod version_panel;
 pub mod webhooks_view;

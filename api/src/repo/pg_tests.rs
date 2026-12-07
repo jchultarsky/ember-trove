@@ -5763,6 +5763,18 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
     repo.record_demotion(PURGE_A).await.unwrap();
     repo.record_demotion(PURGE_B).await.unwrap();
 
+    // Each has a vault of their own (#417, part B).
+    for owner in [PURGE_A, PURGE_B] {
+        sqlx::query(
+            "INSERT INTO vault_providers (id, owner_id, slug, name) VALUES ($1, $2, 'mine', 'Mine')",
+        )
+        .bind(uuid::Uuid::new_v4())
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
     let preview = repo.deletion_preview(PURGE_A).await.unwrap();
     let removed = repo.purge(PURGE_A, Some("ann@example.com")).await.unwrap();
     assert_eq!(
@@ -5786,8 +5798,9 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
         // handed over, and B's on A's node goes with the node, uncounted.
         events: 2,
         files: 1,
-        // The six settings tables, A's two Focus entries and A's API token.
-        settings: 9,
+        // The six settings tables, A's two Focus entries, A's API token
+        // and A's vault.
+        settings: 10,
     };
     assert_eq!(removed, expected);
     assert_eq!(preview, expected, "the preview predicts the purge");
@@ -23904,4 +23917,174 @@ async fn data_health_lists_vault_references_in_the_readers_own_bodies(pool: PgPo
     let count = |rule| counts.iter().find(|c| c.rule == rule).map(|c| c.count);
     assert_eq!(count(RuleId::VaultReferenceMalformed), Some(1));
     assert_eq!(count(RuleId::VaultReferenceConvertible), Some(2));
+}
+
+// ── An account's own vaults (#417, part B) ───────────────────────────────────
+
+fn vault_input(name: &str, url: Option<&str>) -> common::vault::VaultInput {
+    common::vault::VaultInput {
+        name: name.to_string(),
+        url: url.map(str::to_string),
+        expected_updated_at: None,
+    }
+}
+
+/// A vault is its owner's alone, its rules are checked against the
+/// account's vaults under the account's lock (two saves at once can't give
+/// two vaults one word), and a save lands only at the version it read.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_vault_is_its_owners_and_two_saves_cannot_share_a_word(pool: PgPool) {
+    use super::vault::{PgVaultRepo, VaultRepo};
+    let repo = PgVaultRepo::new(pool.clone());
+    let mine = repo
+        .create(
+            "alice",
+            &vault_input("My Vault", Some("https://vault.example/?q={name}")),
+        )
+        .await
+        .expect("alice's");
+    assert_eq!(mine.slug, "my-vault");
+    // Another account may have one of that name; alice may not twice.
+    repo.create("bob", &vault_input("My Vault", None))
+        .await
+        .expect("bob's own");
+    assert!(matches!(
+        repo.create("alice", &vault_input("my vault", None)).await,
+        Err(EmberTroveError::Validation(_))
+    ));
+
+    // Two at once, with one word between them: one lands.
+    let at_once = |name: &'static str| {
+        let repo = PgVaultRepo::new(pool.clone());
+        tokio::spawn(async move { repo.create("alice", &vault_input(name, None)).await })
+    };
+    let (a, b) = (at_once("Work"), at_once("work"));
+    let landed = [a.await.unwrap(), b.await.unwrap()]
+        .iter()
+        .filter(|r| r.is_ok())
+        .count();
+    assert_eq!(landed, 1);
+    assert_eq!(repo.list("alice").await.unwrap().len(), 2);
+
+    // Bob reaches none of alice's.
+    let renamed = common::vault::VaultInput {
+        expected_updated_at: Some(mine.updated_at),
+        ..vault_input("Renamed", None)
+    };
+    assert!(matches!(
+        repo.update("bob", mine.id, &renamed).await,
+        Err(EmberTroveError::NotFound(_))
+    ));
+    assert!(matches!(
+        repo.delete("bob", mine.id).await,
+        Err(EmberTroveError::NotFound(_))
+    ));
+
+    // A save at an older version writes nothing; at its own it lands, and
+    // the slug stays.
+    let stale = common::vault::VaultInput {
+        expected_updated_at: Some(Timestamp::UNIX_EPOCH),
+        ..vault_input("Stale", None)
+    };
+    assert!(matches!(
+        repo.update("alice", mine.id, &stale).await,
+        Err(EmberTroveError::PreconditionFailed(_))
+    ));
+    let saved = repo
+        .update("alice", mine.id, &renamed)
+        .await
+        .expect("saved");
+    assert_eq!(
+        (saved.name.as_str(), saved.slug.as_str()),
+        ("Renamed", "my-vault")
+    );
+    assert_eq!(saved.url, None);
+    assert!(saved.updated_at > mine.updated_at);
+    assert!(matches!(
+        repo.update("alice", mine.id, &renamed).await,
+        Err(EmberTroveError::PreconditionFailed(_))
+    ));
+
+    repo.delete("alice", mine.id).await.expect("deleted");
+    assert_eq!(repo.list("bob").await.unwrap().len(), 1);
+}
+
+/// Data health reads each body against its owner's registry: alice's own
+/// vault is known to her and her words for it convert; the same text of
+/// bob's names a vault he doesn't have.
+#[sqlx::test(migrations = "../migrations")]
+async fn data_health_reads_a_body_against_its_owners_own_vaults(pool: PgPool) {
+    use super::data_health::{DataHealthRepo, PgDataHealthRepo};
+    use super::vault::{PgVaultRepo, VaultRepo};
+    use common::data_health::RuleId;
+    PgVaultRepo::new(pool.clone())
+        .create("alice", &vault_input("Home_Safe", None))
+        .await
+        .expect("vault");
+    let text = "[Router](vault:home-safe) and home_safe:\"Wifi\"";
+    let alices = insert_raw_node(&pool, "alice", "article", "a", text).await;
+    insert_raw_node(&pool, "bob", "article", "b", text).await;
+    // `_` is no wildcard: this one holds none of alice's words.
+    insert_raw_node(&pool, "alice", "article", "c", "homeXsafe:\"x\"").await;
+
+    let report = health(&pool, "alice").await;
+    assert!(subjects(&report, RuleId::VaultReferenceMalformed).is_empty());
+    assert_eq!(
+        subjects(&report, RuleId::VaultReferenceConvertible),
+        vec![alices]
+    );
+    let counts = PgDataHealthRepo::new(pool.clone())
+        .counts_all()
+        .await
+        .expect("counts");
+    let count = |rule| counts.iter().find(|c| c.rule == rule).map(|c| c.count);
+    assert_eq!(count(RuleId::VaultReferenceMalformed), Some(1));
+    assert_eq!(count(RuleId::VaultReferenceConvertible), Some(1));
+}
+
+/// Format 23: a backup carries every account's vaults; a restore of it
+/// replaces them with what `restorable` lets through, and an older
+/// archive leaves the live ones alone.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_backup_carries_the_vaults_and_a_restore_replaces_them(pool: PgPool) {
+    use super::vault::{PgVaultRepo, VaultRepo};
+    let repo = PgVaultRepo::new(pool.clone());
+    let kept = repo
+        .create("alice", &vault_input("Kept", Some("https://vault.example")))
+        .await
+        .expect("kept");
+    let mut tx = crate::backup::begin_snapshot(&pool).await.expect("begin");
+    let mut data = crate::backup::read_snapshot(&mut tx).await.expect("read");
+    drop(tx);
+    let archived = data.vault_providers.clone().expect("format 23");
+    assert_eq!(archived.len(), 1);
+    assert_eq!(archived[0].owner_id, "alice");
+    assert_eq!(archived[0].vault, kept);
+
+    // Made after the backup: the restore takes it away. A hand-edited
+    // vault with an address the page must not open never lands.
+    repo.create("alice", &vault_input("Later", None))
+        .await
+        .expect("later");
+    let mut edited = archived[0].clone();
+    edited.vault.id = uuid::Uuid::new_v4();
+    edited.vault.slug = "evil".into();
+    edited.vault.name = "Evil".into();
+    edited.vault.url = Some("javascript:alert(1)".into());
+    data.vault_providers = Some(vec![archived[0].clone(), edited]);
+    let mut tx = pool.begin().await.expect("tx");
+    crate::backup::restore_into(&mut tx, &data)
+        .await
+        .expect("restore");
+    tx.commit().await.expect("commit");
+    assert_eq!(repo.list("alice").await.unwrap(), vec![kept.clone()]);
+
+    // An archive from before format 23 holds none: the live ones stay.
+    data.vault_providers = None;
+    let mut tx = pool.begin().await.expect("tx");
+    crate::backup::restore_into(&mut tx, &data)
+        .await
+        .expect("restore");
+    tx.commit().await.expect("commit");
+    assert_eq!(repo.list("alice").await.unwrap(), vec![kept]);
 }

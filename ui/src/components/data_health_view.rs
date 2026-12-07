@@ -94,7 +94,10 @@ async fn convert_vault_names(node: NodeId) -> Result<String, String> {
         .await
         .map_err(|e| format!("Couldn't read the node: {e}"))?;
     let body = current.body.unwrap_or_default();
-    let converted = common::vault::convert(&body);
+    // The reader's own registry: the body is theirs (Data health lists
+    // only the reader's own), and the server listed it by the same words.
+    let own = crate::vault::own_untracked();
+    let converted = common::vault::convert(&body, &common::vault::Registry::new(&own));
     if converted == body {
         return Ok("Nothing left to convert".to_string());
     }

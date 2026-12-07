@@ -6,6 +6,28 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Your own vaults** (#417, part B). A **Vaults** page (sidebar, `/vaults`)
+  adds a vault Trove doesn't have built in: a name and, optionally, the
+  `https` address a click on a reference opens (`{name}` becomes the
+  secret's name). Its slug is made from the name once (`My Vault` →
+  `vault:my-vault`) and never changes, so a rename keeps every reference
+  working. Your vaults are offered in the insert dialog after the presets,
+  their names and slugs convert in Data health like `zoho:"…"`, and the
+  export writes their names. API: `GET`/`POST /api/vaults`,
+  `PUT`/`DELETE /api/vaults/{id}` (migration 073, backup format 23).
+
+### Security
+
+- A vault is its owner's alone: no admin bypass and no API-token route, and
+  another account's id is the same 404 as a missing one. Every reader's
+  chips use **their own** registry, so a shared text can't send anyone's
+  click somewhere they didn't choose. An address must be `https`, with no
+  user name or password, and is never logged; a restore lands only vaults
+  that pass the same rules. Deleting a vault leaves the texts alone; its
+  references show in Data health as naming an unknown vault.
+
 ## [3.58.0] - 2026-12-06
 
 ### Added

@@ -131,6 +131,7 @@ pub fn Sidebar(
             <SidebarLink icon="label"        label="Tags"      on_click=nav!("/tags")      collapsed=collapsed />
             <SidebarLink icon="content_copy" label="Templates" on_click=nav!("/templates") collapsed=collapsed />
             <SidebarLink icon="webhook"      label="Webhooks"  on_click=nav!("/webhooks")  collapsed=collapsed />
+            <SidebarLink icon=crate::components::vaults_view::VAULTS_ICON label="Vaults" on_click=nav!("/vaults") collapsed=collapsed />
             <SidebarLink icon="checklist"    label="Data health" on_click=nav!("/data-health") collapsed=collapsed />
             // ── Section 4: Admin (only visible to admins) ─────────────────────
             {move || {

@@ -9,7 +9,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::components::icon_button::IconButton;
-use common::vault::{PRESETS, looks_like_a_value, reference_token};
+use common::vault::{PRESETS, Registry, looks_like_a_value, reference_token};
 
 /// `text` with the UTF-16 range `from..to` (a text box's selection)
 /// replaced by `insert`. Offsets past the end are the end.
@@ -150,11 +150,28 @@ pub fn VaultInsert(
                             on:change=move |ev| slug.set(event_target_value(&ev))
                             prop:value=move || slug.get()
                         >
-                            {PRESETS.iter().map(|p| view! {
-                                <option value=p.slug>{p.name}</option>
-                            }).collect_view()}
+                            // The reader's registry: the presets, then their
+                            // own vaults (part B), as the page has them now.
+                            {move || {
+                                let own = crate::vault::own();
+                                Registry::new(&own)
+                                    .all()
+                                    .map(|p| (p.slug.to_string(), p.name.to_string()))
+                                    .collect::<Vec<_>>()
+                                    .into_iter()
+                                    .map(|(value, name)| {
+                                        let chosen = value.clone();
+                                        view! {
+                                            <option value=value selected=move || chosen == slug.get()>{name}</option>
+                                        }
+                                    })
+                                    .collect_view()
+                            }}
                         </select>
                     </label>
+                    <a href="/vaults" class="block text-xs text-stone-500 dark:text-stone-400 hover:text-ember underline">
+                        "Your vaults\u{2026}"
+                    </a>
                     <label class="block">
                         <span class="block text-xs font-medium text-stone-600 dark:text-stone-300">"Secret's name"</span>
                         <input

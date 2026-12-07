@@ -2886,6 +2886,92 @@ impl crate::repo::recent::RecentRepo for StubRecentRepo {
     }
 }
 
+/// The account's vaults (#417, part B), in memory, with the rules of the
+/// real repo (`checked_vault`), so a route test sees whose vaults were
+/// read and written.
+#[derive(Clone, Default)]
+struct StubVaultRepo {
+    rows: Arc<std::sync::Mutex<Vec<(String, common::vault::UserVault)>>>,
+}
+
+impl StubVaultRepo {
+    fn own(&self, owner: &str) -> Vec<common::vault::UserVault> {
+        self.rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(o, _)| o == owner)
+            .map(|(_, v)| v.clone())
+            .collect()
+    }
+}
+
+#[async_trait]
+impl crate::repo::vault::VaultRepo for StubVaultRepo {
+    async fn list(&self, owner: &str) -> Result<Vec<common::vault::UserVault>, EmberTroveError> {
+        Ok(self.own(owner))
+    }
+    async fn create(
+        &self,
+        owner: &str,
+        input: &common::vault::VaultInput,
+    ) -> Result<common::vault::UserVault, EmberTroveError> {
+        let checked = common::vault::checked_vault(input, &self.own(owner), None)
+            .map_err(|e| EmberTroveError::Validation(e.to_string()))?;
+        let now = Timestamp::now();
+        let vault = common::vault::UserVault {
+            id: Uuid::new_v4(),
+            slug: checked.slug,
+            name: checked.name,
+            url: checked.url,
+            created_at: now,
+            updated_at: now,
+        };
+        self.rows
+            .lock()
+            .unwrap()
+            .push((owner.to_string(), vault.clone()));
+        Ok(vault)
+    }
+    async fn update(
+        &self,
+        owner: &str,
+        id: Uuid,
+        input: &common::vault::VaultInput,
+    ) -> Result<common::vault::UserVault, EmberTroveError> {
+        let Some(expected) = input.expected_updated_at else {
+            return Err(EmberTroveError::Validation("version".into()));
+        };
+        let own = self.own(owner);
+        let Some(stored) = own.iter().find(|v| v.id == id) else {
+            return Err(EmberTroveError::NotFound("vault not found".into()));
+        };
+        if stored.updated_at != expected {
+            return Err(EmberTroveError::PreconditionFailed("changed".into()));
+        }
+        let checked = common::vault::checked_vault(input, &own, Some(id))
+            .map_err(|e| EmberTroveError::Validation(e.to_string()))?;
+        let mut rows = self.rows.lock().unwrap();
+        let row = rows
+            .iter_mut()
+            .find(|(o, v)| o == owner && v.id == id)
+            .unwrap();
+        row.1.name = checked.name;
+        row.1.url = checked.url;
+        row.1.updated_at = Timestamp::now();
+        Ok(row.1.clone())
+    }
+    async fn delete(&self, owner: &str, id: Uuid) -> Result<(), EmberTroveError> {
+        let mut rows = self.rows.lock().unwrap();
+        let before = rows.len();
+        rows.retain(|(o, v)| !(o == owner && v.id == id));
+        if rows.len() == before {
+            return Err(EmberTroveError::NotFound("vault not found".into()));
+        }
+        Ok(())
+    }
+}
+
 struct StubPkceRepo;
 #[async_trait]
 impl PkceRepo for StubPkceRepo {
@@ -2943,6 +3029,7 @@ fn test_state() -> AppState {
         webhooks: Arc::new(StubWebhookRepo),
         editor_prefs: Arc::new(StubEditorPrefRepo),
         recent: Arc::new(StubRecentRepo::default()),
+        vaults: Arc::new(StubVaultRepo::default()),
         usage: Arc::new(StubUsageRepo::default()),
         api_tokens: Arc::new(StubTokenRepo::default()),
         accounts: Arc::new(StubAccountRepo::default()),
@@ -13731,6 +13818,142 @@ async fn no_token_reaches_the_recent_list() {
         ("GET", "/recent".to_string()),
         ("PUT", format!("/recent/{node}")),
         ("POST", "/recent/seed".to_string()),
+    ] {
+        let (status, answer) = token_call(&repo, method, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");
+        assert!(answer.contains("no token may call it"), "{answer}");
+    }
+}
+
+// ── The account's own vaults (#417, part B) ──────────────────────────────────
+
+fn vaults_app(who: common::auth::AuthClaims, repo: &StubVaultRepo) -> Router {
+    let mut state = test_state();
+    state.vaults = Arc::new(repo.clone());
+    Router::new()
+        .nest("/vaults", crate::routes::vaults::router())
+        .layer(axum::Extension(who))
+        .with_state(state)
+}
+
+async fn vault_call(app: &Router, method: &str, uri: &str, body: &str) -> (StatusCode, String) {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// A vault is its owner's alone: an admin lists, changes and deletes only
+/// their own, and another account's id answers like a missing one. A save
+/// carries its version, and the rules refuse in words that name no value.
+#[tokio::test]
+async fn a_vault_is_its_owners_alone_and_saved_at_its_version() {
+    let repo = StubVaultRepo::default();
+    let mine = vaults_app(fake_claims(), &repo);
+    let body = serde_json::json!({
+        "name": "My Vault",
+        "url": "https://vault.example/find?q={name}",
+    })
+    .to_string();
+    let (status, answer) = vault_call(&mine, "POST", "/vaults", &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    let made: common::vault::UserVault = serde_json::from_str(&answer).unwrap();
+    assert_eq!(made.slug, "my-vault");
+
+    // The rules: a preset's word, a plain-http address.
+    for refused in [
+        serde_json::json!({ "name": "Zoho" }),
+        serde_json::json!({ "name": "Other", "url": "http://vault.example" }),
+    ] {
+        let (status, answer) = vault_call(&mine, "POST", "/vaults", &refused.to_string()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert!(!answer.contains("vault.example"), "{answer}");
+    }
+
+    // An admin is shown nobody's but their own, and reaches no other.
+    let admin = vaults_app(
+        common::auth::AuthClaims {
+            sub: "the-admin".to_string(),
+            ..admin_claims()
+        },
+        &repo,
+    );
+    let (status, answer) = vault_call(&admin, "GET", "/vaults", "").await;
+    assert_eq!((status, answer.as_str()), (StatusCode::OK, "[]"));
+    let id = made.id;
+    let rename = |at: Option<common::when::Timestamp>| {
+        serde_json::json!({ "name": "Renamed", "expected_updated_at": at }).to_string()
+    };
+    let missing = Uuid::new_v4();
+    for app in [&admin, &mine] {
+        let target = if std::ptr::eq(app, &admin) {
+            id
+        } else {
+            missing
+        };
+        let (put, put_answer) = vault_call(
+            app,
+            "PUT",
+            &format!("/vaults/{target}"),
+            &rename(Some(made.updated_at)),
+        )
+        .await;
+        let (del, del_answer) = vault_call(app, "DELETE", &format!("/vaults/{target}"), "").await;
+        assert_eq!(put, StatusCode::NOT_FOUND);
+        assert_eq!(del, StatusCode::NOT_FOUND);
+        // The same words for someone else's and for a missing one.
+        assert!(!put_answer.contains(&id.to_string()), "{put_answer}");
+        assert!(!del_answer.contains(&id.to_string()), "{del_answer}");
+    }
+
+    // A save without its version, or at an older one, writes nothing.
+    let (status, _) = vault_call(&mine, "PUT", &format!("/vaults/{id}"), &rename(None)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let older = common::when::Timestamp::UNIX_EPOCH;
+    let (status, _) =
+        vault_call(&mine, "PUT", &format!("/vaults/{id}"), &rename(Some(older))).await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    let (status, answer) = vault_call(
+        &mine,
+        "PUT",
+        &format!("/vaults/{id}"),
+        &rename(Some(made.updated_at)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let renamed: common::vault::UserVault = serde_json::from_str(&answer).unwrap();
+    assert_eq!(
+        (renamed.name.as_str(), renamed.slug.as_str()),
+        ("Renamed", "my-vault")
+    );
+    assert_eq!(renamed.url, None);
+
+    let (status, _) = vault_call(&mine, "DELETE", &format!("/vaults/{id}"), "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(repo.own("test-sub").is_empty());
+}
+
+/// No token reads or changes an account's vaults, whatever it holds.
+#[tokio::test]
+async fn no_token_reaches_the_vaults() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    let every: Vec<Scope> = Scope::ALL.to_vec();
+    repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, &every);
+    let id = Uuid::new_v4();
+    for (method, uri) in [
+        ("GET", "/vaults".to_string()),
+        ("POST", "/vaults".to_string()),
+        ("PUT", format!("/vaults/{id}")),
+        ("DELETE", format!("/vaults/{id}")),
     ] {
         let (status, answer) = token_call(&repo, method, &uri, TOKEN_A).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");

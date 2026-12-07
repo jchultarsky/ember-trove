@@ -93,10 +93,15 @@ impl DataHealthRepo for PgDataHealthRepo {
             ),
             shared_emails(&mut tx, owner).await?,
         ];
-        let bodies = bodies_with_vault_words(&mut tx, Some(owner)).await?;
+        // The reader's own registry (#417, part B): their vaults decide
+        // which words convert and which references are unknown.
+        let vaults = super::vault::list_on(&mut tx, owner).await?;
+        let registry = common::vault::Registry::new(&vaults);
+        let bodies =
+            bodies_with_vault_words(&mut tx, Some(owner), &vault_patterns(&registry)).await?;
         tx.commit().await.map_err(db)?;
         // The scan is CPU: done after the snapshot is let go.
-        reports.extend(vault_reports(bodies));
+        reports.extend(vault_reports(bodies, |_| registry));
 
         // Built in `RuleId::ALL` order.
         debug_assert!(reports.iter().zip(RuleId::ALL).all(|(r, id)| r.rule == *id));
@@ -997,13 +1002,37 @@ async fn all_counts(conn: &mut PgConnection) -> Result<Vec<RuleCount>, EmberTrov
         },
     ];
     // Counts only: no title, id or text leaves (§14).
+    // Each account's bodies are read against its own registry.
+    let mut vaults: std::collections::HashMap<String, Vec<common::vault::UserVault>> =
+        std::collections::HashMap::new();
+    for record in super::vault::list_all_on(conn).await? {
+        vaults
+            .entry(record.owner_id)
+            .or_default()
+            .push(record.vault);
+    }
+    let mut patterns = vault_patterns(&common::vault::Registry::PRESETS_ONLY);
+    for own in vaults.values() {
+        for pattern in vault_patterns(&common::vault::Registry::new(own)) {
+            if !patterns.contains(&pattern) {
+                patterns.push(pattern);
+            }
+        }
+    }
+    let bodies = bodies_with_vault_words(conn, None, &patterns).await?;
     counts.extend(
-        vault_reports(bodies_with_vault_words(conn, None).await?)
-            .into_iter()
-            .map(|r| RuleCount {
-                rule: r.rule,
-                count: r.count,
-            }),
+        vault_reports(bodies, |owner| {
+            vaults
+                .get(owner)
+                .map_or(common::vault::Registry::PRESETS_ONLY, |own| {
+                    common::vault::Registry::new(own)
+                })
+        })
+        .into_iter()
+        .map(|r| RuleCount {
+            rule: r.rule,
+            count: r.count,
+        }),
     );
     debug_assert!(counts.iter().zip(RuleId::ALL).all(|(c, id)| c.rule == *id));
     Ok(counts)
@@ -1025,6 +1054,7 @@ async fn loop_count(conn: &mut PgConnection, edge_type: &str) -> Result<u64, Emb
 #[derive(FromRow)]
 struct BodyRow {
     id: Uuid,
+    owner_id: String,
     title: String,
     archived: bool,
     body: String,
@@ -1032,12 +1062,17 @@ struct BodyRow {
 
 /// What a body must contain, as `ILIKE` patterns, to hold a vault
 /// reference or a plain-text one: built from the scanner's own words
-/// (`common::vault`), so the query never finds less than the scanner. Fixed
-/// words, bound as one array: no text of anyone's goes into the SQL.
-fn vault_patterns() -> Vec<String> {
+/// (`common::vault::Registry::words`, the reader's), so the query never
+/// finds less than the scanner. Bound as one array, each word escaped
+/// (`escape_like`: a vault's name may hold `_` or `%`): no text of
+/// anyone's goes into the SQL.
+fn vault_patterns(registry: &common::vault::Registry<'_>) -> Vec<String> {
     let mut patterns = vec!["%](vault:%".to_string()];
-    for provider in common::vault::PRESETS {
-        patterns.extend(provider.aliases.iter().map(|alias| format!("%{alias}%")));
+    for (word, _) in registry.words() {
+        let pattern = format!("%{}%", super::escape_like(&word));
+        if !patterns.contains(&pattern) {
+            patterns.push(pattern);
+        }
     }
     patterns
 }
@@ -1048,33 +1083,33 @@ fn vault_patterns() -> Vec<String> {
 async fn bodies_with_vault_words(
     conn: &mut PgConnection,
     owner: Option<&str>,
+    patterns: &[String],
 ) -> Result<Vec<BodyRow>, EmberTroveError> {
-    let patterns = vault_patterns();
     let rows = match owner {
         Some(owner) => {
             sqlx::query_as(
                 r#"
-                SELECT id, title, status = 'archived' AS archived, body
+                SELECT id, owner_id, title, status = 'archived' AS archived, body
                 FROM nodes
                 WHERE owner_id = $1 AND body ILIKE ANY($2::text[])
                 ORDER BY title, id
                 "#,
             )
             .bind(owner)
-            .bind(&patterns)
+            .bind(patterns)
             .fetch_all(&mut *conn)
             .await
         }
         None => {
             sqlx::query_as(
                 r#"
-                SELECT id, title, status = 'archived' AS archived, body
+                SELECT id, owner_id, title, status = 'archived' AS archived, body
                 FROM nodes
                 WHERE body ILIKE ANY($1::text[])
                 ORDER BY id
                 "#,
             )
-            .bind(&patterns)
+            .bind(patterns)
             .fetch_all(&mut *conn)
             .await
         }
@@ -1082,18 +1117,23 @@ async fn bodies_with_vault_words(
     rows.map_err(db)
 }
 
-/// The two vault rules over `bodies`, in `RuleId::ALL` order. The reading is
+/// The two vault rules over `bodies`, in `RuleId::ALL` order, each body
+/// read against its owner's registry (`registry_of`). The reading is
 /// `common::vault`'s, in Rust: the SQL only narrows the rows.
-fn vault_reports(bodies: Vec<BodyRow>) -> [RuleReport; 2] {
+fn vault_reports<'r>(
+    bodies: Vec<BodyRow>,
+    registry_of: impl Fn(&str) -> common::vault::Registry<'r>,
+) -> [RuleReport; 2] {
     let mut malformed = Vec::new();
     let mut convertible = Vec::new();
     for row in bodies {
+        let registry = registry_of(&row.owner_id);
         let subject = || Ref::node(row.id, row.title.clone(), row.archived);
-        let why = common::vault::malformed_words(&row.body);
+        let why = common::vault::malformed_words(&row.body, &registry);
         if !why.is_empty() {
             malformed.push(Violation::new(subject(), vec![]).with_vault(why));
         }
-        let found = common::vault::legacy_found(&row.body);
+        let found = common::vault::legacy_found(&row.body, &registry);
         if !found.is_empty() {
             convertible.push(Violation::new(subject(), vec![]).with_vault(found));
         }
@@ -1110,33 +1150,73 @@ mod vault_tests {
 
     #[test]
     fn every_word_the_scanners_read_narrows_the_query() {
-        let patterns = vault_patterns();
-        assert!(patterns.contains(&"%](vault:%".to_string()));
+        use common::vault::{Registry, UserVault};
+        let presets = vault_patterns(&Registry::PRESETS_ONLY);
+        assert!(presets.contains(&"%](vault:%".to_string()));
         for provider in common::vault::PRESETS {
             for alias in provider.aliases {
-                assert!(patterns.contains(&format!("%{alias}%")), "{alias}");
-                // `_` and `%` would be wildcards.
-                assert!(!alias.contains(['_', '%']), "{alias}");
+                assert!(presets.contains(&format!("%{alias}%")), "{alias}");
             }
         }
+        // A vault of the reader's own: its name and slug, with the
+        // wildcards of `ILIKE` taken literally.
+        let own = [UserVault {
+            id: Uuid::nil(),
+            slug: "my-vault-1".to_string(),
+            name: "My_Vault 1%".to_string(),
+            url: None,
+            created_at: common::when::Timestamp::UNIX_EPOCH,
+            updated_at: common::when::Timestamp::UNIX_EPOCH,
+        }];
+        let mine = vault_patterns(&Registry::new(&own));
+        assert!(mine.contains(&"%my\\_vault 1\\%%".to_string()), "{mine:?}");
+        assert!(mine.contains(&"%my-vault-1%".to_string()), "{mine:?}");
     }
 
     #[test]
     fn a_body_is_listed_under_each_rule_it_breaks() {
-        let row = |body: &str| BodyRow {
+        let row = |owner: &str, body: &str| BodyRow {
             id: Uuid::nil(),
+            owner_id: owner.to_string(),
             title: "t".to_string(),
             archived: false,
             body: body.to_string(),
         };
-        let [bad, plain] = vault_reports(vec![
-            row("[](vault:zoho-vault) and zoho:\"Admin\""),
-            row("[Admin](vault:zoho-vault)"),
-            row("nothing here but Zoho: we should talk"),
-        ]);
-        assert_eq!(bad.count, 1);
+        let own = [common::vault::UserVault {
+            id: Uuid::nil(),
+            slug: "mine".to_string(),
+            name: "Mine".to_string(),
+            url: None,
+            created_at: common::when::Timestamp::UNIX_EPOCH,
+            updated_at: common::when::Timestamp::UNIX_EPOCH,
+        }];
+        let registry_of = |owner: &str| {
+            if owner == "alice" {
+                common::vault::Registry::new(&own)
+            } else {
+                common::vault::Registry::PRESETS_ONLY
+            }
+        };
+        let [bad, plain] = vault_reports(
+            vec![
+                row("bob", "[](vault:zoho-vault) and zoho:\"Admin\""),
+                row("bob", "[Admin](vault:zoho-vault)"),
+                row("bob", "nothing here but Zoho: we should talk"),
+                // Alice's own vault: known to her, and her words convert.
+                row("alice", "[A](vault:mine) mine:\"B\""),
+                // Bob has no such vault.
+                row("bob", "[A](vault:mine) mine:\"B\""),
+            ],
+            registry_of,
+        );
+        assert_eq!(bad.count, 2);
         assert_eq!(bad.items[0].vault, vec!["has no secret name".to_string()]);
-        assert_eq!(plain.count, 1);
+        assert_eq!(
+            bad.items[1].vault,
+            vec!["names a vault Trove doesn't know".to_string()]
+        );
+        assert_eq!(plain.count, 2);
         assert_eq!(plain.items[0].vault, vec!["zoho:\"Admin\"".to_string()]);
+        assert_eq!(plain.items[1].vault, vec!["mine:\"B\"".to_string()]);
     }
 }

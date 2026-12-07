@@ -89,6 +89,8 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
             if matches!(auth_state.get(), AuthStatus::Authenticated(_)) && !loaded.get_value() {
                 loaded.set_value(true);
                 crate::recent::load(recent);
+                // #417, part B: the reader's own vaults, for chips.
+                crate::vault::load();
             }
         });
     }
@@ -524,6 +526,7 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                         <Route path=path!("/events")         view=crate::components::events::EventsView />
                         <Route path=path!("/templates")      view=TemplatesView />
                         <Route path=path!("/data-health")    view=DataHealthView />
+                        <Route path=path!("/vaults")         view=crate::components::vaults_view::VaultsView />
                                 <Route path=path!("/webhooks")       view=WebhooksView />
                         // No admin index page: `/admin` opens Users (#246).
                         <Route path=path!("/admin")             view=|| view! { <GoTo path="/admin/users" /> } />
@@ -716,6 +719,8 @@ fn section_title(path: &str) -> &'static str {
         "Data health"
     } else if path.starts_with("/webhooks") {
         "Webhooks"
+    } else if path.starts_with("/vaults") {
+        "Vaults"
     } else if path.starts_with("/admin") {
         "Admin"
     } else {
