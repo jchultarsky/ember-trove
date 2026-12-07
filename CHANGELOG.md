@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.59.0] - 2026-12-07
+
 ### Added
 
 - **Your own vaults** (#417, part B). A **Vaults** page (sidebar, `/vaults`)

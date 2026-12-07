@@ -40,7 +40,7 @@ Keep it current as part of each change (see `POLICY.md` §10).
   chip with no address (the reader's registry decides where a click goes),
   presets only, insert form, export as `Vault: "name"`, Data health
   (malformed + convert). No migration.
-- **Vault references, part B** (#417; unreleased): an account's own vaults
+- **Vault references, part B** (#417; shipped in 3.59.0): an account's own vaults
   (`vault_providers`, migration 073; `/vaults` page and API; backup format
   23; purged with the account). Every reader's own registry decides chips,
   clicks, conversion, "unknown" and the export.
