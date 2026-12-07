@@ -1628,7 +1628,13 @@ async fn export_node(
                 node.created_at.strf("%Y-%m-%dT%H:%M:%SZ"),
                 node.updated_at.strf("%Y-%m-%dT%H:%M:%SZ"),
             );
-            let md = format!("{}{}", front_matter, node.body.as_deref().unwrap_or(""));
+            // A vault reference is written as plain text, `Zoho Vault:
+            // "name"`, in the words of the downloader's own registry, as
+            // the full export does (#417). The JSON keeps the stored form.
+            let vaults = state.vaults.list(&claims.sub).await?;
+            let registry = common::vault::Registry::new(&vaults);
+            let body = common::vault::as_plain_text(node.body.as_deref().unwrap_or(""), &registry);
+            let md = format!("{front_matter}{body}");
             let name = export_filename(&node.slug, node.updated_at, "md");
             (md, "text/markdown; charset=utf-8", name)
         }

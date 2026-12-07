@@ -4036,6 +4036,45 @@ async fn export_scopes_to_owned_nodes_for_non_admin() {
     );
 }
 
+/// The node page's download (#417): its Markdown writes a vault reference
+/// as plain text, as the full export does. Its JSON is the node as stored,
+/// like a backup.
+#[tokio::test]
+async fn a_nodes_markdown_download_writes_a_vault_reference_as_text() {
+    let id = az_node(AZ_MY_ARTICLE);
+    let get = |format: &'static str| {
+        claims_app("/nodes", crate::routes::nodes::router()).oneshot(
+            Request::get(format!("/nodes/{id}/export?format={format}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let resp = get("markdown").await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let text = String::from_utf8(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(
+        text.ends_with("body text, pw: Zoho Vault: \"Example Admin\""),
+        "{text}"
+    );
+
+    let resp = get("json").await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        json["body"],
+        "body text, pw: [Example Admin](vault:zoho-vault)"
+    );
+}
+
 #[tokio::test]
 async fn export_includes_all_nodes_for_admin() {
     let app = Router::new()
