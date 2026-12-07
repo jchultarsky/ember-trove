@@ -33,6 +33,9 @@ Keep it current as part of each change (see `POLICY.md` §10).
   35 nodes lacked their owner's grant; a restore now adds them too.
 - **Errors are JSON everywhere** (v3.56.0 shipped 2026-12-06; #412): extractor and
   rate-limiter refusals say why as `{"error": …}`; README names a task's fields. No migration.
+- **Recent is the account's** (v3.57.0 shipped 2026-12-06; #422): `recent_nodes`
+  (migration 072), the same list on every device with current titles; the
+  browser's old list is seeded once. Owner only, no token, not backed up.
 - **Idea, not approved: be ready when a quiet customer project returns**
   (brainstorm of 2026-12-06): prep → call → debrief → park. Owner: "not
   yet, no rush". Build nothing of it until asked.

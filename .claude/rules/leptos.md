@@ -230,6 +230,14 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
 - **Words**: History is what occurred about a node; **Versions** is its
   saved texts ("it stays in Versions"); **Activity** is the audit trail.
   Don't call body versions "history" on screen.
+- **Recent is the account's** (#422; `crate::recent`). One
+  `RecentList` context (app.rs), read by the sidebar and the palette;
+  nothing reads `localStorage` for it any more. `Layout` loads it once
+  the person is known, seeding the old browser list first (then
+  removing the key). The node page calls `recent::record`, which sends
+  one request per node and title however often the page renders, and
+  `forget_visit` on unmount. Each answer replaces the list. Every read
+  is secondary: a failure keeps what is shown and says nothing.
 - **Focus is the viewer's own** (#282). `FocusToggle` / `FocusMenuItem`
   (`project_focus.rs`) take `state: RwSignal<Option<bool>>` and render
   nothing while it is `None`: a control that guessed "not in Focus" would

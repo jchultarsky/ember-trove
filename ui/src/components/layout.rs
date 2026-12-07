@@ -79,6 +79,19 @@ pub type SidebarCollapsed = Signal<bool>;
 
 #[component]
 pub fn Layout(auth_state: AuthState) -> impl IntoView {
+    // #422: read the Recent list (seeding it once from this browser's old
+    // list) when the person is known: `note_signed_in_subject` has run by
+    // then, so the old list is theirs.
+    {
+        let recent = expect_context::<crate::recent::RecentList>();
+        let loaded = StoredValue::new(false);
+        Effect::new(move |_| {
+            if matches!(auth_state.get(), AuthStatus::Authenticated(_)) && !loaded.get_value() {
+                loaded.set_value(true);
+                crate::recent::load(recent);
+            }
+        });
+    }
     // User-controlled collapse preference (only mutated by the desktop toggle).
     let collapsed_state: RwSignal<bool> = RwSignal::new(false);
     // Tracks whether the viewport is at the mobile breakpoint (`< md`, 768px).

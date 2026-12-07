@@ -239,6 +239,7 @@ async fn main() -> anyhow::Result<()> {
         node_links: Arc::new(PgNodeLinkRepo::new(pool.clone())),
         webhooks: Arc::new(PgWebhookRepo::new(pool.clone())),
         editor_prefs: Arc::new(PgEditorPrefRepo::new(pool.clone())),
+        recent: Arc::new(repo::recent::PgRecentRepo::new(pool.clone())),
         usage: Arc::new(repo::usage::PgUsageRepo::new(pool.clone())),
         api_tokens: Arc::new(repo::api_token::PgApiTokenRepo::new(pool.clone())),
         object_store,

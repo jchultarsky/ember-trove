@@ -1,5 +1,5 @@
 use leptos::prelude::*;
-use leptos_router::hooks::{use_location, use_navigate};
+use leptos_router::hooks::use_navigate;
 
 use crate::{
     auth::{AuthState, AuthStatus},
@@ -255,13 +255,12 @@ pub fn Sidebar(
 
 #[component]
 fn RecentSection(collapsed: SidebarCollapsed, on_nav: Callback<()>) -> impl IntoView {
-    // Re-read on every location change so new visits appear immediately.
-    let location = use_location();
+    // The account's list (#422), kept by the page and updated by each visit.
+    let recent = expect_context::<crate::recent::RecentList>().0;
     let navigate = StoredValue::new(use_navigate());
 
     move || {
-        let _path = location.pathname.get(); // reactive dependency
-        let entries = crate::recent::read_recent();
+        let entries = recent.get();
 
         if entries.is_empty() {
             return None;
@@ -271,7 +270,7 @@ fn RecentSection(collapsed: SidebarCollapsed, on_nav: Callback<()>) -> impl Into
 
         Some(
             view! {
-                <div>
+                <div data-testid="recent-section">
                     {(!is_collapsed).then(|| view! {
                         <p class="px-3 mb-1 text-[10px] font-semibold uppercase tracking-widest
                                    text-stone-400 dark:text-stone-500 select-none">

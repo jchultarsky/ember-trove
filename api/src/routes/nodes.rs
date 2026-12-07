@@ -545,6 +545,15 @@ pub(crate) async fn node_created(
         meta["via_token"] = json!(true);
     }
     log_activity(state, node.id, claims, action, meta).await;
+    // Creating a node puts it on its creator's Recent list (#422). A failure
+    // costs the list an entry, never the creation.
+    if let Err(e) = state
+        .recent
+        .record(&claims.sub, node.id, subject_scope(claims))
+        .await
+    {
+        tracing::warn!(node = %node.id, error = %e, "recent list not updated");
+    }
     dispatch(
         state.webhooks.clone(),
         EVENT_NODE_CREATED,
