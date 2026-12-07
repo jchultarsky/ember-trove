@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- `xxhash-rust` 0.8.15 → 0.8.16 (GHSA-6g2r-675j-hx59, low), found once
+  Dependabot alerts were turned on. Reached only through Leptos's `server_fn`
+  (xxh64), not the affected xxh3 custom-secret API.
+
 ## [3.59.1] - 2026-12-07
 
 ### Fixed
