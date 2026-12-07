@@ -6,6 +6,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The node page's Markdown download now writes a vault reference as plain
+  text (`Zoho Vault: "name"`), in the words of your own vaults, as the full
+  export does. It wrote the stored `[name](vault:slug)` form. The JSON
+  download keeps the stored form (#417).
+
 ## [3.59.0] - 2026-12-07
 
 ### Added
