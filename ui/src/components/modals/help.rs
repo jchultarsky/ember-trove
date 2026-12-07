@@ -333,8 +333,9 @@ const CONCEPTS: &[Concept] = &[
     },
     Concept {
         title: "Recent + Search",
-        body: "Recent (sidebar bottom) is your last 10 visited nodes, kept in \
-               localStorage. Search is the Cmd-K palette: top 5 recent on a blank \
+        body: "Recent (sidebar bottom) is the last 10 nodes you opened or \
+               created, kept for your account, so every device shows the same \
+               list. Search is the Cmd-K palette: top 5 recent on a blank \
                query, then live-debounced search results, then a \"Create node \
                titled '<query>'\" inline action. The full-page /search route still \
                exists for advanced filtering (tag AND/OR, date range, etc).",

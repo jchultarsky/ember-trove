@@ -80,6 +80,8 @@ pub struct AppState {
     pub node_links: Arc<dyn NodeLinkRepo>,
     pub webhooks: Arc<dyn WebhookRepo>,
     pub editor_prefs: Arc<dyn EditorPrefRepo>,
+    /// The Recent list (#422): owner-only, no token access.
+    pub recent: Arc<dyn crate::repo::recent::RecentRepo>,
     /// Anonymous usage counters (`common::usage`): no account in any row.
     pub usage: Arc<dyn crate::repo::usage::UsageRepo>,
     /// Personal API tokens (#412): hashes only, owner-scoped.

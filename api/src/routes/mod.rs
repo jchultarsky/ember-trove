@@ -22,6 +22,7 @@ pub mod notes;
 pub mod people;
 pub mod permissions;
 pub mod project_focus;
+pub mod recent;
 pub mod search;
 pub mod search_presets;
 pub mod tags;
@@ -199,6 +200,7 @@ pub fn build_router(state: AppState) -> anyhow::Result<Router> {
         .nest("/usage", usage::router())
         .nest("/tokens", api_tokens::router())
         .nest("/editor-prefs", editor_prefs::router())
+        .nest("/recent", recent::router())
         .nest("/data-health", data_health::router())
         // Inner layer: runs after `require_auth` has put the claims in place.
         .layer(middleware::from_fn_with_state(

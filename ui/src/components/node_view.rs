@@ -30,6 +30,8 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
     // Bumped when this page changes tasks other than through the task
     // list (a cascade cancels them), and read by the "still open" notice.
     let task_refresh = expect_context::<crate::app::TaskRefresh>().0;
+    let recent_list = expect_context::<crate::recent::RecentList>();
+    on_cleanup(crate::recent::forget_visit);
 
     let node = LocalResource::new(move || {
         let id = id;
@@ -169,12 +171,9 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                                 AuthStatus::Authenticated(ref user) if user.sub == n.owner_id
                             );
 
-                            // Record this node visit in the localStorage recent list.
-                            crate::recent::push_recent(
-                                n.id.0,
-                                n.title.clone(),
-                                &node_type,
-                            );
+                            // Record this visit on the account's Recent list
+                            // (#422): once per node, however often this renders.
+                            crate::recent::record(recent_list, n.id.0, &n.title);
 
                             // Get navigate values for each inner closure that needs it.
                             let nav_wikilink = navigate.get_value();

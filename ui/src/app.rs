@@ -81,6 +81,8 @@ pub fn App() -> impl IntoView {
     // S8b: details typed for a new person, on their way to the dialog of
     // the person who already has the address.
     provide_context(crate::draft::PersonHandOff(RwSignal::new(None)));
+    // #422: the Recent list, read from the server once signed in (Layout).
+    provide_context(crate::recent::RecentList::new());
 
     // Persist theme in localStorage; with no stored preference, follow the
     // OS (`prefers-color-scheme`) — matches the static loading screen, which

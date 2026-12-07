@@ -77,6 +77,7 @@ pub mod plan;
 pub mod project_focus;
 pub mod project_state;
 pub mod project_status;
+pub mod recent;
 pub mod save_watch;
 pub mod search;
 pub mod session_retry;

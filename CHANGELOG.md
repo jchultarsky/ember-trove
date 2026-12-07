@@ -6,6 +6,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Recent is kept for your account, not the browser (#422).** The
+  sidebar's Recent list and the palette's top five are the nodes you last
+  opened or created, on every device you sign in on, each with its title
+  as it is now. A node you can no longer open drops off. New routes:
+  `GET /api/recent`, `PUT /api/recent/{node_id}` (after the node's view
+  check), `POST /api/recent/seed`. The first start of 3.57 sends this
+  browser's old list once (nodes you can't open are skipped, and the old
+  entries go behind anything already on the account's list), then removes
+  it from the browser.
+
+### Security
+
+- The list is the caller's own, with no admin bypass for whose it is, and
+  answers only nodes the caller may open now. No API token may read or
+  write it. It is not in a backup or the export; it goes with the account
+  when it is purged (and is counted in the deletion preview).
+
 ## [3.56.0] - 2026-12-06
 
 ### Fixed

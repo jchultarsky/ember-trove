@@ -2831,6 +2831,60 @@ impl crate::repo::editor_pref::EditorPrefRepo for StubEditorPrefRepo {
     }
 }
 
+/// One recorded call: (what, subject, scope, nodes).
+type RecentCall = (String, String, Option<String>, Vec<NodeId>);
+
+/// Records every call as (what, subject, scope, nodes), so a test can
+/// check whose list was read or written and how far it saw.
+#[derive(Clone, Default)]
+struct StubRecentRepo {
+    calls: Arc<std::sync::Mutex<Vec<RecentCall>>>,
+}
+
+impl StubRecentRepo {
+    fn calls(&self) -> Vec<RecentCall> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn note(&self, what: &str, subject: &str, scope: Option<&str>, nodes: &[NodeId]) {
+        self.calls.lock().unwrap().push((
+            what.into(),
+            subject.into(),
+            scope.map(str::to_string),
+            nodes.to_vec(),
+        ));
+    }
+}
+
+#[async_trait]
+impl crate::repo::recent::RecentRepo for StubRecentRepo {
+    async fn list(
+        &self,
+        subject: &str,
+        scope: Option<&str>,
+    ) -> Result<Vec<common::recent::RecentNode>, EmberTroveError> {
+        self.note("list", subject, scope, &[]);
+        Ok(vec![])
+    }
+    async fn record(
+        &self,
+        subject: &str,
+        node: NodeId,
+        scope: Option<&str>,
+    ) -> Result<Vec<common::recent::RecentNode>, EmberTroveError> {
+        self.note("record", subject, scope, &[node]);
+        Ok(vec![])
+    }
+    async fn seed(
+        &self,
+        subject: &str,
+        nodes: &[NodeId],
+        scope: Option<&str>,
+    ) -> Result<Vec<common::recent::RecentNode>, EmberTroveError> {
+        self.note("seed", subject, scope, nodes);
+        Ok(vec![])
+    }
+}
+
 struct StubPkceRepo;
 #[async_trait]
 impl PkceRepo for StubPkceRepo {
@@ -2887,6 +2941,7 @@ fn test_state() -> AppState {
         node_links: Arc::new(StubNodeLinkRepo),
         webhooks: Arc::new(StubWebhookRepo),
         editor_prefs: Arc::new(StubEditorPrefRepo),
+        recent: Arc::new(StubRecentRepo::default()),
         usage: Arc::new(StubUsageRepo::default()),
         api_tokens: Arc::new(StubTokenRepo::default()),
         accounts: Arc::new(StubAccountRepo::default()),
@@ -13573,6 +13628,105 @@ async fn a_refused_request_says_why_in_json() {
     let (status, answer) = token_call_with(state, "GET", "/something/new", TOKEN_A, "").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(answer.is_empty(), "{answer}");
+}
+
+// ── The Recent list (#422) ───────────────────────────────────────────────────
+
+fn recent_app(who: common::auth::AuthClaims) -> (Router, StubRecentRepo) {
+    let recent = StubRecentRepo::default();
+    let mut state = test_state();
+    state.recent = Arc::new(recent.clone());
+    let app = Router::new()
+        .nest("/recent", crate::routes::recent::router())
+        .layer(axum::Extension(who))
+        .with_state(state);
+    (app, recent)
+}
+
+async fn send_to(app: &Router, method: &str, uri: &str, body: &str) -> StatusCode {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
+/// A node is recorded only for someone who may open it, always on the
+/// caller's own list; the list is read for the caller, seen as far as
+/// they may see; an admin's list is their own.
+#[tokio::test]
+async fn the_recent_list_is_the_callers_own_and_holds_only_what_they_may_open() {
+    let (app, recent) = recent_app(fake_claims());
+    let me = |what: &str, nodes: Vec<NodeId>| {
+        (
+            what.to_string(),
+            "test-sub".to_string(),
+            Some("test-sub".to_string()),
+            nodes,
+        )
+    };
+    let viewed = az_node(AZ_VIEW_NODE);
+    assert_eq!(
+        send_to(&app, "PUT", &format!("/recent/{}", viewed.0), "").await,
+        StatusCode::OK
+    );
+    let foreign = az_node(AZ_FOREIGN_NODE);
+    let refused = send_to(&app, "PUT", &format!("/recent/{}", foreign.0), "").await;
+    assert!(
+        refused == StatusCode::FORBIDDEN || refused == StatusCode::NOT_FOUND,
+        "{refused}"
+    );
+    assert_eq!(send_to(&app, "GET", "/recent", "").await, StatusCode::OK);
+    let two = serde_json::json!({ "node_ids": [viewed, foreign] }).to_string();
+    assert_eq!(
+        send_to(&app, "POST", "/recent/seed", &two).await,
+        StatusCode::OK
+    );
+    let eleven: Vec<NodeId> = (0..11).map(|_| NodeId(Uuid::new_v4())).collect();
+    let too_many = serde_json::json!({ "node_ids": eleven }).to_string();
+    assert_eq!(
+        send_to(&app, "POST", "/recent/seed", &too_many).await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    // The foreign node reached nothing; the seed's filter is the repo's own.
+    assert_eq!(
+        recent.calls(),
+        vec![
+            me("record", vec![viewed]),
+            me("list", vec![]),
+            me("seed", vec![viewed, foreign]),
+        ]
+    );
+
+    // An admin's list is their own, read as far as an admin may see.
+    let admin = admin_claims();
+    let (app, recent) = recent_app(admin.clone());
+    assert_eq!(send_to(&app, "GET", "/recent", "").await, StatusCode::OK);
+    assert_eq!(
+        recent.calls(),
+        vec![("list".to_string(), admin.sub.clone(), None, vec![])]
+    );
+}
+
+/// No token reads or writes the list, whatever it holds.
+#[tokio::test]
+async fn no_token_reaches_the_recent_list() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    let every: Vec<Scope> = Scope::ALL.to_vec();
+    repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, &every);
+    let node = az_node(AZ_VIEW_NODE).0;
+    for (method, uri) in [
+        ("GET", "/recent".to_string()),
+        ("PUT", format!("/recent/{node}")),
+        ("POST", "/recent/seed".to_string()),
+    ] {
+        let (status, answer) = token_call(&repo, method, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");
+        assert!(answer.contains("no token may call it"), "{answer}");
+    }
 }
 
 // ── The create scopes (#412, owner decision 2026-12-06) ──────────────────────
