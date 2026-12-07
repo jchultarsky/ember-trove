@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.57.0] - 2026-12-06
+
 ### Changed
 
 - **Recent is kept for your account, not the browser (#422).** The
