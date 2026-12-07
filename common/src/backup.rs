@@ -157,7 +157,12 @@ pub struct EntityCounts {
 /// moves. Archives of 3 to 21 still restore: none holds one, and the live
 /// ones are kept where their vertex is there afterwards
 /// ([`BackupData::graph_vertex_positions`]).
-pub const SCHEMA_VERSION: u32 = 22;
+/// 23 (#417, part B): the archive carries each account's own vaults
+/// (`vault_providers`). An older release would restore without them and
+/// say nothing, so the number moves. Archives of 3 to 22 still restore:
+/// none holds one, and the live ones are left as they are
+/// ([`BackupData::vault_providers`]).
+pub const SCHEMA_VERSION: u32 = 23;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -755,6 +760,14 @@ pub struct BackupData {
     /// place's own account's).
     #[serde(default)]
     pub graph_vertex_positions: Option<Vec<BackupVertexPosition>>,
+    // ── Format 23: an account's own vaults (#417, part B) ─────────────────
+    /// Every account's vaults: a name and a web address, never a secret.
+    /// Nothing hangs on a vault, and no node holds one (a reference holds
+    /// only its slug). `Some` replaces them with the archive's, as
+    /// `vault::restorable` lets through. `None` (an archive from before
+    /// format 23) never held any, and the live ones stay.
+    #[serde(default)]
+    pub vault_providers: Option<Vec<crate::vault::VaultRecord>>,
 }
 
 /// One account's kept place for a vertex of its graph (S13).
@@ -1134,7 +1147,7 @@ mod tests {
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 22);
+        assert_eq!(SCHEMA_VERSION, 23);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )

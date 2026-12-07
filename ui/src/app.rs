@@ -83,6 +83,8 @@ pub fn App() -> impl IntoView {
     provide_context(crate::draft::PersonHandOff(RwSignal::new(None)));
     // #422: the Recent list, read from the server once signed in (Layout).
     provide_context(crate::recent::RecentList::new());
+    // #417, part B: the reader's own vaults, read once signed in (Layout).
+    crate::vault::install();
 
     // Persist theme in localStorage; with no stored preference, follow the
     // OS (`prefers-color-scheme`) — matches the static loading screen, which

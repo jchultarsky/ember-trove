@@ -25,6 +25,7 @@ mod tags;
 mod tasks;
 mod templates;
 mod tokens;
+mod vaults;
 mod versions;
 mod webhooks;
 
@@ -391,5 +392,6 @@ pub use tags::*;
 pub use tasks::*;
 pub use templates::*;
 pub use tokens::*;
+pub use vaults::*;
 pub use versions::*;
 pub use webhooks::*;

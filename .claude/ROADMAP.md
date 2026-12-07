@@ -39,8 +39,11 @@ Keep it current as part of each change (see `POLICY.md` §10).
 - **Vault references, part A** (#417; shipped in 3.58.0): `[name](vault:slug)`, a lock
   chip with no address (the reader's registry decides where a click goes),
   presets only, insert form, export as `Vault: "name"`, Data health
-  (malformed + convert). No migration. **Part B next:** user-defined vaults
-  (a per-account table, a settings page, backup format bump, purge step).
+  (malformed + convert). No migration.
+- **Vault references, part B** (#417; shipped in 3.59.0): an account's own vaults
+  (`vault_providers`, migration 073; `/vaults` page and API; backup format
+  23; purged with the account). Every reader's own registry decides chips,
+  clicks, conversion, "unknown" and the export.
 - **Idea, not approved: be ready when a quiet customer project returns**
   (brainstorm of 2026-12-06): prep → call → debrief → park. Owner: "not
   yet, no rush". Build nothing of it until asked.
