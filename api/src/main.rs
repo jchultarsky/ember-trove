@@ -240,6 +240,7 @@ async fn main() -> anyhow::Result<()> {
         webhooks: Arc::new(PgWebhookRepo::new(pool.clone())),
         editor_prefs: Arc::new(PgEditorPrefRepo::new(pool.clone())),
         recent: Arc::new(repo::recent::PgRecentRepo::new(pool.clone())),
+        notifications: Arc::new(repo::notification::PgNotificationRepo::new(pool.clone())),
         vaults: Arc::new(repo::vault::PgVaultRepo::new(pool.clone())),
         usage: Arc::new(repo::usage::PgUsageRepo::new(pool.clone())),
         api_tokens: Arc::new(repo::api_token::PgApiTokenRepo::new(pool.clone())),
@@ -322,10 +323,22 @@ async fn main() -> anyhow::Result<()> {
         let object_deletions = state.object_deletions.clone();
         let object_store = state.object_store.clone();
         let usage = state.usage.clone();
+        let notifications = state.notifications.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
             loop {
                 interval.tick().await;
+                // Notification marks keep common::notification::MARK_KEPT_DAYS.
+                match notifications
+                    .prune(common::notification::MARK_KEPT_DAYS)
+                    .await
+                {
+                    Ok(pruned) if pruned > 0 => {
+                        tracing::info!(pruned, "pruned old notification marks")
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(?e, "notification mark prune failed"),
+                }
                 // Usage counters keep common::usage::KEPT_DAYS days.
                 match usage.sweep().await {
                     Ok(swept) if swept > 0 => tracing::info!(swept, "swept old usage counts"),
