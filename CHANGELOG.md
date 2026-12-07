@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.59.1] - 2026-12-07
+
 ### Fixed
 
 - The node page's Markdown download now writes a vault reference as plain
