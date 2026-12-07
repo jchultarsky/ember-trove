@@ -74,7 +74,7 @@ impl DataHealthRepo for PgDataHealthRepo {
         let depends_on = edges_in_view(&mut tx, owner, "depends_on").await?;
         let derived_from = edges_in_view(&mut tx, owner, "derived_from").await?;
         let [contained_reference, not_allowed] = containment(&contains)?;
-        let reports = vec![
+        let mut reports = vec![
             tasks_on_non_projects(&mut tx, owner).await?,
             memberships_on_non_projects(&mut tx, owner).await?,
             statuses_on_non_projects(&mut tx, owner).await?,
@@ -93,7 +93,10 @@ impl DataHealthRepo for PgDataHealthRepo {
             ),
             shared_emails(&mut tx, owner).await?,
         ];
+        let bodies = bodies_with_vault_words(&mut tx, Some(owner)).await?;
         tx.commit().await.map_err(db)?;
+        // The scan is CPU: done after the snapshot is let go.
+        reports.extend(vault_reports(bodies));
 
         // Built in `RuleId::ALL` order.
         debug_assert!(reports.iter().zip(RuleId::ALL).all(|(r, id)| r.rule == *id));
@@ -939,7 +942,7 @@ async fn all_counts(conn: &mut PgConnection) -> Result<Vec<RuleCount>, EmberTrov
     }
 
     let n = |c: i64| u64::try_from(c).unwrap_or(0);
-    let counts = vec![
+    let mut counts = vec![
         RuleCount {
             rule: RuleId::TaskOnNonProject,
             count: n(sql.task_on_non_project),
@@ -993,6 +996,15 @@ async fn all_counts(conn: &mut PgConnection) -> Result<Vec<RuleCount>, EmberTrov
             count: n(sql.shared_email),
         },
     ];
+    // Counts only: no title, id or text leaves (§14).
+    counts.extend(
+        vault_reports(bodies_with_vault_words(conn, None).await?)
+            .into_iter()
+            .map(|r| RuleCount {
+                rule: r.rule,
+                count: r.count,
+            }),
+    );
     debug_assert!(counts.iter().zip(RuleId::ALL).all(|(c, id)| c.rule == *id));
     Ok(counts)
 }
@@ -1006,4 +1018,125 @@ async fn loop_count(conn: &mut PgConnection, edge_type: &str) -> Result<u64, Emb
             .await
             .map_err(db)?;
     Ok(cyclic_components(&pairs).len() as u64)
+}
+
+// ── Vault references (#417) ──────────────────────────────────────────────────
+
+#[derive(FromRow)]
+struct BodyRow {
+    id: Uuid,
+    title: String,
+    archived: bool,
+    body: String,
+}
+
+/// What a body must contain, as `ILIKE` patterns, to hold a vault
+/// reference or a plain-text one: built from the scanner's own words
+/// (`common::vault`), so the query never finds less than the scanner. Fixed
+/// words, bound as one array: no text of anyone's goes into the SQL.
+fn vault_patterns() -> Vec<String> {
+    let mut patterns = vec!["%](vault:%".to_string()];
+    for provider in common::vault::PRESETS {
+        patterns.extend(provider.aliases.iter().map(|alias| format!("%{alias}%")));
+    }
+    patterns
+}
+
+/// The node bodies that may hold a vault reference: the owner's own (never a
+/// shared node: the fix rewrites the body), or every account's for the
+/// admin's counts (`None`).
+async fn bodies_with_vault_words(
+    conn: &mut PgConnection,
+    owner: Option<&str>,
+) -> Result<Vec<BodyRow>, EmberTroveError> {
+    let patterns = vault_patterns();
+    let rows = match owner {
+        Some(owner) => {
+            sqlx::query_as(
+                r#"
+                SELECT id, title, status = 'archived' AS archived, body
+                FROM nodes
+                WHERE owner_id = $1 AND body ILIKE ANY($2::text[])
+                ORDER BY title, id
+                "#,
+            )
+            .bind(owner)
+            .bind(&patterns)
+            .fetch_all(&mut *conn)
+            .await
+        }
+        None => {
+            sqlx::query_as(
+                r#"
+                SELECT id, title, status = 'archived' AS archived, body
+                FROM nodes
+                WHERE body ILIKE ANY($1::text[])
+                ORDER BY id
+                "#,
+            )
+            .bind(&patterns)
+            .fetch_all(&mut *conn)
+            .await
+        }
+    };
+    rows.map_err(db)
+}
+
+/// The two vault rules over `bodies`, in `RuleId::ALL` order. The reading is
+/// `common::vault`'s, in Rust: the SQL only narrows the rows.
+fn vault_reports(bodies: Vec<BodyRow>) -> [RuleReport; 2] {
+    let mut malformed = Vec::new();
+    let mut convertible = Vec::new();
+    for row in bodies {
+        let subject = || Ref::node(row.id, row.title.clone(), row.archived);
+        let why = common::vault::malformed_words(&row.body);
+        if !why.is_empty() {
+            malformed.push(Violation::new(subject(), vec![]).with_vault(why));
+        }
+        let found = common::vault::legacy_found(&row.body);
+        if !found.is_empty() {
+            convertible.push(Violation::new(subject(), vec![]).with_vault(found));
+        }
+    }
+    [
+        RuleReport::new(RuleId::VaultReferenceMalformed, malformed),
+        RuleReport::new(RuleId::VaultReferenceConvertible, convertible),
+    ]
+}
+
+#[cfg(test)]
+mod vault_tests {
+    use super::*;
+
+    #[test]
+    fn every_word_the_scanners_read_narrows_the_query() {
+        let patterns = vault_patterns();
+        assert!(patterns.contains(&"%](vault:%".to_string()));
+        for provider in common::vault::PRESETS {
+            for alias in provider.aliases {
+                assert!(patterns.contains(&format!("%{alias}%")), "{alias}");
+                // `_` and `%` would be wildcards.
+                assert!(!alias.contains(['_', '%']), "{alias}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_body_is_listed_under_each_rule_it_breaks() {
+        let row = |body: &str| BodyRow {
+            id: Uuid::nil(),
+            title: "t".to_string(),
+            archived: false,
+            body: body.to_string(),
+        };
+        let [bad, plain] = vault_reports(vec![
+            row("[](vault:zoho-vault) and zoho:\"Admin\""),
+            row("[Admin](vault:zoho-vault)"),
+            row("nothing here but Zoho: we should talk"),
+        ]);
+        assert_eq!(bad.count, 1);
+        assert_eq!(bad.items[0].vault, vec!["has no secret name".to_string()]);
+        assert_eq!(plain.count, 1);
+        assert_eq!(plain.items[0].vault, vec!["zoho:\"Admin\"".to_string()]);
+    }
 }

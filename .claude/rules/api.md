@@ -221,6 +221,33 @@ cargo check && cargo clippy -- -D warnings
 - Tests that need a pair call `people_who_share` (it uses the restore's
   setting); the migration test follows the 053 pattern.
 
+## Vault references (#417; ONTOLOGY §5.1)
+
+- `[name](vault:slug)` in any Markdown text. `common::vault` is the one
+  reader (`references`, `malformed`, `legacy`, `convert`,
+  `as_plain_text`); never scan for `](vault:` anywhere else. Nothing is
+  stored apart from the text: no table, no sync, no backup field.
+- **SECURITY: a reference holds no address.** The URL a click opens is
+  `Provider::open_url`, from the reader's registry by slug, `{name}`
+  URL-encoded and held to `is_web_url`. Don't add a per-reference URL (a
+  planted chip would open a look-alike sign-in page; the owner's
+  "optional item URL" was left out for that, #417 review).
+- **No value, ever.** No route takes, stores or sends a secret's value,
+  and no vault is contacted. The name is plain text in the body, like any
+  other words.
+- The export writes a reference as `Display: "name"` (decision 6), which
+  `legacy` reads back; `convert(as_plain_text(x)) == x` is tested.
+- **Data health** (`repo/data_health.rs`, `vault_reports`): the owner's
+  own bodies only (`owner_id = $1`, never a shared node: the Convert fix
+  rewrites the body), narrowed in SQL by `vault_patterns()` (the
+  scanners' own words, bound as an array), read in Rust **after** the
+  snapshot commits. The admin gets counts. Notes are not scanned yet.
+- Convert is the page's ordinary `PUT /nodes/{id}` with
+  `expected_updated_at` (412 on a change meanwhile; the old body stays in
+  Versions). There is no conversion route.
+- Providers are presets (`PRESETS`) until the user-defined slice; a slug
+  no provider has is copy-only and listed as malformed.
+
 ## Mentions of people in text (S9, #360; ONTOLOGY §7.3, §14)
 
 - The syntax is `@[label](person:<id>)` and `common::mention::mentions`

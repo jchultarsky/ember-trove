@@ -710,6 +710,26 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   person with no birthday. A new place that edits a person sends the
   birthday it loaded: `PersonInput` always carries the key, and `null`
   clears.
+- **Vault references** (#417; `ui/src/vault.rs`,
+  `components/vault_insert.rs`): a chip, written as events like a mention,
+  before the HTML, the sanitizer last. Its tags hold only the slug; the
+  names are `Text` events. Each render gives its chips a random class of
+  their own (`vault::new_mark`, allowed by that render's
+  `sanitizer_naming`), **not** the mention's mark: `Resolved::intact`
+  must find nothing of its mark but mentions.
+  - The chip has **no `href`**. One window listener in `Layout`
+    (`vault::activate`) acts on a click, Enter or Space on a chip that
+    carries a render's class; it prevents the default (a chip inside a
+    writer's `<a>` must not follow it), copies the name and opens
+    `Provider::open_url`. A typed chip has no mark and does nothing.
+  - `navigator.clipboard` is missing outside a secure context: check it
+    before calling (`Reflect::get`), or the call throws into the WASM.
+  - All renderers show chips, `render_markdown_plain` (Briefs) too.
+  - The insert form (`VaultInsert`) sits in the body editor's header and
+    under every note editor (`ResizableEditor` with `mentions`). It
+    inserts with `insertText` at the box's selection (UTF-16 offsets:
+    `splice_utf16`), so Ctrl+Z takes it back. A value-like name
+    (`looks_like_a_value`) needs a second press.
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.

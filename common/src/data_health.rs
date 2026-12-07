@@ -49,6 +49,15 @@ pub enum RuleId {
     /// (from before the rule, or brought back by a restore). They stay
     /// editable (owner decision, 2026-11-18).
     SharedEmail,
+    /// A vault reference this installation can't use (#417, decision 7):
+    /// a provider it doesn't know, no secret name, or a `vault:` link that
+    /// can't be read. Whether the named secret still exists can't be told
+    /// from here, by design.
+    VaultReferenceMalformed,
+    /// A secret's name written as plain text in the owner's convention
+    /// (`zoho:"Name"`), which one click makes a real reference
+    /// (decision 5).
+    VaultReferenceConvertible,
 }
 
 wire_enum!(RuleId {
@@ -65,6 +74,8 @@ wire_enum!(RuleId {
     DependsOnCycle => "depends_on_cycle",
     DerivedFromCycle => "derived_from_cycle",
     SharedEmail => "shared_email",
+    VaultReferenceMalformed => "vault_reference_malformed",
+    VaultReferenceConvertible => "vault_reference_convertible",
 });
 
 impl RuleId {
@@ -80,6 +91,7 @@ impl RuleId {
             Self::DependsOnArea | Self::DependsOnCycle => "§6.4",
             Self::DerivedFromArea | Self::DerivedFromCycle => "§6.5",
             Self::SharedEmail => "§7.1",
+            Self::VaultReferenceMalformed | Self::VaultReferenceConvertible => "§5.1",
         }
     }
 
@@ -100,6 +112,8 @@ impl RuleId {
             Self::DependsOnCycle => "Dependencies in a loop",
             Self::DerivedFromCycle => "Derivations in a loop",
             Self::SharedEmail => "People who share an email address",
+            Self::VaultReferenceMalformed => "Vault references that can't be used",
+            Self::VaultReferenceConvertible => "Vault names written as plain text",
         }
     }
 
@@ -130,6 +144,12 @@ impl RuleId {
             Self::DependsOnCycle => "A dependency loop is a deadlock: nothing in it could finish.",
             Self::DerivedFromCycle => "An origin comes before what was derived from it.",
             Self::SharedEmail => "The same email address means the same person.",
+            Self::VaultReferenceMalformed => {
+                "A vault reference names a known vault and a secret's name. Trove can't check that the secret still exists."
+            }
+            Self::VaultReferenceConvertible => {
+                "A secret's name in a vault is kept as a vault reference, never as plain text and never as the value."
+            }
         }
     }
 
@@ -160,6 +180,12 @@ impl RuleId {
             }
             Self::SharedEmail => {
                 "If they are one person, merge them. If not, open them and take the address off all but one."
+            }
+            Self::VaultReferenceMalformed => {
+                "Open the node and give the reference a known vault and the secret's name."
+            }
+            Self::VaultReferenceConvertible => {
+                "Convert them: the text is saved as references, and the old text stays in Versions."
             }
         }
     }
@@ -280,6 +306,11 @@ pub struct Violation {
     /// every other rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filed: Option<FiledRef>,
+    /// What a vault-reference item found in the node's body (#417): why
+    /// each reference can't be used, or the plain text that would be
+    /// converted. Empty for every other rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vault: Vec<String>,
 }
 
 /// A node filed under an Area with a `derived_from` link (S7a).
@@ -465,7 +496,15 @@ impl Violation {
             label_reading: None,
             still_open: None,
             filed: None,
+            vault: Vec::new(),
         }
+    }
+
+    /// Says what a vault-reference item found (#417).
+    #[must_use]
+    pub fn with_vault(mut self, found: Vec<String>) -> Self {
+        self.vault = found;
+        self
     }
 
     /// Says what a derived-from-an-Area item's fixes need (S7a).

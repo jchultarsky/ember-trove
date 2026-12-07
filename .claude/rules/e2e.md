@@ -451,6 +451,16 @@ CI job is too slow a feedback loop for selector work.
   A `people:read` token is `{ peopleRead: true }`; its people are named
   `e2e tok person …` and `wipePeople` removes them before and after.
 
+- **Vault references** (#417, vault.spec.ts): a genuine chip is
+  `span[class^="vault-ref m-"]` (its text "Zoho Vault: name"); the insert
+  form is `getByRole('dialog', { name: 'Insert a vault reference' })`
+  with the combobox "Vault" and the textbox "Secret's name". The suite's
+  origin is no secure context, so there is no clipboard: assert the
+  popup (`page.waitForEvent('popup')`, the vault's address served by
+  `context.route`) and the toast, not what was copied. Data health's
+  cards are `data-health-vault_reference_convertible` /
+  `…_malformed`, the found text `vault-found`. Fixtures hold `e2e vt`.
+
 ## Writing new specs
 
 - One spec file per surface; keep the suite **sequential** (`workers: 1`) —
