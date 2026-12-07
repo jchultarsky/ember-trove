@@ -23,6 +23,7 @@
 //! another user's (or an admin's) session.
 
 use crate::mention::{Resolved, Token, with_mentions};
+use crate::vault::{VaultToken, with_vault_refs};
 use crate::wikilink::{Moved, preprocess_wikilinks_moved};
 use common::id::NodeId;
 use common::mention::MentionName;
@@ -123,20 +124,21 @@ fn sanitize_style(value: &str) -> Option<String> {
 /// Tailwind's `fixed inset-0`), so any class a writer could choose is the
 /// overlay `sanitize_style` exists to stop (2026-11-10).
 fn sanitizer() -> ammonia::Builder<'static> {
-    sanitizer_naming(None)
+    sanitizer_naming(&[])
 }
 
-/// [`sanitizer`], for a render that names people: it also allows that
-/// render's own class (`mention::Resolved::mark`) on a mention's `<a>`
-/// and `<span>`.
+/// [`sanitizer`], for a render that names people or shows vault
+/// references: it also allows that render's own classes
+/// (`mention::Resolved::mark`, `vault::new_mark`) on an `<a>` and a
+/// `<span>`.
 ///
 /// SECURITY: the class is random and made for one render, so no writer
 /// can have typed it. The render's check of its result looks for it
 /// (`Resolved::intact`). Never allow a class here that a text could
 /// know.
-fn sanitizer_naming(mark: Option<&str>) -> ammonia::Builder<'_> {
+fn sanitizer_naming<'m>(marks: &[&'m str]) -> ammonia::Builder<'m> {
     let mut b = ammonia::Builder::new();
-    if let Some(mark) = mark {
+    for &mark in marks {
         b.add_allowed_classes("a", std::iter::once(mark));
         b.add_allowed_classes("span", std::iter::once(mark));
     }
@@ -156,6 +158,14 @@ fn sanitizer_naming(mark: Option<&str>) -> ammonia::Builder<'_> {
         "span",
         &["wikilink-unresolved", "mention", "mention-unresolved"],
     );
+    // A vault reference's chip (#417). A writer can type these too; the
+    // look of a chip and its click need the render's own class
+    // (`crate::vault`), and the chip holds no address either way.
+    b.add_allowed_classes(
+        "span",
+        &["vault-ref", "vault-ref-provider", "vault-ref-name"],
+    );
+    b.add_tag_attributes("span", &["data-vault", "role", "tabindex"]);
     b.add_tag_attributes("input", &["type", "checked", "disabled"]);
     // No `width` or `height` (security review, 2026-12-03): a co-editor
     // could make one empty or transparent image thousands of pixels wide and
@@ -176,6 +186,10 @@ fn sanitizer_naming(mark: Option<&str>) -> ammonia::Builder<'_> {
     b.attribute_filter(|_element, attribute, value| match attribute {
         "style" => sanitize_style(value).map(Cow::Owned),
         "id" => is_outline_id(value).then_some(Cow::Borrowed(value)),
+        // Only what a chip writes: a writer's span can't take itself out
+        // of the tab order of the page or claim another role.
+        "role" => (value == "button").then_some(Cow::Borrowed(value)),
+        "tabindex" => (value == "0").then_some(Cow::Borrowed(value)),
         _ => Some(Cow::Borrowed(value)),
     });
     b
@@ -209,7 +223,7 @@ pub(crate) fn sanitized(html: &str) -> String {
 /// [`sanitized`] by a sanitizer that allows `mark`, for tests.
 #[cfg(test)]
 pub(crate) fn sanitized_naming(html: &str, mark: &str) -> String {
-    sanitizer_naming(Some(mark)).clean(html).to_string()
+    sanitizer_naming(&[mark]).clean(html).to_string()
 }
 
 /// How a text's own raw HTML is written.
@@ -237,6 +251,10 @@ struct Prepared {
     text: String,
     tokens: Vec<Token>,
     moved: Moved,
+    /// The vault references of the text as written (#417), where each is
+    /// in `text`, and the class this render gives their chips.
+    vault: Vec<VaultToken>,
+    vault_mark: String,
 }
 
 fn prepare(source: &str, title_map: Option<&HashMap<String, NodeId>>) -> Prepared {
@@ -246,6 +264,8 @@ fn prepare(source: &str, title_map: Option<&HashMap<String, NodeId>>) -> Prepare
     };
     Prepared {
         tokens: Token::all(source, &moved),
+        vault: VaultToken::all(source, &moved),
+        vault_mark: crate::vault::new_mark(),
         text,
         moved,
     }
@@ -281,6 +301,7 @@ fn events_with_mentions<'a>(
             (event, range)
         })
         .collect();
+    let events = with_vault_refs(events, &prepared.vault, &prepared.vault_mark);
     with_mentions(events, &prepared.tokens, &prepared.moved, people)
 }
 
@@ -307,7 +328,7 @@ fn checked<T>(
         (RawHtml::AsText, &[]),
     ] {
         let (out, resolved) = render(&prepared, people, raw);
-        let sanitizer = sanitizer_naming(Some(resolved.mark()));
+        let sanitizer = sanitizer_naming(&[resolved.mark(), &prepared.vault_mark]);
         if resolved.intact(html_of(&out), |h| sanitizer.clean(h).to_string()) {
             return out;
         }
@@ -317,6 +338,8 @@ fn checked<T>(
         text: String::new(),
         tokens: Vec::new(),
         moved: Moved::nowhere(),
+        vault: Vec::new(),
+        vault_mark: String::new(),
     };
     render(&nothing, &[], RawHtml::AsText).0
 }
@@ -327,7 +350,7 @@ fn html_of(prepared: &Prepared, people: &[MentionName], raw: RawHtml) -> (String
     let (events, resolved) = events_with_mentions(prepared, people, raw);
     let mut html_out = String::new();
     cmark_html::push_html(&mut html_out, events.into_iter());
-    let html = sanitizer_naming(Some(resolved.mark()))
+    let html = sanitizer_naming(&[resolved.mark(), &prepared.vault_mark])
         .clean(&html_out)
         .to_string();
     (html, resolved)
@@ -450,7 +473,7 @@ fn body_of(prepared: &Prepared, people: &[MentionName], raw: RawHtml) -> (Render
     });
     let mut html_out = String::new();
     cmark_html::push_html(&mut html_out, events);
-    let html = sanitizer_naming(Some(resolved.mark()))
+    let html = sanitizer_naming(&[resolved.mark(), &prepared.vault_mark])
         .clean(&html_out)
         .to_string();
     (RenderedBody { html, outline }, resolved)
@@ -463,12 +486,19 @@ pub fn render_note(source: &str, people: &[MentionName]) -> String {
 }
 
 /// Render Markdown with nothing resolved (a Brief, a template preview).
-/// A mention of a person reads "@name" there, linked to nothing.
+/// A mention of a person reads "@name" there, linked to nothing. A vault
+/// reference is its chip (#417): it names nobody and nothing of the
+/// reader's.
 pub fn render_markdown_plain(source: &str) -> String {
-    let parser = Parser::new_ext(source, MD_OPTIONS);
+    let tokens = VaultToken::all(source, &Moved::nowhere());
+    let mark = crate::vault::new_mark();
+    let events: Vec<_> = Parser::new_ext(source, MD_OPTIONS)
+        .into_offset_iter()
+        .collect();
+    let events = with_vault_refs(events, &tokens, &mark);
     let mut html_out = String::new();
-    cmark_html::push_html(&mut html_out, parser);
-    sanitizer().clean(&html_out).to_string()
+    cmark_html::push_html(&mut html_out, events.into_iter().map(|(e, _)| e));
+    sanitizer_naming(&[&mark]).clean(&html_out).to_string()
 }
 
 /// Render a capture's text: [`render_markdown_plain`], except that a single

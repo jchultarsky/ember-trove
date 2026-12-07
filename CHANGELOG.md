@@ -6,6 +6,36 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.58.0] - 2026-12-06
+
+### Added
+
+- **Vault references (#417).** A note, a node's body or a Brief can point
+  at a secret in your password manager by the secret's **name**, never its
+  value: `[Example Service Admin](vault:zoho-vault)`. It shows as a lock
+  chip ("Zoho Vault: Example Service Admin"), not a link and not a
+  mention. A click (or Enter) copies the name and opens the vault's web UI
+  in a new tab. Insert one with the lock button in the body editor and in
+  every note editor; a name that looks like a pasted value (an access key,
+  a long random string) is warned about first. Vaults: Zoho Vault,
+  1Password, Bitwarden, KeePass and a generic "Vault" (the last two only
+  copy). The export writes a reference as `Zoho Vault: "name"`.
+- **Data health: vault references.** "Vault names written as plain text"
+  lists your nodes that use the old `zoho:"Name"` / `Zoho: name` habit,
+  with a one-click Convert (an ordinary save: the old text stays in
+  Versions, and a node changed meanwhile is not written over). "Vault
+  references that can't be used" lists an unknown vault or an empty name.
+  Trove can't tell whether a named secret still exists, or was renamed in
+  the vault.
+
+### Security
+
+- A reference holds no address: where its click goes is looked up in the
+  app's own list of vaults by name, never read from the text. A co-editor
+  can't make a lock chip that opens a look-alike sign-in page. Only a chip
+  the page drew acts on a click; the same markup typed into a text gets
+  plain words. No value is stored, fetched or sent anywhere.
+
 ## [3.57.0] - 2026-12-06
 
 ### Changed

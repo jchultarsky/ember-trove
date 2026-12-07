@@ -1594,7 +1594,8 @@ fn fake_node(slug: &str, owner: &str) -> Node {
         node_type: NodeType::Article,
         title: format!("Title of {slug}"),
         slug: slug.to_string(),
-        body: Some("body text".to_string()),
+        // A vault reference (#417): the export writes it as plain text.
+        body: Some("body text, pw: [Example Admin](vault:zoho-vault)".to_string()),
         metadata: serde_json::json!({}),
         status: NodeStatus::Published,
         project_status: None,
@@ -3938,6 +3939,14 @@ async fn export_scopes_to_owned_nodes_for_non_admin() {
     );
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(zip_entry_names(&body), vec!["owned-node.md"]);
+    // #417, decision 6: a vault reference is the owner's own convention.
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(body.to_vec())).unwrap();
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut archive.by_index(0).unwrap(), &mut text).unwrap();
+    assert!(
+        text.ends_with("body text, pw: Zoho Vault: \"Example Admin\""),
+        "{text}"
+    );
 }
 
 #[tokio::test]

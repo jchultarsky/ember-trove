@@ -222,6 +222,13 @@ pub fn ResizableEditor(
                 // unreliable — see .claude/rules/leptos.md).
                 <div class="w-10 h-1 rounded-full bg-stone-300 dark:bg-stone-600"></div>
             </div>
+            // A note's editor may hold vault references (#417), as it may
+            // mention people.
+            {mentions.map(|_| view! {
+                <div class="flex justify-end -mt-1">
+                    <crate::components::vault_insert::VaultInsert value=value textarea=textarea_ref />
+                </div>
+            })}
         </div>
     }
 }
