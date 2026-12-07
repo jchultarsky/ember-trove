@@ -1298,6 +1298,31 @@ cargo check && cargo clippy -- -D warnings
   and fires no webhook: the note is the record, and its text stays in
   one table.
 
+## Recent (#422; owner decision of 2026-12-06)
+
+- `recent_nodes(subject_id, node_id, viewed_at)` (migration 072): the
+  nodes a person last opened or created. `common::recent` (`SHOWN` 10,
+  `KEPT` 30, `MAX_SEED` 10); `repo/recent.rs`; `routes/recent.rs`.
+- **SECURITY: the caller's own list.** Every statement binds the subject
+  as `&str` and the routes pass `&claims.sub`: an admin reads only their
+  own. What it answers is cut by `visible_to` with `subject_scope`, so a
+  node whose share ended drops off (the row stays, inert, until pruned).
+  `PUT /recent/{id}` calls `require_viewer` first: a stranger's id is a
+  403 and nothing is written. The seed inserts only ids that pass
+  `visible_to` in the statement itself.
+- **No token** reaches it: `common::api_token::ROUTES` lists none.
+- A node made through `node_created` (create and capture convert) is
+  recorded for its maker there; a failure is logged, never answered.
+- `viewed_at` is `clock_timestamp()`. A seed's rows go one second apart
+  **behind** the oldest entry and `ON CONFLICT DO NOTHING`: an old
+  browser list never moves what the account already has.
+- Pruned to `KEPT` per person after each write, more than are shown, so
+  a node that can no longer be opened leaves a gap the next one fills.
+- **Not in a backup** (it is a trail of where a person went, not their
+  content; a restore replaces the nodes and the cascade empties it).
+  It is in `SETTINGS`, so the purge deletes it and the preview counts it.
+- Nothing about it goes to History, a webhook or the activity log.
+
 ## Focus (#282, proposal B)
 
 - A person's Focus is `project_focus(subject_id, node_id, position,

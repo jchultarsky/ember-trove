@@ -11654,6 +11654,136 @@ async fn apply_migrations(pool: &PgPool, wanted: impl Fn(i64) -> bool) {
     }
 }
 
+// ── The Recent list (#422) ───────────────────────────────────────────────────
+
+#[sqlx::test(migrations = "../migrations")]
+async fn the_recent_list_is_newest_first_current_and_only_what_its_reader_may_open(pool: PgPool) {
+    use super::recent::{PgRecentRepo, RecentRepo};
+    let recent = PgRecentRepo::new(pool.clone());
+    let a = create_node(&pool, "alice", "first").await;
+    own(&pool, a.id, "alice").await;
+    let b = create_node(&pool, "alice", "second").await;
+    own(&pool, b.id, "alice").await;
+    let shared = create_node(&pool, "bob", "bob's, shared").await;
+    own(&pool, shared.id, "bob").await;
+    sqlx::query(
+        "INSERT INTO permissions (node_id, subject_id, role, granted_by) \
+         VALUES ($1, 'alice', 'viewer', 'bob')",
+    )
+    .bind(shared.id.0)
+    .execute(&pool)
+    .await
+    .expect("share");
+    let me = Some("alice");
+    let titles =
+        |l: Vec<common::recent::RecentNode>| l.into_iter().map(|r| r.title).collect::<Vec<_>>();
+
+    recent.record("alice", a.id, me).await.expect("a");
+    recent.record("alice", shared.id, me).await.expect("shared");
+    let l = recent.record("alice", b.id, me).await.expect("b");
+    assert_eq!(titles(l), ["second", "bob's, shared", "first"]);
+    // Opened again: to the top, once.
+    let l = recent.record("alice", a.id, me).await.expect("a again");
+    assert_eq!(titles(l), ["first", "second", "bob's, shared"]);
+
+    // The title is the node's now.
+    sqlx::query("UPDATE nodes SET title = 'second, renamed' WHERE id = $1")
+        .bind(b.id.0)
+        .execute(&pool)
+        .await
+        .expect("rename");
+    assert_eq!(
+        titles(recent.list("alice", me).await.expect("list")),
+        ["first", "second, renamed", "bob's, shared"]
+    );
+
+    // A share that ends takes the node off the list; its row stays unread.
+    sqlx::query("DELETE FROM permissions WHERE node_id = $1 AND subject_id = 'alice'")
+        .bind(shared.id.0)
+        .execute(&pool)
+        .await
+        .expect("unshare");
+    assert_eq!(
+        titles(recent.list("alice", me).await.expect("list")),
+        ["first", "second, renamed"]
+    );
+    // A deleted node goes with its rows.
+    sqlx::query("DELETE FROM nodes WHERE id = $1")
+        .bind(a.id.0)
+        .execute(&pool)
+        .await
+        .expect("delete");
+    assert_eq!(
+        titles(recent.list("alice", me).await.expect("list")),
+        ["second, renamed"]
+    );
+    // Recording a node that is gone is a 404, not a 500.
+    assert!(matches!(
+        recent.record("alice", a.id, me).await,
+        Err(EmberTroveError::NotFound(_))
+    ));
+
+    // Someone else's list is theirs alone.
+    assert!(
+        recent
+            .list("bob", Some("bob"))
+            .await
+            .expect("bob")
+            .is_empty()
+    );
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn a_seed_goes_behind_the_accounts_list_and_moves_nothing(pool: PgPool) {
+    use super::recent::{PgRecentRepo, RecentRepo};
+    let recent = PgRecentRepo::new(pool.clone());
+    let mut made = Vec::new();
+    for t in ["n0", "n1", "n2", "n3"] {
+        let n = create_node(&pool, "alice", t).await;
+        own(&pool, n.id, "alice").await;
+        made.push(n.id);
+    }
+    let hidden = create_node(&pool, "bob", "bob's private").await;
+    own(&pool, hidden.id, "bob").await;
+    let me = Some("alice");
+    recent.record("alice", made[0], me).await.expect("n0");
+    // The browser's list, newest first: n2, n0 (already there), n3, a hidden one.
+    let l = recent
+        .seed("alice", &[made[2], made[0], made[3], hidden.id], me)
+        .await
+        .expect("seed");
+    let titles: Vec<_> = l.into_iter().map(|r| r.title).collect();
+    assert_eq!(titles, ["n0", "n2", "n3"]);
+    // A second seed, from another browser, goes behind those.
+    let l = recent.seed("alice", &[made[1]], me).await.expect("seed 2");
+    let titles: Vec<_> = l.into_iter().map(|r| r.title).collect();
+    assert_eq!(titles, ["n0", "n2", "n3", "n1"]);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn the_recent_list_keeps_a_bounded_number_of_rows(pool: PgPool) {
+    use super::recent::{PgRecentRepo, RecentRepo};
+    use common::recent::{KEPT, SHOWN};
+    let recent = PgRecentRepo::new(pool.clone());
+    let mut last = Vec::new();
+    for i in 0..KEPT + 5 {
+        let n = create_node(&pool, "alice", &format!("node {i:02}")).await;
+        own(&pool, n.id, "alice").await;
+        last = recent
+            .record("alice", n.id, Some("alice"))
+            .await
+            .expect("record");
+    }
+    assert_eq!(last.len(), SHOWN);
+    assert_eq!(last[0].title, format!("node {:02}", KEPT + 4));
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM recent_nodes WHERE subject_id = 'alice'")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+    assert_eq!(rows, KEPT as i64);
+}
+
 /// Every grant on the database, as (node, subject, role), in order.
 async fn all_grants(pool: &PgPool) -> Vec<(uuid::Uuid, String, String)> {
     sqlx::query_as(

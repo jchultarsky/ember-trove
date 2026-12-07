@@ -599,6 +599,9 @@ change them. They are in backups, and not in search, export or webhooks.
 |--------|------|-------------|
 | GET / POST | `/api/favorites` | The caller's sidebar favorites: list, or add one |
 | DELETE | `/api/favorites/{id}` | Remove a favorite |
+| GET | `/api/recent` | The caller's Recent list: the last 10 nodes opened or created that they can still open |
+| PUT | `/api/recent/{node_id}` | Record that the caller opened a node (needs view rights); answers the list |
+| POST | `/api/recent/seed` | Send a browser's old list once (`node_ids`, at most 10, newest first); answers the list |
 | PATCH | `/api/favorites/reorder` | Save the favorites' order |
 
 ### Webhooks

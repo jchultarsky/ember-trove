@@ -304,6 +304,18 @@ CI job is too slow a feedback loop for selector work.
   The page's reads of `/api/focus` and `/api/dashboard/projects` carry
   that query, so a `page.route` glob without it matches nothing: match
   on `url.pathname`.
+- **Recent** (#422, recent.spec.ts): the sidebar's list is
+  `getByTestId('recent-section')`, its rows buttons named by the title.
+  `GET /api/recent` is the list to assert on. Creating a node records it
+  for its maker, so a spec's fixtures fill the identity's list: assert on
+  the order of ids, not the whole list. To exercise the old browser list,
+  set `ember_trove_last_subject` to `E2E_SUBJECT` beside
+  `ember_trove_recent`, then reload: an unknown subject clears it first.
+- **Every node a spec creates is now a sidebar button** (#422): Recent
+  holds what the identity created through the API too, as a button
+  named by the title. A fixture titled "e2e exit revert …" made
+  `getByRole('button', { name: 'Revert' })` a strict-mode violation.
+  Give page controls `exact: true`, or scope them to `main`.
 - **The Project Plan** (S12, plan.spec.ts): a Project's page has
   `node-plan` and no `node-events` (an Area the reverse). Rows are
   `plan-row` with `data-kind` (`milestone`, `event`, `task`); an event

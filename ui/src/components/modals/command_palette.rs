@@ -7,7 +7,7 @@
 //!
 //! Sections, in display order:
 //!
-//! 1. **Recent** — top 5 entries from `crate::recent::read_recent()`
+//! 1. **Recent** — top 5 entries of the account's list (`crate::recent`)
 //!    (localStorage-backed).  Shown only when the query is blank, as
 //!    a "no-typing-needed" fast path.
 //! 2. **Search results** — live, 300ms-debounced, up to 8 results from
@@ -41,7 +41,7 @@ use crate::app::ShowCapture;
 use crate::components::dark_mode_toggle::Theme;
 use crate::components::layout::ShowHelp;
 use crate::components::toast::{ToastLevel, push_toast};
-use crate::recent::{RecentEntry, read_recent};
+use crate::recent::RecentList;
 
 // ── PaletteAction ─────────────────────────────────────────────────────────────
 //
@@ -507,7 +507,8 @@ pub fn CommandPalette(
     let query: RwSignal<String> = RwSignal::new(String::new());
     let results = crate::components::node_picker::use_node_search(query);
     let people = crate::components::node_picker::use_people_search(query);
-    let recent: RwSignal<Vec<RecentEntry>> = RwSignal::new(Vec::new());
+    let recent_list = expect_context::<RecentList>();
+    let recent = recent_list.0;
     let highlight: RwSignal<usize> = RwSignal::new(0);
     let input_ref: NodeRef<html::Input> = NodeRef::new();
 
@@ -519,14 +520,14 @@ pub fn CommandPalette(
     let theme = use_context::<RwSignal<Theme>>();
     let refresh = use_context::<RwSignal<u32>>();
 
-    // Reset state every time the palette opens and populate Recent from
-    // localStorage.
+    // Reset state every time the palette opens, and read the Recent list
+    // again (another device may have added to it).
     Effect::new(move |_| {
         if show.get() {
             crate::usage::did(common::usage::Action::PaletteOpened);
             query.set(String::new());
             results.set(Vec::new());
-            recent.set(read_recent());
+            crate::recent::refresh(recent_list);
             highlight.set(0);
         }
     });
