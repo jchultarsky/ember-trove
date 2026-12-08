@@ -716,11 +716,12 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   `REREAD_EVERY_MS` and when a bell opens, always for `local_today()`.
   - What is listed, in what order, and the count are the server's answer
     (`common::notification`): don't filter, sort or count in the page.
-  - Up to three bells are in the DOM at once (others hidden by CSS),
-    each with its own test id: `notification-bell` beside the sidebar's
-    search box, `notification-bell-collapsed` in the header of a
-    collapsed sidebar, `notification-bell-mobile` in the phone's top bar.
-    Not in the header's icon row: it pushed "Ember Trove" off its line.
+  - Two bells are in the DOM (one hidden by CSS), each with its own
+    test id: `notification-bell` in the sidebar's header, in both sidebar
+    states, and `notification-bell-mobile` in the phone's top bar (#437).
+    Not beside the search box: it took width from search. The header has
+    room because the theme switch is in the sidebar's footer; don't put
+    a third icon back in the header, or "Ember Trove" loses its line.
   - A dismiss takes the row off at once and puts it back if the server
     refuses; the keyboard goes to the panel (`tabindex="-1"`), not to the
     page. Escape closes the panel and returns to the bell
