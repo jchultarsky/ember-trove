@@ -110,6 +110,50 @@ fn notification_icon(kind: Kind) -> &'static str {
     }
 }
 
+/// Where the open panel is drawn: against the window, under the bell.
+///
+/// The panel is put at the end of `<body>` (a `Portal`) and placed with
+/// `position: fixed` (#435). Drawn inside the sidebar it was cut to a strip
+/// at the sidebar's edge: the sidebar's list scrolls (`overflow-y-auto`),
+/// and that clips anything sticking out sideways too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Placement {
+    top: f64,
+    /// Distance from the window's left edge, or from its right edge when
+    /// the panel opens leftwards.
+    side: f64,
+    align_right: bool,
+}
+
+/// The panel's width in CSS pixels (`w-80`), as the placement assumes it.
+const PANEL_WIDTH: f64 = 320.0;
+/// The space kept between the panel and the window's edges.
+const MARGIN: f64 = 8.0;
+
+impl Placement {
+    /// Under the bell whose box is `(left, right, bottom)`, kept inside a
+    /// window `width` wide.
+    fn under(left: f64, right: f64, bottom: f64, width: f64, align_right: bool) -> Self {
+        let panel = PANEL_WIDTH.min(width - 2.0 * MARGIN).max(0.0);
+        let room = (width - panel - MARGIN).max(MARGIN);
+        let side = if align_right {
+            (width - right).clamp(MARGIN, room)
+        } else {
+            left.clamp(MARGIN, room)
+        };
+        Self {
+            top: bottom + MARGIN,
+            side,
+            align_right,
+        }
+    }
+
+    fn style(self) -> String {
+        let edge = if self.align_right { "right" } else { "left" };
+        format!("top: {}px; {edge}: {}px;", self.top, self.side)
+    }
+}
+
 /// The bell and its panel. `align_right` opens the panel leftwards from a
 /// bell at the right edge (the phone's top bar).
 #[component]
@@ -119,8 +163,21 @@ pub fn NotificationBell(
 ) -> impl IntoView {
     let ctx = expect_context::<Notifications>();
     let open = RwSignal::new(false);
+    let placement = RwSignal::new(None::<Placement>);
     let wrapper = NodeRef::<leptos::html::Div>::new();
     let button = NodeRef::<leptos::html::Button>::new();
+    let panel = NodeRef::<leptos::html::Div>::new();
+
+    let place = move || {
+        let width = web_sys::window()
+            .and_then(|w| w.inner_width().ok())
+            .and_then(|v| v.as_f64())
+            .unwrap_or(PANEL_WIDTH + 2.0 * MARGIN);
+        button.get_untracked().map(|b| {
+            let r = b.get_bounding_client_rect();
+            Placement::under(r.left(), r.right(), r.bottom(), width, align_right)
+        })
+    };
 
     let close = move || {
         open.set(false);
@@ -129,7 +186,7 @@ pub fn NotificationBell(
         }
     };
 
-    // A press anywhere outside closes the panel.
+    // A press anywhere outside the bell and its panel closes the panel.
     let outside = window_event_listener(leptos::ev::mousedown, move |ev| {
         use wasm_bindgen::JsCast;
         if !open.get_untracked() {
@@ -142,29 +199,38 @@ pub fn NotificationBell(
                 wrapper
                     .get_untracked()
                     .is_some_and(|w| w.contains(Some(&t)))
+                    || panel.get_untracked().is_some_and(|p| p.contains(Some(&t)))
             });
         if !inside {
             open.set(false);
         }
     });
-    on_cleanup(move || outside.remove());
+    // The panel is placed when it opens; a window that changes size would
+    // leave it beside the bell, so it closes.
+    let resized = window_event_listener(leptos::ev::resize, move |_| {
+        if open.get_untracked() {
+            open.set(false);
+        }
+    });
+    on_cleanup(move || {
+        outside.remove();
+        resized.remove();
+    });
+    let on_escape = move |ev: leptos::ev::KeyboardEvent| {
+        if ev.key() == "Escape" && open.get_untracked() {
+            ev.stop_propagation();
+            close();
+        }
+    };
 
     let label = move || match ctx.unread() {
         0 => "Notifications".to_string(),
         1 => "Notifications, 1 unread".to_string(),
         n => format!("Notifications, {n} unread"),
     };
-    let panel_side = if align_right { "right-0" } else { "left-0" };
 
     view! {
-        <div class="relative flex-shrink-0" node_ref=wrapper
-            on:keydown=move |ev: leptos::ev::KeyboardEvent| {
-                if ev.key() == "Escape" && open.get_untracked() {
-                    ev.stop_propagation();
-                    close();
-                }
-            }
-        >
+        <div class="relative flex-shrink-0" node_ref=wrapper on:keydown=on_escape>
             <button
                 type="button"
                 node_ref=button
@@ -178,10 +244,11 @@ pub fn NotificationBell(
                 aria-expanded=move || if open.get() { "true" } else { "false" }
                 on:click=move |_| {
                     let now = !open.get_untracked();
-                    open.set(now);
                     if now {
+                        placement.set(place());
                         ctx.load();
                     }
+                    open.set(now);
                 }
             >
                 <span aria-hidden="true" class="material-symbols-outlined" style="font-size: 20px;">
@@ -202,7 +269,15 @@ pub fn NotificationBell(
                 }}
             </button>
             {move || open.get().then(|| view! {
-                <NotificationPanel ctx=ctx side=panel_side on_leave=Callback::new(move |()| open.set(false)) />
+                <leptos::portal::Portal>
+                    <NotificationPanel
+                        ctx=ctx
+                        panel=panel
+                        style=placement.get_untracked().map(Placement::style).unwrap_or_default()
+                        on_keydown=Callback::new(on_escape)
+                        on_leave=Callback::new(move |()| open.set(false))
+                    />
+                </leptos::portal::Portal>
             })}
         </div>
     }
@@ -211,10 +286,18 @@ pub fn NotificationBell(
 #[component]
 fn NotificationPanel(
     ctx: Notifications,
-    side: &'static str,
+    panel: NodeRef<leptos::html::Div>,
+    style: String,
+    on_keydown: Callback<leptos::ev::KeyboardEvent>,
     on_leave: Callback<()>,
 ) -> impl IntoView {
-    let panel = NodeRef::<leptos::html::Div>::new();
+    // The panel is at the end of the page, not after the bell: the keyboard
+    // goes into it when it opens, or Tab from the bell would skip it.
+    Effect::new(move |_| {
+        if let Some(p) = panel.get() {
+            let _ = p.focus();
+        }
+    });
     // A dismissed row takes its button with it: the keyboard goes back to
     // the panel, not to the page's shortcuts.
     let refocus = Callback::new(move |()| {
@@ -222,13 +305,13 @@ fn NotificationPanel(
             let _ = p.focus();
         }
     });
-    let class = format!(
-        "absolute {side} top-full mt-2 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border \
-         border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-lg"
-    );
+    let class = "fixed z-50 w-80 max-w-[calc(100vw-1rem)] rounded-xl border \
+                 border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 shadow-lg \
+                 outline-none";
     view! {
         <div role="dialog" aria-label="Notifications" data-testid="notification-panel" class=class
-            tabindex="-1" node_ref=panel>
+            style=style tabindex="-1" node_ref=panel
+            on:keydown=move |ev| on_keydown.run(ev)>
             <div class="flex items-center justify-between gap-2 px-3 py-2 border-b \
                         border-stone-100 dark:border-stone-800">
                 <h2 class="text-sm font-semibold text-stone-800 dark:text-stone-100">"Notifications"</h2>
@@ -344,5 +427,50 @@ fn NotificationRow(
                 })
             />
         </li>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_panel_opens_under_the_bell_from_its_left_edge() {
+        let p = Placement::under(200.0, 230.0, 60.0, 1280.0, false);
+        assert_eq!(
+            p,
+            Placement {
+                top: 68.0,
+                side: 200.0,
+                align_right: false
+            }
+        );
+        assert_eq!(p.style(), "top: 68px; left: 200px;");
+    }
+
+    #[test]
+    fn a_bell_near_the_right_edge_never_pushes_the_panel_off_the_window() {
+        // Left-aligned from a bell 40px from the edge: moved in to fit.
+        let p = Placement::under(1240.0, 1270.0, 60.0, 1280.0, false);
+        assert_eq!(p.side, 1280.0 - PANEL_WIDTH - MARGIN);
+        // The phone's top bar: opens leftwards from the bell's right edge.
+        let p = Placement::under(330.0, 360.0, 48.0, 375.0, true);
+        assert_eq!(
+            p,
+            Placement {
+                top: 56.0,
+                side: 15.0,
+                align_right: true
+            }
+        );
+        assert_eq!(p.style(), "top: 56px; right: 15px;");
+    }
+
+    #[test]
+    fn a_window_narrower_than_the_panel_keeps_the_margin() {
+        let p = Placement::under(2.0, 30.0, 40.0, 300.0, false);
+        assert_eq!(p.side, MARGIN);
+        let p = Placement::under(270.0, 299.0, 40.0, 300.0, true);
+        assert_eq!(p.side, MARGIN);
     }
 }

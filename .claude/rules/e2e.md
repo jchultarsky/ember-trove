@@ -390,6 +390,14 @@ CI job is too slow a feedback loop for selector work.
   behind, so never assert the count's number or the list's length: scope
   to a row with `filter({ hasText: stamp })`. Days come from `localISO`,
   the browser's own. A row's dismiss button is "Dismiss <title>".
+  `openBell` checks the panel is whole (`expectWhole`, #435).
+- **A clipped element is still "visible", and a click still lands**
+  (2026-12-08, #435): `toBeVisible()` ignores an ancestor's overflow clip,
+  and Playwright's click scrolls a scroll container sideways to reach a
+  clipped control. So a popup cut to a sliver by the sidebar passed every
+  test. To hold a popup to being usable, ask
+  `document.elementFromPoint` at its corners before anything is clicked
+  (`expectWhole` in notifications.spec.ts).
 - **Account numbers** (S10c, company_accounts.spec.ts): test ids
   `company-accounts`, `company-account-row`, `account-label`,
   `account-number`, `add-account-form`, `edit-account-form`,
