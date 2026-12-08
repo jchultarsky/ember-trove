@@ -1501,10 +1501,11 @@ pub(crate) async fn restore_into(
     // the notes they hang on. Only rows the archive's own text and people
     // back up (`BackupData::restorable_mentions`).
     for m in data.restorable_mentions() {
-        let (table, column, id) = match (m.node_id, m.note_id, m.task_id) {
-            (Some(node), None, None) => ("node_mentions", "node_id", node.0),
-            (None, Some(note), None) => ("note_mentions", "note_id", note.0),
-            (None, None, Some(task)) => ("task_mentions", "task_id", task.0),
+        let (table, column, id) = match (m.node_id, m.note_id, m.task_id, m.brief_node_id) {
+            (Some(node), None, None, None) => ("node_mentions", "node_id", node.0),
+            (None, Some(note), None, None) => ("note_mentions", "note_id", note.0),
+            (None, None, Some(task), None) => ("task_mentions", "task_id", task.0),
+            // A Brief's rows go in after the Briefs, below.
             _ => continue,
         };
         // SECURITY: `table` and `column` are the two literals above.
@@ -1555,6 +1556,24 @@ pub(crate) async fn restore_into(
         .await
         // Never include the row: it's user content.
         .map_err(|e| ApiError::Internal(format!("insert brief failed: {e}")))?;
+    }
+    // A Brief's mentions (#426, slice 2), now that the Briefs are in.
+    // Only rows `restorable_mentions` lets through: on a restored node
+    // whose Brief's text holds the token.
+    for m in data.restorable_mentions() {
+        let (None, None, None, Some(node)) = (m.node_id, m.note_id, m.task_id, m.brief_node_id)
+        else {
+            continue;
+        };
+        sqlx::query(
+            "INSERT INTO brief_mentions (node_id, person_id) VALUES ($1, $2) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(node.0)
+        .bind(m.person_id.0)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| ApiError::Internal(format!("insert mention failed: {e}")))?;
     }
 
     // Focus (#282). An entry whose project isn't in the archive is skipped:

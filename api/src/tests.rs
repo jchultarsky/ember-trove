@@ -1670,6 +1670,7 @@ impl crate::repo::brief::BriefRepo for StubBriefRepo {
                 updated_at: now,
                 via_token: false,
                 via_token_name: None,
+                mentions: vec![],
             },
             common::brief::BriefSave::Create,
         ))
@@ -1926,6 +1927,19 @@ impl crate::repo::mention::MentionRepo for StubMentionRepo {
         MENTION_READERS.with(|v| v.borrow_mut().push(("for_node", reader.to_string())));
         Ok(vec![Self::ada(reader)])
     }
+    async fn for_brief(
+        &self,
+        _: NodeId,
+        reader: &str,
+        held: &[common::id::PersonId],
+    ) -> Result<Vec<common::mention::MentionName>, EmberTroveError> {
+        MENTION_READERS.with(|v| v.borrow_mut().push(("for_brief", reader.to_string())));
+        Ok(if held.is_empty() {
+            vec![]
+        } else {
+            vec![Self::ada(reader)]
+        })
+    }
     async fn for_notes(
         &self,
         notes: &[(common::id::NoteId, Vec<common::id::PersonId>)],
@@ -1969,6 +1983,7 @@ impl crate::repo::mention::MentionRepo for StubMentionRepo {
             in_body: true,
             notes: 2,
             tasks: 0,
+            in_brief: false,
         }])
     }
 }
@@ -7164,6 +7179,7 @@ async fn mentioned_in_is_for_the_persons_owner_only() {
             "in_body": true,
             "notes": 2,
             "tasks": 0,
+            "in_brief": false,
         }])
     );
     // Listed among what this account can open, not among everything.
@@ -9519,6 +9535,40 @@ async fn a_projects_editor_saves_a_tidied_brief() {
     assert_eq!(body["headline"], "On track");
     assert_eq!(body["points"], serde_json::json!(["a"]));
     assert_eq!(body["author_id"], "test-sub");
+}
+
+/// #426, slice 2: a saved Brief's mentions ride on its answer, read for
+/// the caller and with the ids its text holds; a Brief with no token is
+/// not asked about.
+#[tokio::test]
+async fn a_saved_briefs_names_are_read_for_the_caller() {
+    mention_reads();
+    let ada =
+        common::mention::mention_token("Ada", common::id::PersonId(Uuid::from_u128(AZ_PERSON)));
+    let (status, body) = brief_call(
+        fake_claims(),
+        "PUT",
+        AZ_MY_PROJECT,
+        "",
+        serde_json::json!({ "pitch": "We ship.", "points": [format!("Ask {ada}")] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["mentions"][0]["display_name"], "Ada");
+    assert_eq!(body["mentions"][0]["mine"], true);
+    assert_eq!(mention_reads(), [("for_brief", "test-sub".to_string())]);
+
+    let (status, body) = brief_call(
+        fake_claims(),
+        "PUT",
+        AZ_MY_PROJECT,
+        "",
+        serde_json::json!({ "pitch": "No one." }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.get("mentions").is_none(), "{body}");
+    assert_eq!(mention_reads(), []);
 }
 
 #[tokio::test]

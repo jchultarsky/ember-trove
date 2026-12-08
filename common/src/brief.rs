@@ -58,6 +58,12 @@ pub struct ProjectBrief {
     /// That token's name, told to `author_id` only ([`Self::for_reader`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via_token_name: Option<String>,
+    /// The people its text mentions, as the reader may be told them
+    /// (#426, slice 2): per reader, filled by the routes that answer a
+    /// Brief, after their access check. Never stored, never in a backup
+    /// (the backup reads none) and never in History.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<crate::mention::MentionName>,
 }
 
 impl ProjectBrief {
@@ -159,6 +165,48 @@ pub fn normalize(input: &BriefInput) -> Result<BriefFields, BriefError> {
         pitch: pitch.to_string(),
         points,
     })
+}
+
+impl BriefFields {
+    /// The Brief's three fields as one text, for its mentions of people
+    /// (#426, slice 2): the headline, the pitch and the points, a blank
+    /// line apart. A token can't span two fields: a mention's label
+    /// stops at a line end (`common::mention`).
+    #[must_use]
+    pub fn text(&self) -> String {
+        let mut parts: Vec<&str> = Vec::with_capacity(self.points.len() + 2);
+        if let Some(h) = &self.headline {
+            parts.push(h);
+        }
+        parts.push(&self.pitch);
+        parts.extend(self.points.iter().map(String::as_str));
+        parts.join("\n\n")
+    }
+}
+
+/// The people a Brief's save makes mention rows for (#426, slice 2):
+/// those the save **added** (`added_mentions(before, after)`), less any
+/// that the node's body mentions with no row there (`unreal_in_body`).
+///
+/// SECURITY: "Move Status section into Brief" saves text its presser did
+/// not type: the body's Status section. A co-editor can plant a token
+/// with the id of the owner's person in that section; the body gives it
+/// no row (S9). Moved into the Brief by the owner, it would be "added"
+/// by the owner's save, and so made real. Leaving out what the body has
+/// as an unreal token carries over only the presser's mentions that were
+/// already real, as a copy of a node does (`NodeRepo::duplicate`). It
+/// can understate (someone who types, in the Brief, a person the body
+/// holds an unreal token of): it never reveals.
+#[must_use]
+pub fn mentions_to_make(
+    before: &str,
+    after: &str,
+    unreal_in_body: &[crate::id::PersonId],
+) -> Vec<crate::id::PersonId> {
+    crate::mention::added_mentions(before, after)
+        .into_iter()
+        .filter(|p| !unreal_in_body.contains(p))
+        .collect()
 }
 
 impl ProjectBrief {
@@ -289,7 +337,10 @@ fn superseded_words(metadata: &serde_json::Value) -> Option<String> {
         .and_then(|a| a.first())
         .and_then(|v| v.as_str());
     let s = text("headline").or_else(|| text("pitch")).or(first_point)?;
-    let line = s.lines().next().unwrap_or(s).trim();
+    // A mention reads "@label" (#426): History never shows a raw token,
+    // and is read by every viewer, so it names nobody.
+    let line = crate::mention::plain(s.lines().next().unwrap_or(s).trim());
+    let line = line.trim();
     if line.chars().count() > MAX {
         Some(format!("{}\u{2026}", truncate(line, MAX - 1)))
     } else {
@@ -576,6 +627,7 @@ mod tests {
             updated_at: now - Duration::minutes(1),
             via_token: false,
             via_token_name: None,
+            mentions: vec![],
         }
     }
 
@@ -951,6 +1003,68 @@ mod tests {
                 "{} points: a brief holds at most {MAX_POINTS}.",
                 MAX_POINTS + 1
             )
+        );
+    }
+
+    // ── Mentions in a Brief (#426, slice 2) ─────────────────────────────
+
+    fn person(n: u128) -> crate::id::PersonId {
+        crate::id::PersonId(Uuid::from_u128(n))
+    }
+
+    #[test]
+    fn a_briefs_text_holds_every_field_and_no_token_spans_two() {
+        use crate::mention::{mention_token, mentioned_ids};
+        let f = BriefFields {
+            headline: Some(format!("Call {}", mention_token("Ada", person(1)))),
+            pitch: format!("With {}", mention_token("Bo", person(2))),
+            points: vec![
+                format!("Ask {}", mention_token("Cy", person(3))),
+                // Half a token in one point and the rest in the next: none.
+                "@[Dee".into(),
+                format!("](person:{})", Uuid::from_u128(4).hyphenated()),
+            ],
+        };
+        assert_eq!(
+            mentioned_ids(&f.text()),
+            vec![person(1), person(2), person(3)]
+        );
+        // No headline: the pitch leads, and nothing is lost.
+        let g = BriefFields {
+            headline: None,
+            ..f
+        };
+        assert_eq!(mentioned_ids(&g.text()), vec![person(2), person(3)]);
+    }
+
+    #[test]
+    fn a_save_makes_only_what_it_added_and_nothing_the_body_holds_unreal() {
+        use crate::mention::mention_token;
+        let ada = mention_token("Ada", person(1));
+        let bo = mention_token("Bo", person(2));
+        // Ada was there already: a later save around her makes nothing.
+        assert_eq!(
+            mentions_to_make(&format!("x {ada}"), &format!("x {ada} {bo}"), &[]),
+            vec![person(2)]
+        );
+        // Moved from the body, where Bo's token has no row: not made.
+        assert!(mentions_to_make("", &bo, &[person(2)]).is_empty());
+        // Ada is not held back by Bo's unreal token.
+        assert_eq!(
+            mentions_to_make("", &format!("{ada} {bo}"), &[person(2)]),
+            vec![person(1)]
+        );
+    }
+
+    #[test]
+    fn history_shows_a_superseded_briefs_mention_as_its_label() {
+        use crate::mention::mention_token;
+        let now = Timestamp::now();
+        let mut b = brief("a", 0, now);
+        b.headline = Some(format!("Call {}", mention_token("Ada", person(1))));
+        assert_eq!(
+            superseded_summary(&superseded_metadata(&b)).as_deref(),
+            Some("was: Call @Ada")
         );
     }
 }

@@ -774,6 +774,14 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   `TaskEditor` (`ResizableEditor` with `no_vault`) and on
   `NewTaskForm`'s input (`MentionPicker::for_line`), which leaves Enter to
   the form unless someone is highlighted.
+- **A Brief's names** (#426, slice 2; `node_brief.rs`): the pitch is
+  `render_note(pitch, &brief.mentions)` (the checked path, vault chips
+  included), each point `title_view`, the headline `plain_line_view`
+  (text, never Markdown). `render_markdown_plain` names nobody: don't
+  use it for a Brief again. Each field has its own `MentionPicker`
+  (`for_line` on the headline); a field's keydown stops propagation
+  when the picker used the key, so Enter on a highlighted person never
+  reaches the form's submit, and Ctrl/⌘+Enter still saves.
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.

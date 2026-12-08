@@ -9,6 +9,11 @@
 //! A save and the History entry for the Brief it replaces commit together
 //! in one transaction holding the Brief's row lock, so a supersede can
 //! neither lose the old words nor record them twice.
+//!
+//! Its mentions of people (#426, slice 2) are synced in that transaction
+//! too (`repo::mention::sync_brief_on`), by the body's rule: a row only
+//! for a mention the save adds, of the saver's own person, and never for
+//! a token the node's body holds with no row (`mentions_to_make`).
 
 use async_trait::async_trait;
 use common::when::Timestamp;
@@ -104,6 +109,7 @@ impl From<Row> for ProjectBrief {
             updated_at: r.updated_at,
             via_token: r.via_token,
             via_token_name: r.via_token_name,
+            mentions: Vec::new(),
         }
     }
 }
@@ -228,8 +234,22 @@ impl BriefRepo for PgBriefRepo {
         actor: &ActivityActor,
         via: Option<&ViaToken>,
     ) -> Result<(ProjectBrief, BriefSave), EmberTroveError> {
+        // The new text's mentions, and the body's unreal ones, before the
+        // transaction opens: a scan holds no locks (api.md, "Mentions").
+        let new_text = fields.text();
+        let mentioned = common::mention::mentioned_ids(&new_text);
+        let unreal = if mentioned.is_empty() {
+            Vec::new()
+        } else {
+            super::mention::unreal_in_body(&self.pool, node).await?
+        };
         let mut tx = self.pool.begin().await.map_err(db("begin"))?;
         let current = locked(&mut tx, node).await?;
+        // The Brief as it was: a bounded text (`MAX_PITCH`, `MAX_POINTS`).
+        let old_text = current
+            .as_ref()
+            .map(|c| c.fields().text())
+            .unwrap_or_default();
         if let Some(why) =
             common::brief::version_refusal(current.as_ref().map(|c| c.updated_at), expected)
         {
@@ -315,6 +335,8 @@ impl BriefRepo for PgBriefRepo {
             })?,
         };
         let brief: ProjectBrief = row.ok_or_else(stale)?.into();
+        let make = common::brief::mentions_to_make(&old_text, &new_text, &unreal);
+        super::mention::sync_brief_on(&mut tx, node, &mentioned, &make, &actor.subject_id).await?;
         tx.commit().await.map_err(db("commit"))?;
         Ok((brief, mode))
     }
