@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.60.2] - 2026-12-08
+
 ### Changed
 
 - **The notifications bell is in the sidebar's header** (#437), in both
