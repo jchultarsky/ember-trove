@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.60.1] - 2026-12-08
+
 ### Fixed
 
 - **The notifications panel is whole again on desktop** (#435). Opened from
