@@ -166,7 +166,10 @@ pub struct EntityCounts {
 /// (`BackupMention::task_id`). An older release would read such a row as
 /// one with no text and drop it, so the number moves. Archives of 3 to
 /// 23 still restore: none holds one.
-pub const SCHEMA_VERSION: u32 = 24;
+/// 25 (#426, slice 2): a mention row can be a Brief's
+/// (`BackupMention::brief_node_id`), for the same reason. Archives of 3
+/// to 24 still restore: none holds one.
+pub const SCHEMA_VERSION: u32 = 25;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -848,6 +851,14 @@ impl BackupData {
             .filter(|t| t.node_id.is_some())
             .map(|t| (t.id, mentioned_ids(&t.title)))
             .collect();
+        // A Brief comes back only on a restored node (`api::backup`).
+        let restored: std::collections::HashSet<_> = self.nodes.iter().map(|n| n.id).collect();
+        let briefs: HashMap<_, Vec<_>> = self
+            .briefs
+            .iter()
+            .filter(|b| restored.contains(&b.node_id))
+            .map(|b| (b.node_id, mentioned_ids(&b.fields().text())))
+            .collect();
         // The ids a text may hold for each person: their own, and the
         // ids of people merged into them.
         let mut stands_for: HashMap<crate::id::PersonId, crate::id::PersonId> = HashMap::new();
@@ -864,19 +875,30 @@ impl BackupData {
             let Some(owner) = owners.get(&m.person_id) else {
                 continue;
             };
-            let backed = match (m.node_id, m.note_id, m.task_id) {
-                (Some(node), None, None) => {
+            let backed = match (m.node_id, m.note_id, m.task_id, m.brief_node_id) {
+                (Some(node), None, None, None) => {
                     bodies.get(&node).is_some_and(|ids| holds(ids, m.person_id))
                 }
-                (None, Some(note), None) => notes
+                (None, Some(note), None, None) => notes
                     .get(&note)
                     .is_some_and(|(author, ids)| author == owner && holds(ids, m.person_id)),
-                (None, None, Some(task)) => {
+                (None, None, Some(task), None) => {
                     titles.get(&task).is_some_and(|ids| holds(ids, m.person_id))
+                }
+                (None, None, None, Some(node)) => {
+                    briefs.get(&node).is_some_and(|ids| holds(ids, m.person_id))
                 }
                 _ => false,
             };
-            if backed && seen.insert((m.node_id, m.note_id, m.task_id, m.person_id)) {
+            if backed
+                && seen.insert((
+                    m.node_id,
+                    m.note_id,
+                    m.task_id,
+                    m.brief_node_id,
+                    m.person_id,
+                ))
+            {
                 kept.push(m.clone());
             }
         }
@@ -1133,12 +1155,14 @@ mod tests {
             node_id: Some(node),
             note_id: None,
             task_id: None,
+            brief_node_id: None,
             person_id: person,
         };
         let on_note = |note, person| BackupMention {
             node_id: None,
             note_id: Some(note),
             task_id: None,
+            brief_node_id: None,
             person_id: person,
         };
         assert_eq!(
@@ -1208,6 +1232,7 @@ mod tests {
                 node_id: None,
                 note_id: None,
                 task_id: Some(task),
+                brief_node_id: None,
                 person_id: ada,
             }]
         );
@@ -1218,13 +1243,77 @@ mod tests {
         );
     }
 
+    /// Format 25 (#426, slice 2): a Brief's mention comes back only where
+    /// the Brief does, on a restored node, and its text holds the token.
+    #[test]
+    fn a_briefs_mentions_come_back_only_where_backed() {
+        use crate::id::{NodeId, PersonId};
+        use crate::mention::{BackupMention, mention_token};
+        let id = |n: u128| uuid::Uuid::from_u128(n);
+        let ada = PersonId(id(1));
+        let (node, plain, unrestored) = (NodeId(id(10)), NodeId(id(11)), NodeId(id(12)));
+        let token = mention_token("Ada", ada);
+        let a_node = |nid: NodeId| {
+            serde_json::json!({
+                "id": nid, "owner_id": "alice", "node_type": "project", "title": nid.0.to_string(),
+                "slug": nid.0.to_string(), "body": "", "metadata": {}, "status": "draft",
+                "tags": [], "pinned": false, "edge_count": 0,
+                "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z"
+            })
+        };
+        let a_brief = |nid: NodeId, point: &str| {
+            serde_json::json!({
+                "node_id": nid, "headline": null, "pitch": "", "points": [point],
+                "author_id": "alice", "stated_at": "2026-12-01T00:00:00Z",
+                "updated_at": "2026-12-01T00:00:00Z"
+            })
+        };
+        let data: BackupData = serde_json::from_value(serde_json::json!({
+            "nodes": [a_node(node), a_node(plain)],
+            "edges": [], "tags": [], "notes": [], "attachments": [], "tasks": [],
+            "briefs": [
+                a_brief(node, &format!("Call {token}")),
+                a_brief(plain, "Call nobody"),
+                a_brief(unrestored, &format!("Call {token}")),
+            ],
+            "people": [
+                { "id": ada, "owner_id": "alice", "display_name": "Ada", "emails": [], "phones": [],
+                  "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z" }
+            ],
+            "mentions": [
+                { "brief_node_id": node, "person_id": ada },
+                { "brief_node_id": node, "person_id": ada },
+                { "brief_node_id": plain, "person_id": ada },
+                { "brief_node_id": unrestored, "person_id": ada },
+                { "brief_node_id": node, "person_id": id(2) },
+                { "node_id": node, "brief_node_id": node, "person_id": ada }
+            ]
+        }))
+        .expect("an archive");
+        assert_eq!(
+            data.restorable_mentions(),
+            [BackupMention {
+                node_id: None,
+                note_id: None,
+                task_id: None,
+                brief_node_id: Some(node),
+                person_id: ada,
+            }]
+        );
+        let written = serde_json::to_value(&data).expect("json");
+        assert_eq!(
+            written["mentions"][0],
+            serde_json::json!({ "brief_node_id": node, "person_id": ada })
+        );
+    }
+
     /// Format 15 (S8c): the archive carries the aliases a merge leaves,
     /// and a mention whose text holds the old id is still backed.
     #[test]
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 24);
+        assert_eq!(SCHEMA_VERSION, 25);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )
@@ -1299,12 +1388,14 @@ mod tests {
                     node_id: Some(node),
                     note_id: None,
                     task_id: None,
+                    brief_node_id: None,
                     person_id: ada
                 },
                 BackupMention {
                     node_id: None,
                     note_id: Some(note),
                     task_id: None,
+                    brief_node_id: None,
                     person_id: ada
                 },
             ]

@@ -10,6 +10,9 @@
 //!   never a silent overwrite of someone else's words.
 //! - Brief text is user content: never logged. Markdown in it is rendered
 //!   by the UI's ammonia pipeline.
+//! - The people it mentions (#426, slice 2) ride on the answer, for the
+//!   caller, after the access check ([`name_briefs`]): never for the
+//!   Brief's author, never for "everyone".
 
 use axum::{
     Extension, Json, Router,
@@ -51,6 +54,7 @@ async fn get_brief(
     let mut brief = state.briefs.get(node).await?;
     if let Some(b) = &mut brief {
         b.for_reader(&claims.sub);
+        name_briefs(&state, &claims.sub, std::slice::from_mut(b)).await?;
     }
     Ok(Json(brief))
 }
@@ -86,7 +90,32 @@ async fn save_brief(
         )
         .await?;
     brief.for_reader(&claims.sub);
+    name_briefs(&state, &claims.sub, std::slice::from_mut(&mut brief)).await?;
     Ok(Json(brief))
+}
+
+/// Fill each Brief's `mentions` with the people its text mentions, as
+/// `reader` may be told them (`MentionRepo::for_brief`: S9's rule 2,
+/// under the ids the text holds). The caller has already checked that
+/// `reader` may read every one of `briefs`. A Brief with no token is not
+/// asked about.
+pub(crate) async fn name_briefs(
+    state: &AppState,
+    reader: &str,
+    briefs: &mut [ProjectBrief],
+) -> Result<(), ApiError> {
+    for brief in briefs {
+        let held = common::mention::mentioned_ids(&brief.fields().text());
+        brief.mentions = if held.is_empty() {
+            Vec::new()
+        } else {
+            state
+                .mentions
+                .for_brief(brief.node_id, reader, &held)
+                .await?
+        };
+    }
+    Ok(())
 }
 
 #[derive(Debug, serde::Deserialize)]

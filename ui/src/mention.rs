@@ -1275,26 +1275,50 @@ pub fn title_view(title: &str, names: &[MentionName]) -> leptos::prelude::AnyVie
                 let html = crate::markdown::render_markdown_inline(words);
                 view! { {lead}<span inner_html=html></span>{trail} }.into_any()
             }
-            Piece::Mention(m) => match names.iter().find(|n| n.person_id == m.person_id) {
-                Some(n) if n.mine => view! {
-                    <a class="mention m-title" href=format!("/people/{}", n.link_target().0)>
-                        {n.display_name.clone()}
-                    </a>
-                }
-                .into_any(),
-                Some(n) => {
-                    view! { <span class="mention">{n.display_name.clone()}</span> }.into_any()
-                }
-                None => view! {
-                    <span class="mention-unresolved" title="Not linked to a person">
-                        {format!("@{}", m.label)}
-                    </span>
-                }
-                .into_any(),
-            },
+            Piece::Mention(m) => mention_view(&m, names),
         })
         .collect();
     parts.into_any()
+}
+
+/// A line shown as text, not Markdown (a Brief's headline, #426 slice
+/// 2), with each mention as [`title_view`] shows it: a link to the
+/// reader's own person, a name, or `@label` unresolved. The words are
+/// text nodes; nothing is ever HTML.
+pub fn plain_line_view(line: &str, names: &[MentionName]) -> leptos::prelude::AnyView {
+    use common::mention::{Piece, pieces};
+    use leptos::prelude::*;
+    let parts: Vec<AnyView> = pieces(line)
+        .into_iter()
+        .map(|piece| match piece {
+            Piece::Text(words) => words.to_string().into_any(),
+            Piece::Mention(m) => mention_view(&m, names),
+        })
+        .collect();
+    parts.into_any()
+}
+
+/// One mention, as a line shows it.
+fn mention_view(
+    m: &common::mention::Mention<'_>,
+    names: &[MentionName],
+) -> leptos::prelude::AnyView {
+    use leptos::prelude::*;
+    match names.iter().find(|n| n.person_id == m.person_id) {
+        Some(n) if n.mine => view! {
+            <a class="mention m-title" href=format!("/people/{}", n.link_target().0)>
+                {n.display_name.clone()}
+            </a>
+        }
+        .into_any(),
+        Some(n) => view! { <span class="mention">{n.display_name.clone()}</span> }.into_any(),
+        None => view! {
+            <span class="mention-unresolved" title="Not linked to a person">
+                {format!("@{}", m.label)}
+            </span>
+        }
+        .into_any(),
+    }
 }
 
 /// A task's title (#426) as plain words, with each mention's name (or

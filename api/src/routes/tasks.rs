@@ -800,15 +800,16 @@ pub(crate) async fn dashboard_entries(
         .map(|(project, area_id, area_title)| (project, (area_id, area_title)))
         .collect();
 
+    let mut briefs = brief_result?;
+    for b in &mut briefs {
+        // A token's name is its author's (#412).
+        b.for_reader(&claims.sub);
+    }
+    // The people each Brief mentions, for this reader (#426, slice 2).
+    // The caller checked the reader may view every node passed in.
+    crate::routes::briefs::name_briefs(state, &claims.sub, &mut briefs).await?;
     let mut brief_map: std::collections::HashMap<NodeId, common::brief::ProjectBrief> =
-        brief_result?
-            .into_iter()
-            .map(|mut b| {
-                // A token's name is its author's (#412).
-                b.for_reader(&claims.sub);
-                (b.node_id, b)
-            })
-            .collect();
+        briefs.into_iter().map(|b| (b.node_id, b)).collect();
 
     // Blockers (S7b): each project's own unmet dependencies, and how
     // many of its tasks say "Blocked". SECURITY: both counted as the

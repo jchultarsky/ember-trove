@@ -282,6 +282,12 @@ CI job is too slow a feedback loop for selector work.
   `task-editor`. In a row, the owner's name is `a.mention`, someone
   else's `span.mention`, nobody's `.mention-unresolved` (`@label`).
   Names come with `GET /api/nodes/{id}/tasks` as each row's `mentions`.
+- **Brief mentions** (#426, brief_mentions.spec.ts): the fields are
+  `getByLabel('Headline' | 'Pitch' | 'Points')` in `brief-editor`; names
+  show in `brief-headline`, `brief-pitch` and `brief-points` as in a
+  task row (`a.mention`, `span.mention`, `.mention-unresolved`). Names
+  come with `GET /api/nodes/{id}/brief` as `mentions` (absent when
+  none). A "Mentioned in" row says `Brief`.
 - **People at a collision** (S8b, people_collision.spec.ts):
   - Test ids: `carry-over`, `carry-review`, `carried-mark`,
     `carry-kept-edit`; on a node `add-here`, `already-here`,

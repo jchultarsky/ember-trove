@@ -463,6 +463,14 @@ async fn merge_once(
     .bind([kept.0, gone.0])
     .execute(&mut *tx)
     .await?;
+    // A Brief's rows (#426, slice 2): a Brief, too, has several writers.
+    sqlx::query(
+        "SELECT 1 FROM brief_mentions WHERE person_id = ANY($1) \
+         ORDER BY node_id, person_id FOR UPDATE",
+    )
+    .bind([kept.0, gone.0])
+    .execute(&mut *tx)
+    .await?;
     // The events they are named on (S11a), held the same way. They are
     // no part of the plan or its token: nothing about them is shown or
     // chosen, they follow the person.
@@ -545,8 +553,8 @@ async fn merge_once(
     .await?;
     // Mention rows the same way. Where the kept person is mentioned in
     // the same text already, the other's row is left for the cascade.
-    // A body's rows first and a task title's (both held already), then
-    // a note's.
+    // A body's rows first, a task title's and a Brief's (all held
+    // already), then a note's.
     sqlx::query(
         "UPDATE node_mentions m SET person_id = $1 WHERE m.person_id = $2 \
          AND NOT EXISTS (SELECT 1 FROM node_mentions k \
@@ -560,6 +568,15 @@ async fn merge_once(
         "UPDATE task_mentions m SET person_id = $1 WHERE m.person_id = $2 \
          AND NOT EXISTS (SELECT 1 FROM task_mentions k \
                          WHERE k.task_id = m.task_id AND k.person_id = $1)",
+    )
+    .bind(kept.0)
+    .bind(gone.0)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE brief_mentions m SET person_id = $1 WHERE m.person_id = $2 \
+         AND NOT EXISTS (SELECT 1 FROM brief_mentions k \
+                         WHERE k.node_id = m.node_id AND k.person_id = $1)",
     )
     .bind(kept.0)
     .bind(gone.0)

@@ -520,11 +520,16 @@ pub struct PersonMention {
     /// an answer of a release before it.
     #[serde(default)]
     pub tasks: u32,
+    /// The node's Brief mentions the person (#426, slice 2). False from
+    /// an answer of a release before it.
+    #[serde(default)]
+    pub in_brief: bool,
 }
 
 /// One stored mention, as a backup holds it: a person, and the node
-/// body, the note or the task title that mentions them (exactly one of
-/// the three; a task's from format 24, #426).
+/// body, the note, the task title or the Brief that mentions them
+/// (exactly one of the four; a task's from format 24, a Brief's from
+/// format 25, #426).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct BackupMention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -533,6 +538,9 @@ pub struct BackupMention {
     pub note_id: Option<NoteId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<TaskId>,
+    /// The node whose Brief mentions the person (#426, slice 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_node_id: Option<NodeId>,
     pub person_id: PersonId,
 }
 
