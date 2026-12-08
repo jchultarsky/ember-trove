@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.62.0] - 2026-12-08
+
 ### Added
 
 - **Mention people in a Project's Brief** (#426, second slice). Type `@`
