@@ -381,9 +381,9 @@ CI job is too slow a feedback loop for selector work.
   `wipe` deletes people, then companies, then people again. Other
   specs' people carry lines too: scope a suggestion with
   `filter({ hasText: stamp })`.
-- **The bell** (#433, notifications.spec.ts): `notification-bell` (beside
-  the sidebar's search box; `notification-bell-collapsed` and
-  `notification-bell-mobile` are in the DOM too, so scope the count to one),
+- **The bell** (#433, notifications.spec.ts): `notification-bell` (in
+  the sidebar's header, in both states; `notification-bell-mobile` is in
+  the DOM too, so scope the count to one),
   `notification-count`, `notification-panel` (a `dialog`), rows
   `notification` with `data-tier` (`act`/`info`) and `data-read`, and
   `no-notifications`. Other specs leave Data health findings and events
