@@ -222,6 +222,18 @@ Append new entries as you learn them. Format: **Symptom → Cause → Fix → da
 
 ## Leptos / WASM
 
+### A popup opened from the sidebar shows as a sliver
+- **Symptom:** a dropdown opened from a control in the sidebar paints only
+  the part inside the sidebar; the rest can't be seen or clicked. e2e was
+  green (#435, v3.60.0).
+- **Cause:** the sidebar's list is `overflow-y-auto`, and a scroll container
+  clips both ways, so an `absolute` child is cut at its edge. The tests
+  missed it: `toBeVisible()` ignores clipping, and a Playwright click
+  scrolls the container sideways to reach the control.
+- **Fix:** draw the popup in a `Portal` with `position: fixed` at the
+  control's box (`notifications.rs`, `Placement`), and test with
+  `document.elementFromPoint` at its corners. — 2026-12-08
+
 ### Focusing a button right after the state that enables it
 - **Symptom:** `el.focus()` on a button does nothing (e2e `toBeFocused`
   fails), though the button is enabled a moment later.
