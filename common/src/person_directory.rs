@@ -143,7 +143,15 @@ mod tests {
 
     #[test]
     fn a_token_is_told_the_matching_fields_and_nothing_else() {
-        let p = ada();
+        // A fixed id: the check below looks for the secrets in the JSON's
+        // text, and a random id held "555" about once in a few hundred runs
+        // (CI, 2026-12-08). This one holds none of them.
+        let p = Person {
+            id: PersonId(uuid::Uuid::from_u128(
+                0x0123_4567_89ab_4def_8000_0000_0000_0001,
+            )),
+            ..ada()
+        };
         let json = serde_json::to_value(DirectoryEntry::of(&p)).unwrap();
         let mut keys: Vec<&str> = json
             .as_object()
