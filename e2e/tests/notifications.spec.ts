@@ -1,5 +1,5 @@
 import { test, expect, localISO, createProject, addTask, deleteNodesByPrefix } from './fixtures';
-import type { APIRequestContext, Page } from '@playwright/test';
+import type { APIRequestContext, Locator, Page } from '@playwright/test';
 
 /**
  * In-app notifications (#433): the bell lists the reader's own day, worked
@@ -25,7 +25,35 @@ async function openBell(page: Page) {
   await page.getByTestId('notification-bell').click();
   const panel = page.getByTestId('notification-panel');
   await expect(panel).toBeVisible();
+  await expectWhole(panel);
   return panel;
+}
+
+/**
+ * #435: the panel was cut to a strip by the sidebar it was drawn in. A
+ * clipped element is still "visible", and Playwright's click scrolls the
+ * sidebar sideways to reach it, so neither caught it. Ask the page what is
+ * under each corner instead, before anything is clicked.
+ */
+async function expectWhole(panel: Locator) {
+  const corners = await panel.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const inset = 6;
+    const points = [
+      [r.left + inset, r.top + inset],
+      [r.right - inset, r.top + inset],
+      [r.left + inset, r.bottom - inset],
+      [r.right - inset, r.bottom - inset],
+    ];
+    return {
+      width: r.width,
+      inWindow: r.left >= 0 && r.right <= window.innerWidth,
+      hits: points.map(([x, y]) => el.contains(document.elementFromPoint(x, y))),
+    };
+  });
+  expect(corners.width).toBeGreaterThan(250);
+  expect(corners.inWindow).toBe(true);
+  expect(corners.hits).toEqual([true, true, true, true]);
 }
 
 test('a task due today is in the bell, leads to its row, and is then read', async ({
@@ -98,4 +126,34 @@ test('dismiss takes an item off, mark all reads the rest, and Escape closes the 
   const titles = (list.items as { title: string }[]).map((n) => n.title);
   expect(titles).not.toContain(`${MARK}dentist ${stamp}`);
   expect(titles).toContain(`${MARK}water plants ${stamp}`);
+});
+
+test('the panel is whole at phone width and with the sidebar collapsed (#435)', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const project = await createProject(request, `${MARK}narrow ${stamp}`);
+  await addTask(request, project.id, { title: `${MARK}call back ${stamp}`, due_date: localISO(0) });
+
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto('/tasks/my-day');
+  await expect(page.locator('main')).toBeVisible();
+  await page.getByTestId('notification-bell-mobile').click();
+  const panel = page.getByTestId('notification-panel');
+  await expectWhole(panel);
+  await expect(panel.getByTestId('notification').filter({ hasText: `call back ${stamp}` })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.locator('button[title="Collapse sidebar"]').click();
+  try {
+    await page.getByTestId('notification-bell-collapsed').click();
+    await expectWhole(panel);
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
+  } finally {
+    await page.locator('button[title="Expand sidebar"]').click();
+  }
 });

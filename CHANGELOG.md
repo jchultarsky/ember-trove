@@ -6,6 +6,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.60.1] - 2026-12-08
+
+### Fixed
+
+- **The notifications panel is whole again on desktop** (#435). Opened from
+  the bell beside the sidebar's search, it was cut to a narrow strip at the
+  sidebar's edge, so its items and buttons couldn't be read or clicked with
+  a mouse. It now opens over the page, under the bell, and stays inside the
+  window at any width.
+
 ## [3.60.0] - 2026-12-07
 
 ### Added

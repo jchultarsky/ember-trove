@@ -725,6 +725,14 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     refuses; the keyboard goes to the panel (`tabindex="-1"`), not to the
     page. Escape closes the panel and returns to the bell
     (`stop_propagation`); a press outside closes it.
+  - **The panel is drawn in a `Portal`, placed with `position: fixed`**
+    under the bell (`Placement::under`, kept inside the window; #435).
+    Drawn inside the sidebar it was cut to a strip: the sidebar's list
+    scrolls (`overflow-y-auto`), which clips sideways too. Anything that
+    opens from a control in the sidebar does the same. The panel takes
+    the keyboard when it opens (it is at the end of `<body>`, so Tab from
+    the bell would skip it), handles its own Escape, and closes when the
+    window changes size.
   - A title is text, never `inner_html`. An item's tier is told by a
     warm left edge **and** words for screen readers, never colour alone.
 - **Vault references** (#417; `ui/src/vault.rs`,
