@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.61.0] - 2026-12-08
+
 ### Added
 
 - **Mention people in a task's title** (#426, first slice). Type `@` in a
