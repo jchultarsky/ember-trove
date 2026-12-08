@@ -149,7 +149,7 @@ test('the panel is whole at phone width and with the sidebar collapsed (#435)', 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.locator('button[title="Collapse sidebar"]').click();
   try {
-    await page.getByTestId('notification-bell-collapsed').click();
+    await page.getByTestId('notification-bell').click();
     await expectWhole(panel);
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);

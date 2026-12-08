@@ -6,6 +6,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The notifications bell is in the sidebar's header** (#437), in both
+  sidebar states, so the search box has its full width again. The light
+  and dark switch moved to the sidebar's footer, beside your name, to
+  make room.
+
 ## [3.60.1] - 2026-12-08
 
 ### Fixed

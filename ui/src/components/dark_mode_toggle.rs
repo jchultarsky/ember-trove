@@ -23,6 +23,8 @@ pub fn DarkModeToggle() -> impl IntoView {
     view! {
         <button
             class="p-1.5 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            type="button"
+            title=label
             aria-label=label
             on:click=move |_| {
                 theme.update(|t| {
@@ -33,7 +35,7 @@ pub fn DarkModeToggle() -> impl IntoView {
                 });
             }
         >
-            <span class="material-symbols-outlined">{icon}</span>
+            <span aria-hidden="true" class="material-symbols-outlined" style="font-size: 18px;">{icon}</span>
         </button>
     }
 }

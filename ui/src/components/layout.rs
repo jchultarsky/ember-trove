@@ -12,7 +12,6 @@ use crate::{
         admin_view::AdminView,
         backup_view::BackupView,
         bulk_permissions_view::BulkPermissionsView,
-        dark_mode_toggle::DarkModeToggle,
         data_health_view::DataHealthView,
         graph_view::GraphView,
         modals::{
@@ -622,7 +621,11 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
     }
 }
 
-/// Sidebar header: banner icon + title + (?) help + dark-mode toggle.
+/// Sidebar header: banner icon + title + (?) help + the notifications bell.
+///
+/// The bell lives here in both sidebar states (#437): beside the search box
+/// it took width from search. The theme switch moved to the sidebar's
+/// footer to make room, so the title keeps its line.
 #[component]
 fn SidebarHeader(collapsed: SidebarCollapsed) -> impl IntoView {
     let app_version = expect_context::<AppVersion>();
@@ -690,14 +693,9 @@ fn SidebarHeader(collapsed: SidebarCollapsed) -> impl IntoView {
                             </span>
                         </button>
                     })}
-                    <DarkModeToggle />
                 </div>
             </div>
-            // A collapsed sidebar hides the title, and with it the bell
-            // beside the search box: this one stands in for it (#433).
-            <div class:hidden=move || !collapsed.get()>
-                <crate::components::notifications::NotificationBell test_id="notification-bell-collapsed" />
-            </div>
+            <crate::components::notifications::NotificationBell test_id="notification-bell" />
         </div>
     }
 }

@@ -72,13 +72,8 @@ pub fn Sidebar(
                     }.into_any()
                 } else {
                     view! {
-                        // The bell sits beside the search box (#433): in the
-                        // header it pushed the app's name off its line.
-                        <div class="px-1 mb-1 flex items-center gap-1">
-                            <div class="flex-1 min-w-0">
-                                <SearchBar />
-                            </div>
-                            <crate::components::notifications::NotificationBell test_id="notification-bell" />
+                        <div class="px-1 mb-1">
+                            <SearchBar />
                         </div>
                     }.into_any()
                 }
@@ -175,6 +170,9 @@ pub fn Sidebar(
                     if is_collapsed {
                         Some(view! {
                             <div class="flex flex-col gap-1">
+                                <div class="flex justify-center text-stone-500 dark:text-stone-400">
+                                    <crate::components::dark_mode_toggle::DarkModeToggle />
+                                </div>
                                 <button
                                     class="flex items-center justify-center w-full p-2 rounded-lg
                                         text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800
@@ -207,9 +205,16 @@ pub fn Sidebar(
                     } else {
                         Some(view! {
                             <div class="space-y-1 px-1">
-                                <span class="block text-xs text-stone-500 dark:text-stone-400 truncate">
-                                    {name}
-                                </span>
+                                // The theme switch sits here, not in the
+                                // header, which holds the bell (#437).
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="block text-xs text-stone-500 dark:text-stone-400 truncate">
+                                        {name}
+                                    </span>
+                                    <span class="flex-shrink-0 text-stone-400 dark:text-stone-500">
+                                        <crate::components::dark_mode_toggle::DarkModeToggle />
+                                    </span>
+                                </div>
                                 <a href="/tokens"
                                     class="text-xs text-stone-400 hover:text-amber-500
                                            dark:hover:text-amber-400 flex items-center gap-1 transition-colors"
