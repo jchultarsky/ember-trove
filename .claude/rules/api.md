@@ -420,11 +420,41 @@ cargo check && cargo clippy -- -D warnings
   - the table is one step deep, always: a merge re-points the aliases
     of the one who goes, and a trigger refuses an alias that is a
     living person's id;
-  - `make_body_rows` runs twice at most: a save that waited on a merge
+  - `make_shared_rows` runs twice at most: a save that waited on a merge
     finds the person gone, and sees the alias only when asked again.
 - No report of tokens with no row ("leftovers") is built: an alias
   leaves none, and a deleted person's show as unresolved on the page
   (owner decision, 2026-11-19).
+
+## Mentions in task titles (#426, slice 1)
+
+- A task's title is a text with several writers, as a body is: the body's
+  rule 1, unchanged. `insert_task` and `PgTaskRepo::update` call
+  `repo::mention::sync_task_on` in the transaction that writes the title,
+  with `make = added_mentions(old title, new title)` and the **saver**
+  (`TaskRepo::update` takes it; the route passes `&claims.sub`). A save
+  that sends no title syncs nothing. The rows are `task_mentions`
+  (migration 075), never `node_mentions`: one text's rows are never read
+  for another's. Body and title share `make_shared_rows` /
+  `drop_shared_rows` through `Shared`.
+- `update` reads the old title `FOR UPDATE` first, then writes, then
+  syncs: the title's row, then people, then mention rows (the body's
+  order).
+- Rule 2 reads through the task's **current** node (`for_tasks` joins
+  `node_tasks` and `nodes`): a moved task keeps its rows and is named to
+  whoever its new node allows. A task in the trash names nobody and keeps
+  its rows.
+- Names ride on `ListedTask`, `MyDayTask` and `TaskSummary` (never on
+  `Task`), filled by `routes::tasks::title_mentions` for `claims.sub`,
+  after the route's own checks: the node's list, the three feeds, the
+  dashboard's top tasks (and so Focus), and the bell (`name_feed`). A new
+  route that answers a task list fills them the same way.
+- The merge holds `task_mentions` rows after the body's and moves them
+  like them. A backup carries them as `BackupMention.task_id` (format
+  24); `restorable_mentions` keeps one only where the title holds the
+  token and the task comes back as a task.
+- Plain text built on the server from a title uses
+  `common::mention::with_names` (names as told, else `@label`).
 
 ## Merging two people (S8c, #363)
 
@@ -491,7 +521,7 @@ cargo check && cargo clippy -- -D warnings
   - the merge holds the body rows (`node_mentions`) of its two people
     before it moves any, and a body's save holds **the rows it is
     about to delete** in a statement of its own before it deletes them
-    (`drop_body_rows`). Without both, a save that takes the kept
+    (`drop_shared_rows`). Without both, a save that takes the kept
     person's token out and leaves the other's left a real mention with
     no row;
   - **a save holds nothing it would not hold anyway, only sooner, and
@@ -517,7 +547,7 @@ cargo check && cargo clippy -- -D warnings
     does not. Only the merge sorts what it locks, and the merge is the
     one that gives way;
   - a note's save makes all its rows again each time, and asks twice
-    as a body's does (`sync_note_on`, `make_body_rows`): a statement
+    as a body's does (`sync_note_on`, `make_shared_rows`): a statement
     that waited for a merge finds the person gone and sees the alias
     only when asked again. Asked once, a note written during a merge
     had no row for its mention until its next edit.

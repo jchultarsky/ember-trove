@@ -61,9 +61,15 @@ pub fn ResizableEditor(
     fit_to_text: bool,
     /// The `@` picker (S9): given for a note's editor, where text may
     /// mention people. It must be made for this `value` and `node_ref`.
-    /// Task and capture editors pass none.
+    /// A task's title passes one with `no_vault` (#426); a capture's
+    /// editor passes none.
     #[prop(optional)]
     mentions: Option<MentionPicker>,
+    /// Leave out the vault button that a note's editor shows beside the
+    /// picker: a task's title (#426) mentions people but holds no vault
+    /// reference.
+    #[prop(optional)]
+    no_vault: bool,
 ) -> impl IntoView {
     // Track the last reported height so a plain click (mouseup without a resize)
     // doesn't fire a redundant save.
@@ -224,7 +230,7 @@ pub fn ResizableEditor(
             </div>
             // A note's editor may hold vault references (#417), as it may
             // mention people.
-            {mentions.map(|_| view! {
+            {mentions.filter(|_| !no_vault).map(|_| view! {
                 <div class="flex justify-end -mt-1">
                     <crate::components::vault_insert::VaultInsert value=value textarea=textarea_ref />
                 </div>

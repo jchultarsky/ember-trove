@@ -3,7 +3,8 @@
 //! `common::mention` reads the syntax. This module holds the two rules
 //! that make a mention safe, each in one place:
 //!
-//! 1. **Who may make one** ([`sync_body_on`], [`sync_note_on`]). A row
+//! 1. **Who may make one** ([`sync_body_on`], [`sync_task_on`],
+//!    [`sync_note_on`]). A row
 //!    is written only for a mention **the save itself adds**, of a person
 //!    who belongs to the account saving. Without a row nobody is named.
 //!    A person's id is not a secret (a sharee sees it in a shared
@@ -44,7 +45,7 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use common::EmberTroveError;
-use common::id::{NodeId, NoteId, PersonId};
+use common::id::{NodeId, NoteId, PersonId, TaskId};
 use common::mention::{BackupMention, MentionName, PersonMention};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -91,7 +92,36 @@ fn still_mentioned(ids: u8) -> String {
 const HELD_IS_THEIRS: &str = "(held.id = p.id OR held.id IN \
        (SELECT a.old_id FROM person_aliases a WHERE a.person_id = p.id))";
 
-/// The one statement that makes rows for a node's body: for the people
+/// A text that more than one person writes (#426): a node's body, or a
+/// task's title. Both are written by any editor of the node, so both
+/// follow one rule: a row only for a mention the save adds, of the
+/// saver's own person. Each has its own table (migration 057's reason:
+/// one text's rows are never read for another's).
+#[derive(Clone, Copy, Debug)]
+enum Shared {
+    Body(NodeId),
+    Task(TaskId),
+}
+
+impl Shared {
+    /// The table and its key column. Fixed names, never input: they are
+    /// written into the statements' text.
+    fn table(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Body(_) => ("node_mentions", "node_id"),
+            Self::Task(_) => ("task_mentions", "task_id"),
+        }
+    }
+
+    fn id(self) -> Uuid {
+        match self {
+            Self::Body(n) => n.0,
+            Self::Task(t) => t.0,
+        }
+    }
+}
+
+/// The one statement that makes rows for a shared text: for the people
 /// in `make` who belong to `saver`, and nobody else.
 ///
 /// One statement, so an id of another account's person and an id of
@@ -110,9 +140,9 @@ const HELD_IS_THEIRS: &str = "(held.id = p.id OR held.id IN \
 /// a second go, and it changed the order in which one save's rows lie
 /// in the table, which is the order a later save deletes them in: where
 /// `main` was in step with an account purge, that was not.
-async fn make_body_rows(
+async fn make_shared_rows(
     conn: &mut PgConnection,
-    node: NodeId,
+    text: Shared,
     make: &[PersonId],
     saver: &str,
 ) -> Result<(), EmberTroveError> {
@@ -120,8 +150,9 @@ async fn make_body_rows(
         return Ok(());
     }
     let ids: Vec<Uuid> = make.iter().map(|p| p.0).collect();
+    let (table, key) = text.table();
     let insert = format!(
-        "INSERT INTO node_mentions (node_id, person_id) \
+        "INSERT INTO {table} ({key}, person_id) \
          SELECT $1, p.id FROM people p \
          WHERE {theirs} AND p.owner_id = $3 \
          FOR KEY SHARE OF p \
@@ -137,7 +168,7 @@ async fn make_body_rows(
     // same nothing.)
     for _ in 0..2 {
         let made = sqlx::query(&insert)
-            .bind(node.0)
+            .bind(text.id())
             .bind(&ids)
             .bind(saver)
             .execute(&mut *conn)
@@ -151,7 +182,7 @@ async fn make_body_rows(
     Ok(())
 }
 
-/// Delete a node's rows for people its body no longer mentions.
+/// Delete a shared text's rows for people it no longer mentions.
 ///
 /// The rows it is about to delete are held first, by a statement of its
 /// own. A merge under way holds the body rows of its two people
@@ -171,26 +202,27 @@ async fn make_body_rows(
 /// order it meets the people; a save that holds rows of two of them it
 /// has no business with, in another order, is ended or ends the purge.
 /// (`a_save_beside_a_purge_*` in the pg tests hold the pair to that.)
-async fn drop_body_rows(
+async fn drop_shared_rows(
     conn: &mut PgConnection,
-    node: NodeId,
+    text: Shared,
     mentioned: &[PersonId],
 ) -> Result<(), EmberTroveError> {
     let ids: Vec<Uuid> = mentioned.iter().map(|p| p.0).collect();
+    let (table, key) = text.table();
     sqlx::query(&format!(
-        "SELECT 1 FROM node_mentions m WHERE m.node_id = $1 AND NOT {kept} FOR UPDATE",
+        "SELECT 1 FROM {table} m WHERE m.{key} = $1 AND NOT {kept} FOR UPDATE",
         kept = still_mentioned(2),
     ))
-    .bind(node.0)
+    .bind(text.id())
     .bind(&ids)
     .execute(&mut *conn)
     .await
     .map_err(db("sync mentions"))?;
     sqlx::query(&format!(
-        "DELETE FROM node_mentions m WHERE m.node_id = $1 AND NOT {kept}",
+        "DELETE FROM {table} m WHERE m.{key} = $1 AND NOT {kept}",
         kept = still_mentioned(2),
     ))
-    .bind(node.0)
+    .bind(text.id())
     .bind(&ids)
     .execute(&mut *conn)
     .await
@@ -227,8 +259,25 @@ pub(crate) async fn sync_body_on(
     make: &[PersonId],
     saver: &str,
 ) -> Result<(), EmberTroveError> {
-    make_body_rows(conn, node, make, saver).await?;
-    drop_body_rows(conn, node, mentioned).await
+    make_shared_rows(conn, Shared::Body(node), make, saver).await?;
+    drop_shared_rows(conn, Shared::Body(node), mentioned).await
+}
+
+/// The same for a task's title (#426), which any editor of its node
+/// writes: `mentioned` is everyone the saved title mentions, `make` the
+/// people this save **added** (`added_mentions(old title, new title)`).
+/// Runs on the connection of the transaction that wrote the title, after
+/// the task's row is locked by that write (the body's order: the text's
+/// row, then people, then rows here).
+pub(crate) async fn sync_task_on(
+    conn: &mut PgConnection,
+    task: TaskId,
+    mentioned: &[PersonId],
+    make: &[PersonId],
+    saver: &str,
+) -> Result<(), EmberTroveError> {
+    make_shared_rows(conn, Shared::Task(task), make, saver).await?;
+    drop_shared_rows(conn, Shared::Task(task), mentioned).await
 }
 
 /// The rows of a copy (`to`) of the node `from`: for the people the body
@@ -293,7 +342,7 @@ pub(crate) async fn sync_note_on(
 ) -> Result<(), EmberTroveError> {
     let ids: Vec<Uuid> = mentioned.iter().map(|p| p.0).collect();
     if !ids.is_empty() {
-        // Twice at most, as for a body (`make_body_rows`): a statement
+        // Twice at most, as for a body (`make_shared_rows`): a statement
         // that waited for a merge finds the person gone, and sees the
         // alias only when asked again. Asked once, a note written
         // during a merge kept no row for its mention until it was next
@@ -353,26 +402,30 @@ pub(crate) async fn aliases_all_on(
 }
 
 /// Every stored mention, all accounts: the backup's read, on its one
-/// snapshot (`backup::read_snapshot`). A note in the trash is not backed
-/// up, so its rows aren't either.
+/// snapshot (`backup::read_snapshot`). A note or a task in the trash is
+/// not backed up, so its rows aren't either.
 pub(crate) async fn list_all_on(
     conn: &mut PgConnection,
 ) -> Result<Vec<BackupMention>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>, Uuid)>(
-        "SELECT node_id, NULL::uuid, person_id FROM node_mentions \
+    let rows = sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>, Option<Uuid>, Uuid)>(
+        "SELECT node_id, NULL::uuid, NULL::uuid, person_id FROM node_mentions \
          UNION ALL \
-         SELECT NULL::uuid, m.note_id, m.person_id FROM note_mentions m \
+         SELECT NULL::uuid, m.note_id, NULL::uuid, m.person_id FROM note_mentions m \
          JOIN node_notes nn ON nn.id = m.note_id AND nn.deleted_at IS NULL \
-         ORDER BY 1, 2, 3",
+         UNION ALL \
+         SELECT NULL::uuid, NULL::uuid, m.task_id, m.person_id FROM task_mentions m \
+         JOIN node_tasks nt ON nt.id = m.task_id AND nt.deleted_at IS NULL \
+         ORDER BY 1, 2, 3, 4",
     )
     .fetch_all(&mut *conn)
     .await
     .map_err(db("list_all mentions"))?;
     Ok(rows
         .into_iter()
-        .map(|(node, note, person)| BackupMention {
+        .map(|(node, note, task, person)| BackupMention {
             node_id: node.map(NodeId),
             note_id: note.map(NoteId),
+            task_id: task.map(TaskId),
             person_id: PersonId(person),
         })
         .collect())
@@ -407,8 +460,18 @@ pub trait MentionRepo: Send + Sync {
         reader: &str,
     ) -> Result<HashMap<NoteId, Vec<MentionName>>, EmberTroveError>;
 
-    /// "Mentioned in": the nodes that mention `person` in their body or
-    /// in a note not in the trash, among those `reader` can open
+    /// The same for each of `tasks`' titles (#426), each with the ids its
+    /// own title holds. Who is told a name is read through the node the
+    /// task is on now. A task in the trash names nobody.
+    async fn for_tasks(
+        &self,
+        tasks: &[(TaskId, Vec<PersonId>)],
+        reader: &str,
+    ) -> Result<HashMap<TaskId, Vec<MentionName>>, EmberTroveError>;
+
+    /// "Mentioned in": the nodes that mention `person` in their body, in
+    /// a note or in a task's title (neither in the trash), among those
+    /// `reader` can open
     /// (`None`: every node, for an admin, who may read them all). No
     /// count of what is left out. The caller has checked `person` is
     /// the caller's own.
@@ -524,22 +587,76 @@ impl MentionRepo for PgMentionRepo {
         Ok(named)
     }
 
+    async fn for_tasks(
+        &self,
+        tasks: &[(TaskId, Vec<PersonId>)],
+        reader: &str,
+    ) -> Result<HashMap<TaskId, Vec<MentionName>>, EmberTroveError> {
+        let mut named: HashMap<TaskId, Vec<MentionName>> = HashMap::new();
+        let tasks: Vec<_> = tasks.iter().filter(|(_, ids)| !ids.is_empty()).collect();
+        if tasks.is_empty() {
+            return Ok(named);
+        }
+        let ids: Vec<Uuid> = tasks.iter().map(|(t, _)| t.0).collect();
+        // Which id each task's own title holds, as two arrays side by side.
+        let (of_task, held): (Vec<Uuid>, Vec<Uuid>) = tasks
+            .iter()
+            .flat_map(|(task, ids)| ids.iter().map(move |id| (task.0, id.0)))
+            .unzip();
+        let rows = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, bool)>(&format!(
+            "SELECT m.task_id, t.token_id, p.id, p.display_name, p.owner_id = $2::text \
+             FROM task_mentions m \
+             JOIN node_tasks nt ON nt.id = m.task_id AND nt.deleted_at IS NULL \
+             JOIN nodes n ON n.id = nt.node_id \
+             JOIN people p ON p.id = m.person_id \
+             JOIN LATERAL ( \
+                 SELECT DISTINCT held.id AS token_id \
+                 FROM unnest($3::uuid[], $4::uuid[]) AS held(task_id, id) \
+                 WHERE held.task_id = m.task_id AND {theirs} \
+             ) t ON true \
+             WHERE m.task_id = ANY($1) AND {named} \
+             ORDER BY m.task_id, lower(p.display_name), p.id, t.token_id",
+            theirs = HELD_IS_THEIRS,
+            named = named_to(2),
+        ))
+        .bind(&ids)
+        .bind(reader)
+        .bind(&of_task)
+        .bind(&held)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db("read mentions"))?;
+        for (task, token, id, display_name, mine) in rows {
+            named
+                .entry(TaskId(task))
+                .or_default()
+                .push(named_as((token, id, display_name, mine)));
+        }
+        Ok(named)
+    }
+
     async fn mentioned_in(
         &self,
         person: PersonId,
         reader: Option<&str>,
     ) -> Result<Vec<PersonMention>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, (Uuid, String, String, bool, i64)>(&format!(
+        let rows = sqlx::query_as::<_, (Uuid, String, String, bool, i64, i64)>(&format!(
             "WITH hits AS ( \
-                 SELECT m.node_id, true AS in_body, 0 AS notes \
+                 SELECT m.node_id, true AS in_body, 0 AS notes, 0 AS tasks \
                  FROM node_mentions m WHERE m.person_id = $1 \
                  UNION ALL \
-                 SELECT nn.node_id, false, 1 \
+                 SELECT nn.node_id, false, 1, 0 \
                  FROM note_mentions m \
                  JOIN node_notes nn ON nn.id = m.note_id AND nn.deleted_at IS NULL \
                  WHERE m.person_id = $1 \
+                 UNION ALL \
+                 SELECT nt.node_id, false, 0, 1 \
+                 FROM task_mentions m \
+                 JOIN node_tasks nt ON nt.id = m.task_id AND nt.deleted_at IS NULL \
+                 WHERE m.person_id = $1 \
              ) \
-             SELECT n.id, n.title, n.node_type::text, bool_or(h.in_body), sum(h.notes) \
+             SELECT n.id, n.title, n.node_type::text, bool_or(h.in_body), sum(h.notes), \
+                    sum(h.tasks) \
              FROM hits h JOIN nodes n ON n.id = h.node_id \
              WHERE {visible} \
              GROUP BY n.id, n.title, n.node_type \
@@ -552,7 +669,7 @@ impl MentionRepo for PgMentionRepo {
         .await
         .map_err(db("read mentioned-in"))?;
         rows.into_iter()
-            .map(|(id, node_title, kind, in_body, notes)| {
+            .map(|(id, node_title, kind, in_body, notes, tasks)| {
                 Ok(PersonMention {
                     node_id: NodeId(id),
                     node_title,
@@ -563,6 +680,7 @@ impl MentionRepo for PgMentionRepo {
                     )?,
                     in_body,
                     notes: u32::try_from(notes).unwrap_or(u32::MAX),
+                    tasks: u32::try_from(tasks).unwrap_or(u32::MAX),
                 })
             })
             .collect()

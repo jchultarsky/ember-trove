@@ -764,6 +764,16 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     `Registry` from `PRESETS` alone in the page.
   - The Vaults page (`vaults_view.rs`) checks `checked_vault` before
     sending; a refusal is the API's sentence (`UiError::explained`).
+- **A task's title with names** (#426): `crate::mention::title_view`
+  where a link may stand (the task rows), `title_words` inside a control
+  (a calendar chip, the Plan's button, a dashboard card). Both cut the
+  title with `common::mention::pieces`: words are rendered (and
+  sanitized) a piece at a time, names are text nodes. Never write a name
+  into a title's Markdown. Where no names come with the title (History
+  lines, the cascade dialog), `common::mention::plain`. The picker is on
+  `TaskEditor` (`ResizableEditor` with `no_vault`) and on
+  `NewTaskForm`'s input (`MentionPicker::for_line`), which leaves Enter to
+  the form unless someone is highlighted.
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.

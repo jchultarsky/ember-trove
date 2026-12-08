@@ -58,10 +58,12 @@ async fn current(
     let now = Timestamp::now();
     let mut items = Vec::new();
 
-    let tasks = state
+    let mut tasks = state
         .tasks
         .list_by_due_range(me, subject_scope(claims), today, today)
         .await?;
+    // The names in their titles, as this reader is told them (#426).
+    crate::routes::tasks::name_feed(state, claims, &mut tasks).await?;
     items.extend(
         tasks
             .iter()

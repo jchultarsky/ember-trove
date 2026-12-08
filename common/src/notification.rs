@@ -190,7 +190,8 @@ pub fn task_due(task: &MyDayTask, today: Date) -> Option<Notification> {
     Some(item(
         Kind::TaskDue,
         format!("{}:{}:{today}", Kind::TaskDue.word(), t.id),
-        t.title.clone(),
+        // Names as the reader is told them (#426); never a raw token.
+        crate::mention::with_names(&t.title, &task.mentions),
         Some(detail),
         format!("/nodes/{}?task={}", t.node_id, t.id),
     ))

@@ -24,6 +24,7 @@ use leptos::prelude::*;
 
 use crate::components::due_date_field::DueDateField;
 use crate::components::icon_button::{IconButton, IconButtonVariant};
+use crate::components::mention_picker::MentionPicker;
 use crate::components::resizable_editor::ResizableEditor;
 use crate::components::task_actions::TaskEditDraft;
 use crate::components::task_common::WAITING_TONE;
@@ -483,9 +484,23 @@ pub fn TaskEditor(
     /// Reopen it, from the Undo toast. Must tolerate a row that was
     /// refetched away meanwhile (`try_set`).
     reopen: Arc<dyn Fn() + Send + Sync>,
+    /// The people the title is known to mention, as this reader may know
+    /// them (#426): the row's `mentions`. A save puts the ones picked here
+    /// beside them, so the row names them before the list is read again.
+    #[prop(optional)]
+    names: Option<RwSignal<Vec<common::mention::MentionName>>>,
 ) -> impl IntoView {
+    // The `@` picker on the title (#426). Never the vault button.
+    let title_ref = NodeRef::<leptos::html::Textarea>::new();
+    let picker = MentionPicker::new(draft.title, title_ref);
+    if let Some(names) = names {
+        picker.set_known(names.get_untracked());
+    }
     let save = Callback::new(move |()| {
         if let Some(req) = draft.take_request() {
+            if let Some(names) = names {
+                names.set(picker.names());
+            }
             close.run(());
             on_save.run(req);
         }
@@ -526,6 +541,9 @@ pub fn TaskEditor(
         >
             <ResizableEditor
                 value=draft.title
+                node_ref=title_ref
+                mentions=picker
+                no_vault=true
                 placeholder="Task title\u{2026}"
                 initial_height=TaskEditorHeights::saved(task_id)
                 on_submit=save

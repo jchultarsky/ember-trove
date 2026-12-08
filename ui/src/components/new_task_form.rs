@@ -16,6 +16,7 @@ use leptos::prelude::*;
 
 use crate::components::due_date_field::DueDateField;
 use crate::components::format_helpers::local_today;
+use crate::components::mention_picker::{Dock, MentionPicker};
 use crate::components::task_common::parse_priority;
 use crate::components::task_row_scaffold::PriorityPicker;
 
@@ -38,6 +39,9 @@ pub fn NewTaskForm(
     let new_my_day = RwSignal::new(false);
     let adding = RwSignal::new(false);
     let add_error = RwSignal::new(Option::<String>::None);
+    // The `@` picker on the title (#426).
+    let title_ref = NodeRef::<leptos::html::Input>::new();
+    let picker = MentionPicker::for_line(new_title, title_ref);
 
     let do_add = move || {
         // Enter bypassed the button's `disabled`: a fast double Enter created
@@ -87,17 +91,36 @@ pub fn NewTaskForm(
                 border border-stone-200 dark:border-stone-700 space-y-2"
             data-testid="new-task-form"
         >
-            <input
-                type="text"
-                placeholder="Task title…"
-                class="w-full bg-transparent text-sm text-stone-900 dark:text-stone-100
-                    focus:outline-none placeholder-stone-400"
-                prop:value=move || new_title.get()
-                on:input=move |ev| new_title.set(event_target_value(&ev))
-                on:keydown=move |ev: leptos::ev::KeyboardEvent| {
-                    if ev.key() == "Enter" { do_add(); }
-                }
-            />
+            // Relative: the `@` list docks under the box.
+            <div class="relative">
+                {picker.view(Dock::Below)}
+                <input
+                    type="text"
+                    node_ref=title_ref
+                    placeholder="Task title…"
+                    aria-label="Task title"
+                    autocomplete="off"
+                    class="w-full bg-transparent text-sm text-stone-900 dark:text-stone-100
+                        focus:outline-none placeholder-stone-400"
+                    aria-autocomplete="list"
+                    aria-controls=move || picker.controls()
+                    aria-activedescendant=move || picker.active_descendant()
+                    prop:value=move || new_title.get()
+                    on:input=move |ev| {
+                        new_title.set(event_target_value(&ev));
+                        picker.after_input(&ev);
+                    }
+                    on:click=move |_| picker.after_click()
+                    on:keyup=move |ev: leptos::ev::KeyboardEvent| picker.on_keyup(&ev)
+                    on:blur=move |_| picker.close()
+                    on:keydown=move |ev: leptos::ev::KeyboardEvent| {
+                        // The list takes its keys first: Enter on a
+                        // highlighted person picks them, not the form.
+                        if picker.on_keydown(&ev) { return; }
+                        if ev.key() == "Enter" { do_add(); }
+                    }
+                />
+            </div>
             <div class="flex items-center gap-2 flex-wrap">
                 <PriorityPicker value=new_priority />
                 <DueDateField value=new_due />

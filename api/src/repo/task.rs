@@ -37,7 +37,14 @@ pub trait TaskRepo: Send + Sync {
 
     async fn get(&self, id: TaskId) -> Result<Task, EmberTroveError>;
 
-    async fn update(&self, id: TaskId, req: UpdateTaskRequest) -> Result<Task, EmberTroveError>;
+    /// Change a task, as saved by `saver` (#426: a title it changes makes
+    /// mention rows for the people it **adds** who are `saver`'s own).
+    async fn update(
+        &self,
+        id: TaskId,
+        saver: &str,
+        req: UpdateTaskRequest,
+    ) -> Result<Task, EmberTroveError>;
 
     /// Soft-delete: stamps `deleted_at`; the row becomes invisible to every
     /// other query but can be brought back with [`TaskRepo::restore`].
@@ -334,6 +341,7 @@ fn my_day_row_to_task(r: MyDayRow) -> Result<MyDayTask, EmberTroveError> {
         node_title: r.node_title,
         project_state,
         blocked_by: super::task_dependency::as_count(r.blocked_by),
+        mentions: vec![],
     })
 }
 
@@ -386,10 +394,14 @@ pub(crate) async fn cancel_open_on(
     Ok(done.rows_affected())
 }
 
-/// Insert a task (`TaskRepo::create`), on any executor, so capture
+/// Insert a task (`TaskRepo::create`), on a connection, so capture
 /// conversion (#234) can do it inside its transaction.
-pub(crate) async fn insert_task<'e, E: sqlx::PgExecutor<'e>>(
-    ex: E,
+///
+/// The title's mentions are recorded here, by the same connection (#426):
+/// every mention in a new title is one this save adds, made by `owner_id`,
+/// who is the saver. Call it inside a transaction.
+pub(crate) async fn insert_task(
+    conn: &mut sqlx::PgConnection,
     node_id: NodeId,
     owner_id: &str,
     req: &CreateTaskRequest,
@@ -414,11 +426,14 @@ pub(crate) async fn insert_task<'e, E: sqlx::PgExecutor<'e>>(
     .bind(priority)
     .bind(req.focus_date)
     .bind(req.due_date)
-    .fetch_one(ex)
+    .fetch_one(&mut *conn)
     .await
     .map_err(|e| EmberTroveError::Internal(format!("create task failed: {e}")))?;
 
-    row.into_task()
+    let task = row.into_task()?;
+    let mentioned = common::mention::mentioned_ids(&task.title);
+    super::mention::sync_task_on(conn, task.id, &mentioned, &mentioned, owner_id).await?;
+    Ok(task)
 }
 
 /// Every live task, all owners. A free function so the backup can run it on its one
@@ -449,7 +464,11 @@ impl TaskRepo for PgTaskRepo {
         owner_id: &str,
         req: CreateTaskRequest,
     ) -> Result<Task, EmberTroveError> {
-        insert_task(&self.pool, node_id, owner_id, &req).await
+        let failed = |e: sqlx::Error| EmberTroveError::Internal(format!("create task failed: {e}"));
+        let mut tx = self.pool.begin().await.map_err(failed)?;
+        let task = insert_task(&mut tx, node_id, owner_id, &req).await?;
+        tx.commit().await.map_err(failed)?;
+        Ok(task)
     }
 
     async fn list_for_node(
@@ -478,6 +497,7 @@ impl TaskRepo for PgTaskRepo {
             .map(|r| {
                 Ok(ListedTask {
                     blocked_by: super::task_dependency::as_count(r.blocked_by),
+                    mentions: vec![],
                     task: r.task.into_task()?,
                 })
             })
@@ -497,7 +517,28 @@ impl TaskRepo for PgTaskRepo {
         row.into_task()
     }
 
-    async fn update(&self, id: TaskId, req: UpdateTaskRequest) -> Result<Task, EmberTroveError> {
+    async fn update(
+        &self,
+        id: TaskId,
+        saver: &str,
+        req: UpdateTaskRequest,
+    ) -> Result<Task, EmberTroveError> {
+        let failed = |e: sqlx::Error| EmberTroveError::Internal(format!("update task failed: {e}"));
+        let mut tx = self.pool.begin().await.map_err(failed)?;
+        // The title as it was, read under the row's lock, when this save
+        // carries one (#426): what the save adds is told from it. A save
+        // without a title leaves the rows alone, as one without a body
+        // does for a node.
+        let before = match &req.title {
+            Some(_) => sqlx::query_scalar::<_, String>(
+                "SELECT title FROM node_tasks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+            )
+            .bind(id.0)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(failed)?,
+            None => None,
+        };
         let status_s = req.status.as_ref().map(|s| s.as_str().to_string());
         let priority_s = req.priority.as_ref().map(|p| p.as_str().to_string());
         // A move, or nothing. A request to take the task off its node
@@ -530,12 +571,19 @@ impl TaskRepo for PgTaskRepo {
         .bind(req.due_date.is_some())
         .bind(req.due_date.and_then(|d| d))
         .bind(move_to)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await
-        .map_err(|e| EmberTroveError::Internal(format!("update task failed: {e}")))?
+        .map_err(failed)?
         .ok_or_else(|| EmberTroveError::NotFound(format!("task {id} not found")))?;
 
-        row.into_task()
+        let task = row.into_task()?;
+        if let Some(before) = before {
+            let mentioned = common::mention::mentioned_ids(&task.title);
+            let added = common::mention::added_mentions(&before, &task.title);
+            super::mention::sync_task_on(&mut tx, task.id, &mentioned, &added, saver).await?;
+        }
+        tx.commit().await.map_err(failed)?;
+        Ok(task)
     }
 
     async fn delete(&self, id: TaskId) -> Result<(), EmberTroveError> {
@@ -855,6 +903,7 @@ impl TaskRepo for PgTaskRepo {
                         status: parse_status(&r.status)?,
                         priority: parse_priority(&r.priority)?,
                         due_date: r.due_date,
+                        mentions: vec![],
                     })
                 })
                 .collect::<Result<Vec<_>, EmberTroveError>>()?;

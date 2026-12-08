@@ -218,6 +218,11 @@ pub struct MyDayTask {
     /// the count existed.
     #[serde(default)]
     pub blocked_by: u32,
+    /// The people its title mentions, as this reader may know them
+    /// (#426; `repo::mention::for_tasks`). Per reader, so never on
+    /// [`Task`]. Empty from an answer of a release before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<crate::mention::MentionName>,
 }
 
 /// A task in its node's list, for one reader (S5d): the task, and how
@@ -233,6 +238,9 @@ pub struct ListedTask {
     /// See [`MyDayTask::blocked_by`].
     #[serde(default)]
     pub blocked_by: u32,
+    /// See [`MyDayTask::mentions`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<crate::mention::MentionName>,
 }
 
 impl std::ops::Deref for ListedTask {
@@ -305,6 +313,9 @@ pub struct TaskSummary {
     pub status: TaskStatus,
     pub priority: TaskPriority,
     pub due_date: Option<Date>,
+    /// See [`MyDayTask::mentions`]: for the reader of the dashboard.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<crate::mention::MentionName>,
 }
 
 /// One row in the Project Dashboard — a project node plus its task counts.
@@ -886,6 +897,7 @@ mod tests {
             node_title: project.map(|_| "p".to_string()),
             project_state: project,
             blocked_by: 0,
+            mentions: vec![],
         };
         for project in projects() {
             let t = on(project);
@@ -1280,6 +1292,7 @@ mod tests {
         let listed = serde_json::to_value(ListedTask {
             task: task.clone(),
             blocked_by: 2,
+            mentions: vec![],
         })
         .expect("serializes");
         let mut expected = plain.clone();

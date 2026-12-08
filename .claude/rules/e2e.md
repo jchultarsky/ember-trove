@@ -276,6 +276,12 @@ CI job is too slow a feedback loop for selector work.
     with `.mention` / `a.mention`. `[class="mention"]` is exactly a
     copy a writer typed, and `[class^="mention m-"]` exactly one the
     page wrote: use those two only to tell them apart.
+- **Task-title mentions** (#426, task_mentions.spec.ts): the new-task
+  box is `getByRole('textbox', { name: 'Task title' })` in
+  `new-task-form`; the editor's is `getByPlaceholder('Task title…')` in
+  `task-editor`. In a row, the owner's name is `a.mention`, someone
+  else's `span.mention`, nobody's `.mention-unresolved` (`@label`).
+  Names come with `GET /api/nodes/{id}/tasks` as each row's `mentions`.
 - **People at a collision** (S8b, people_collision.spec.ts):
   - Test ids: `carry-over`, `carry-review`, `carried-mark`,
     `carry-kept-edit`; on a node `add-here`, `already-here`,

@@ -437,7 +437,7 @@ pub fn CascadeConfirmModal() -> impl IntoView {
                                         </p>
                                         <ul class=LIST>
                                             {tasks.iter().map(|t| view! {
-                                                <li>{t.title.clone()}</li>
+                                                <li>{common::mention::plain(&t.title)}</li>
                                             }).collect_view()}
                                             {(more > 0).then(|| view! {
                                                 <li class=MORE>{format!("+{more} more")}</li>

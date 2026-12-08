@@ -12,7 +12,7 @@ use common::{
     ontology::Capability,
     task::{
         CreateTaskRequest, ListedTask, MyDayTask, ProjectDashboardEntry, ReorderTasksRequest, Task,
-        TaskCounts, UpdateTaskRequest,
+        TaskCounts, TaskSummary, UpdateTaskRequest,
     },
     task_dependency::{AddDependencyRequest, TaskDependencies, TaskLink, refused_outright},
     webhook::{EVENT_TASK_CREATED, EVENT_TASK_DELETED, EVENT_TASK_UPDATED},
@@ -141,6 +141,54 @@ async fn require_owner_to_move_out(
         .map_err(|_| ApiError::Forbidden(MOVE_OUT.to_string()))
 }
 
+/// The people each task's title mentions, as the caller may know them
+/// (#426). SECURITY: called after the route's own check that the caller
+/// may read these tasks, and always for the caller in person
+/// (`claims.sub`, never a list scope): an admin is told names as
+/// themself. Asks nothing when no title holds a mention.
+async fn title_mentions(
+    state: &AppState,
+    claims: &AuthClaims,
+    asked: Vec<(TaskId, Vec<common::id::PersonId>)>,
+) -> Result<std::collections::HashMap<TaskId, Vec<common::mention::MentionName>>, ApiError> {
+    let asked: Vec<_> = asked
+        .into_iter()
+        .filter(|(_, ids)| !ids.is_empty())
+        .collect();
+    if asked.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    Ok(state.mentions.for_tasks(&asked, &claims.sub).await?)
+}
+
+/// A task title's mentioned ids, each with the ids its own title holds
+/// (see `MentionRepo::for_node`). Collected before any `.await`.
+fn asked_of<'a>(
+    titles: impl Iterator<Item = (TaskId, &'a str)>,
+) -> Vec<(TaskId, Vec<common::id::PersonId>)> {
+    titles
+        .map(|(id, title)| (id, common::mention::mentioned_ids(title)))
+        .collect()
+}
+
+/// [`title_mentions`] for a feed's rows, in place.
+pub(crate) async fn name_feed(
+    state: &AppState,
+    claims: &AuthClaims,
+    tasks: &mut [MyDayTask],
+) -> Result<(), ApiError> {
+    let mut named = title_mentions(
+        state,
+        claims,
+        asked_of(tasks.iter().map(|t| (t.task.id, t.task.title.as_str()))),
+    )
+    .await?;
+    for t in tasks {
+        t.mentions = named.remove(&t.task.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
 // ── Handlers ──────────────────────────────────────────────────────────────────
 
 async fn list_tasks(
@@ -149,10 +197,19 @@ async fn list_tasks(
     Path(node_id): Path<Uuid>,
 ) -> Result<Json<Vec<ListedTask>>, ApiError> {
     require_viewer(state.permissions.as_ref(), &claims, NodeId(node_id)).await?;
-    let tasks = state
+    let mut tasks = state
         .tasks
         .list_for_node(NodeId(node_id), subject_scope(&claims))
         .await?;
+    let mut named = title_mentions(
+        &state,
+        &claims,
+        asked_of(tasks.iter().map(|t| (t.task.id, t.task.title.as_str()))),
+    )
+    .await?;
+    for t in &mut tasks {
+        t.mentions = named.remove(&t.task.id).unwrap_or_default();
+    }
     Ok(Json(tasks))
 }
 
@@ -223,10 +280,11 @@ async fn list_all_open(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
 ) -> Result<Json<Vec<MyDayTask>>, ApiError> {
-    let tasks = state
+    let mut tasks = state
         .tasks
         .list_open_for_owner(&claims.sub, subject_scope(&claims))
         .await?;
+    name_feed(&state, &claims, &mut tasks).await?;
     Ok(Json(tasks))
 }
 
@@ -262,7 +320,7 @@ async fn update_task(
         }
     }
 
-    let updated = state.tasks.update(TaskId(id), req).await?;
+    let updated = state.tasks.update(TaskId(id), &claims.sub, req).await?;
 
     dispatch_task_event(
         state.webhooks.clone(),
@@ -568,10 +626,11 @@ async fn my_day(
     Query(q): Query<MyDayQuery>,
 ) -> Result<Json<Vec<MyDayTask>>, ApiError> {
     let date = q.date.unwrap_or_else(|| Timestamp::now().date());
-    let tasks = state
+    let mut tasks = state
         .tasks
         .list_my_day(&claims.sub, subject_scope(&claims), date)
         .await?;
+    name_feed(&state, &claims, &mut tasks).await?;
     Ok(Json(tasks))
 }
 
@@ -598,10 +657,11 @@ async fn calendar_handler(
     .previous_day()
     .ok_or_else(|| ApiError::Validation("date underflow".into()))?;
 
-    let tasks = state
+    let mut tasks = state
         .tasks
         .list_by_due_range(&claims.sub, subject_scope(&claims), from, to)
         .await?;
+    name_feed(&state, &claims, &mut tasks).await?;
     Ok(Json(tasks))
 }
 
@@ -712,10 +772,27 @@ pub(crate) async fn dashboard_entries(
 
     let counts_map: std::collections::HashMap<NodeId, TaskCounts> =
         counts_result?.into_iter().collect();
-    let open_map: std::collections::HashMap<NodeId, (Vec<_>, bool)> = open_result?
+    let mut open_map: std::collections::HashMap<NodeId, (Vec<TaskSummary>, bool)> = open_result?
         .into_iter()
         .map(|(nid, tasks, more)| (nid, (tasks, more)))
         .collect();
+    // The names in the top tasks' titles (#426), as the caller may know
+    // them: the caller may view every node here (see above).
+    let mut named = title_mentions(
+        state,
+        claims,
+        asked_of(
+            open_map
+                .values()
+                .flat_map(|(tasks, _)| tasks.iter().map(|t| (t.id, t.title.as_str()))),
+        ),
+    )
+    .await?;
+    for (tasks, _) in open_map.values_mut() {
+        for t in tasks {
+            t.mentions = named.remove(&t.id).unwrap_or_default();
+        }
+    }
     let activity_map: std::collections::HashMap<NodeId, Timestamp> =
         activity_result?.into_iter().collect();
     let area_map: std::collections::HashMap<NodeId, (NodeId, String)> = area_result?
@@ -779,7 +856,7 @@ pub(crate) async fn dashboard_entries(
                 .get(&n.id)
                 .cloned()
                 .unwrap_or_else(|| empty.clone());
-            let (open_tasks, has_more_tasks) = open_map.get(&n.id).cloned().unwrap_or_default();
+            let (open_tasks, has_more_tasks) = open_map.remove(&n.id).unwrap_or_default();
             let last_activity_at = activity_map
                 .get(&n.id)
                 .copied()
