@@ -20,6 +20,7 @@ pub mod node_links;
 pub mod nodes;
 pub mod notes;
 pub mod notifications;
+pub(crate) mod own_mentions;
 pub mod people;
 pub mod permissions;
 pub mod project_focus;

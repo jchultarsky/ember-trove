@@ -9,7 +9,7 @@
 //! Captures have their own identity (#240): a wall of sticky notes
 //! (`StickyPaper`), not task-style rows, each showing how long it has
 //! waited (`common::capture::CaptureAge`). A card renders its text as
-//! Markdown, line breaks kept (`crate::markdown::render_capture`). While
+//! Markdown, line breaks kept (`crate::markdown::render_capture_named`). While
 //! one is edited it spans the whole row, in the notes' `ResizableEditor`
 //! opened to fit its text.
 //!
@@ -43,6 +43,7 @@ use leptos::wasm_bindgen::JsCast;
 use crate::app::TaskRefresh;
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::{IconButton, IconButtonVariant};
+use crate::components::mention_picker::MentionPicker;
 use crate::components::page_header::PageHeader;
 use crate::components::resizable_editor::ResizableEditor;
 use crate::components::sticky_note::{CAPTURE_ICON, PaperPicker, StickyPaper};
@@ -339,11 +340,15 @@ fn CaptureRow(
     let busy = RwSignal::new(false);
     let converting = RwSignal::new(false);
     let body = StoredValue::new(capture.body);
+    // Who its mentions name: the owner's own people, as the API read
+    // them (#426, slice 3). A save's answer brings them anew.
+    let names = StoredValue::new(capture.mentions);
     // The stored paper, and the one being picked while editing (#273). A
     // signal, so a save shows the new paper at once, not after the refetch.
     let stored_color = RwSignal::new(capture.color);
     let draft_color = RwSignal::new(capture.color);
     let edit_ref: NodeRef<html::Textarea> = NodeRef::new();
+    let picker = MentionPicker::new(draft, edit_ref);
 
     // A key aimed at this card does what its button would. Registered
     // while mounted only.
@@ -404,6 +409,7 @@ fn CaptureRow(
                 Ok(saved) => {
                     // Show what was saved now; the refetch only confirms it.
                     body.try_set_value(saved.body);
+                    names.try_set_value(saved.mentions);
                     stored_color.try_set(saved.color);
                     editing.try_set(false);
                     refresh.try_update(|n| *n += 1);
@@ -436,6 +442,7 @@ fn CaptureRow(
         <StickyPaper class="h-full min-h-[8rem] p-3 pt-4 text-sm flex flex-col gap-2" stale=age.is_stale()
             color=Signal::derive(move || if editing.get() { draft_color.get() } else { stored_color.get() })>
             {move || if editing.get() {
+                picker.set_known(names.get_value());
                 view! {
                     // Opens tall enough for its text; the bar under it
                     // makes it taller. Ctrl+Enter saves; Escape cancels, like
@@ -446,6 +453,8 @@ fn CaptureRow(
                         node_ref=edit_ref
                         aria_label="Capture text"
                         fit_to_text=true
+                        mentions=picker
+                        no_vault=true
                         class="w-full min-h-[5rem] resize-y rounded-sm border border-sticky-edge
                                dark:border-sticky-dim-edge bg-white/40 dark:bg-black/20 px-2 py-1
                                text-stone-900 dark:text-stone-100"
@@ -485,7 +494,7 @@ fn CaptureRow(
                         class="flex-1 min-w-0 break-words overflow-x-auto prose prose-sm max-w-none
                                dark:prose-invert prose-p:my-0.5 prose-ul:my-0.5 prose-ol:my-0.5
                                prose-li:my-0 prose-headings:mt-1 prose-headings:mb-0.5"
-                        inner_html=crate::markdown::render_capture(&body.get_value()) />
+                        inner_html=crate::markdown::render_capture_named(&body.get_value(), &names.get_value()) />
                     <div class="flex items-center gap-1">
                         // The glyph + "Capture" keep the identity without colour.
                         <span class="material-symbols-outlined text-stone-500 dark:text-stone-400"

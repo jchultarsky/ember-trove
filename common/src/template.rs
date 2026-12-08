@@ -22,6 +22,12 @@ pub struct NodeTemplate {
     pub created_by: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// The people its text mentions, as its reader may be told them
+    /// (#426, slice 3): only the **reader's own** People, worked out when
+    /// the route answers (`MentionRepo::own_names`). Never stored, never
+    /// in a backup.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<crate::mention::MentionName>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Validate)]
@@ -134,6 +140,7 @@ mod create_body_tests {
             created_by: "owner".to_string(),
             created_at: Timestamp::now(),
             updated_at: Timestamp::now(),
+            mentions: Vec::new(),
         }
     }
 
