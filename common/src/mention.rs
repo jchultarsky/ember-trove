@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::id::{NodeId, NoteId, PersonId};
+use crate::id::{NodeId, NoteId, PersonId, TaskId};
 use crate::node::NodeType;
 use crate::wikilink::{code_ranges, covered, wikilinks};
 
@@ -138,6 +138,39 @@ pub fn replace_mentions(text: &str, mut shown: impl FnMut(&Mention<'_>) -> Strin
     out
 }
 
+/// One piece of a one-line text (#426): words, or a mention.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece<'a> {
+    Text(&'a str),
+    Mention(Mention<'a>),
+}
+
+/// `text` cut at its mentions, in order, for a place that renders the
+/// words itself and puts each mention's name beside them as plain text
+/// (a task's title). The pieces put back together are `text`. Words
+/// between two mentions are one piece, empty ones are left out.
+///
+/// SECURITY: a name is never written into the words, so nothing the
+/// writer typed around a mention (an open HTML attribute, a link) can
+/// take it in. Emphasis that spans a mention is lost: each piece is
+/// rendered on its own.
+#[must_use]
+pub fn pieces(text: &str) -> Vec<Piece<'_>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for mention in mentions(text) {
+        if let Some(words) = text.get(at..mention.range.start).filter(|w| !w.is_empty()) {
+            out.push(Piece::Text(words));
+        }
+        at = mention.range.end;
+        out.push(Piece::Mention(mention));
+    }
+    if let Some(words) = text.get(at..).filter(|w| !w.is_empty()) {
+        out.push(Piece::Text(words));
+    }
+    out
+}
+
 /// The people `text` mentions: each once, in order of first mention.
 #[must_use]
 pub fn mentioned_ids(text: &str) -> Vec<PersonId> {
@@ -225,6 +258,20 @@ pub fn mention_token(name: &str, id: PersonId) -> String {
 #[must_use]
 pub fn plain(text: &str) -> String {
     replace_mentions(text, |m| format!("@{}", m.label))
+}
+
+/// `text` with each mention replaced by the name its reader is told
+/// (`names`, as answered with the text), or by `@label` where they are
+/// told none: for a place that shows a text as plain words (the bell's
+/// line for a task, #426). The result is text, never HTML.
+#[must_use]
+pub fn with_names(text: &str, names: &[MentionName]) -> String {
+    replace_mentions(text, |m| {
+        names
+            .iter()
+            .find(|n| n.person_id == m.person_id)
+            .map_or_else(|| format!("@{}", m.label), |n| n.display_name.clone())
+    })
 }
 
 /// Whether an `input` event of this `inputType` is the person typing:
@@ -459,8 +506,9 @@ impl MentionName {
 }
 
 /// "Mentioned in": one node that mentions a person, in its body, in its
-/// notes, or both. Only nodes the reader can open are listed, and
-/// `notes` counts only notes of such a node that are not in the trash.
+/// notes, in its tasks' titles (#426), or several. Only nodes the reader
+/// can open are listed; `notes` and `tasks` count only those not in the
+/// trash.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct PersonMention {
     pub node_id: NodeId,
@@ -468,16 +516,23 @@ pub struct PersonMention {
     pub node_type: NodeType,
     pub in_body: bool,
     pub notes: u32,
+    /// Tasks of the node whose title mentions the person (#426). 0 from
+    /// an answer of a release before it.
+    #[serde(default)]
+    pub tasks: u32,
 }
 
 /// One stored mention, as a backup holds it: a person, and the node
-/// body or the note that mentions them (exactly one of the two).
+/// body, the note or the task title that mentions them (exactly one of
+/// the three; a task's from format 24, #426).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct BackupMention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<NodeId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note_id: Option<NoteId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<TaskId>,
     pub person_id: PersonId,
 }
 
@@ -494,6 +549,68 @@ pub struct BackupAlias {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_line_names_whom_its_reader_is_told_and_no_one_else() {
+        let ada = PersonId(uuid::Uuid::from_u128(1));
+        let bo = PersonId(uuid::Uuid::from_u128(2));
+        let text = format!(
+            "Call {} and {}",
+            mention_token("Ada (old)", ada),
+            mention_token("Bo", bo)
+        );
+        let told = [MentionName {
+            person_id: ada,
+            display_name: "Ada Lovelace".into(),
+            mine: true,
+            links_to: None,
+        }];
+        assert_eq!(with_names(&text, &told), "Call Ada Lovelace and @Bo");
+        assert_eq!(with_names(&text, &[]), "Call @Ada (old) and @Bo");
+    }
+
+    #[test]
+    fn a_title_is_cut_at_its_mentions_and_put_back_whole() {
+        let ada = PersonId(uuid::Uuid::from_u128(1));
+        let bo = PersonId(uuid::Uuid::from_u128(2));
+        let text = format!(
+            "Call {} and {}{} about `{}`",
+            mention_token("Ada", ada),
+            mention_token("Bo", bo),
+            mention_token("Ada", ada),
+            mention_token("Code", bo)
+        );
+        let got = pieces(&text);
+        let shape: Vec<String> = got
+            .iter()
+            .map(|p| match p {
+                Piece::Text(t) => format!("T:{t}"),
+                Piece::Mention(m) => format!("M:{}", m.label),
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                "T:Call ",
+                "M:Ada",
+                "T: and ",
+                "M:Bo",
+                "M:Ada",
+                &format!(" about `{}`", mention_token("Code", bo)).replacen(' ', "T: ", 1),
+            ]
+        );
+        let whole: String = got
+            .iter()
+            .map(|p| match p {
+                Piece::Text(t) => (*t).to_string(),
+                Piece::Mention(m) => text[m.range.clone()].to_string(),
+            })
+            .collect();
+        assert_eq!(whole, text);
+        assert_eq!(pieces(""), []);
+        assert_eq!(pieces("no one"), [Piece::Text("no one")]);
+        assert_eq!(pieces(&mention_token("Ada", ada)).len(), 1);
+    }
 
     const ADA: &str = "3f2a6b10-7c1d-4e2f-8a9b-0c1d2e3f4a5b";
     const BEA: &str = "11111111-2222-4333-8444-555555555555";

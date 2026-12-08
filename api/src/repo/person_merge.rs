@@ -444,11 +444,21 @@ async fn merge_once(
     // The body rows of both, held before anything is decided about them.
     // A save that is taking one of them out of a body ends first, and
     // the moves below see what it left; a save that comes later waits
-    // for the row it means to delete (`repo::mention::drop_body_rows`)
+    // for the row it means to delete (`repo::mention::drop_shared_rows`)
     // and decides after the merge.
     sqlx::query(
         "SELECT 1 FROM node_mentions WHERE person_id = ANY($1) \
          ORDER BY node_id, person_id FOR UPDATE",
+    )
+    .bind([kept.0, gone.0])
+    .execute(&mut *tx)
+    .await?;
+    // A task title's rows (#426), held the same way and for the same
+    // reason: a title, like a body, has several writers, and its save
+    // deletes the rows it no longer needs (`drop_shared_rows`).
+    sqlx::query(
+        "SELECT 1 FROM task_mentions WHERE person_id = ANY($1) \
+         ORDER BY task_id, person_id FOR UPDATE",
     )
     .bind([kept.0, gone.0])
     .execute(&mut *tx)
@@ -535,11 +545,21 @@ async fn merge_once(
     .await?;
     // Mention rows the same way. Where the kept person is mentioned in
     // the same text already, the other's row is left for the cascade.
-    // A body's rows first (they are held already), then a note's.
+    // A body's rows first and a task title's (both held already), then
+    // a note's.
     sqlx::query(
         "UPDATE node_mentions m SET person_id = $1 WHERE m.person_id = $2 \
          AND NOT EXISTS (SELECT 1 FROM node_mentions k \
                          WHERE k.node_id = m.node_id AND k.person_id = $1)",
+    )
+    .bind(kept.0)
+    .bind(gone.0)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE task_mentions m SET person_id = $1 WHERE m.person_id = $2 \
+         AND NOT EXISTS (SELECT 1 FROM task_mentions k \
+                         WHERE k.task_id = m.task_id AND k.person_id = $1)",
     )
     .bind(kept.0)
     .bind(gone.0)

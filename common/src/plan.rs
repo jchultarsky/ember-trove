@@ -328,6 +328,7 @@ mod tests {
                 updated_at: Timestamp::UNIX_EPOCH,
             },
             blocked_by: 0,
+            mentions: vec![],
         }
     }
 

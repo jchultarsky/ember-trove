@@ -490,7 +490,9 @@ fn MonthGrid(
                                     let task = mt.task;
                                     let done = status_done(&task.status);
                                     let color = priority_color_hex(&task.priority);
-                                    let title = task.title.clone();
+                                    // Names as text (#426): a link has no
+                                    // place inside the chip's button.
+                                    let title = crate::mention::title_words(&task.title, &mt.mentions);
                                     let node_id = task.node_id;
                                     view! {
                                         <button
@@ -514,8 +516,7 @@ fn MonthGrid(
                                                     Default::default(),
                                                 );
                                             }
-                                            inner_html=crate::markdown::render_markdown_inline(&title)
-                                        ></button>
+                                        >{title.clone()}</button>
                                     }.into_any()
                                 }
                             }).collect_view()}

@@ -56,10 +56,66 @@ pub enum Dock {
     Below,
 }
 
+/// The box a picker serves: a text area (a body, a note) or a one-line
+/// input (a task's title, #426). Both answer the same calls.
+#[derive(Clone, Copy)]
+enum Field {
+    Area(NodeRef<leptos::html::Textarea>),
+    Line(NodeRef<leptos::html::Input>),
+}
+
+/// The element of a [`Field`], while it is mounted.
+enum FieldEl {
+    Area(web_sys::HtmlTextAreaElement),
+    Line(web_sys::HtmlInputElement),
+}
+
+impl Field {
+    fn get_untracked(&self) -> Option<FieldEl> {
+        match self {
+            Self::Area(r) => r.get_untracked().map(FieldEl::Area),
+            Self::Line(r) => r.get_untracked().map(FieldEl::Line),
+        }
+    }
+}
+
+impl FieldEl {
+    fn value(&self) -> String {
+        match self {
+            Self::Area(el) => el.value(),
+            Self::Line(el) => el.value(),
+        }
+    }
+    fn set_value(&self, v: &str) {
+        match self {
+            Self::Area(el) => el.set_value(v),
+            Self::Line(el) => el.set_value(v),
+        }
+    }
+    fn selection_start(&self) -> Option<u32> {
+        match self {
+            Self::Area(el) => el.selection_start().ok().flatten(),
+            Self::Line(el) => el.selection_start().ok().flatten(),
+        }
+    }
+    fn set_selection_range(&self, from: u32, to: u32) {
+        let _ = match self {
+            Self::Area(el) => el.set_selection_range(from, to),
+            Self::Line(el) => el.set_selection_range(from, to),
+        };
+    }
+    fn focus(&self) {
+        let _ = match self {
+            Self::Area(el) => el.focus(),
+            Self::Line(el) => el.focus(),
+        };
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct MentionPicker {
     value: RwSignal<String>,
-    textarea: NodeRef<leptos::html::Textarea>,
+    textarea: Field,
     /// The mention being typed, while the list follows it.
     typing: RwSignal<Option<MentionQuery>>,
     /// Whether the list follows something just typed. False when the
@@ -92,6 +148,17 @@ pub struct MentionPicker {
 impl MentionPicker {
     /// A picker for the text in `value`, shown in `textarea`.
     pub fn new(value: RwSignal<String>, textarea: NodeRef<leptos::html::Textarea>) -> Self {
+        Self::on(value, Field::Area(textarea))
+    }
+
+    /// A picker for a one-line text in `value`, shown in `input`: a
+    /// task's title (#426). The input owns Enter: with no one
+    /// highlighted, [`Self::on_keydown`] leaves it to the input's form.
+    pub fn for_line(value: RwSignal<String>, input: NodeRef<leptos::html::Input>) -> Self {
+        Self::on(value, Field::Line(input))
+    }
+
+    fn on(value: RwSignal<String>, textarea: Field) -> Self {
         let reads = RwSignal::new(0u32);
         let people = LocalResource::new(move || {
             let wanted = reads.get() > 0;
@@ -132,7 +199,7 @@ impl MentionPicker {
     fn cursor(&self) -> Option<usize> {
         self.textarea
             .get_untracked()
-            .and_then(|el| el.selection_start().ok().flatten())
+            .and_then(|el| el.selection_start())
             .map(|c| c as usize)
     }
 
@@ -384,16 +451,9 @@ impl MentionPicker {
     /// results. Where the browser won't (or did something else), the text
     /// is set outright: the same result, without the undo step. True when
     /// the browser made the edit (the cursor is then after `insert`).
-    fn edit(
-        &self,
-        el: &web_sys::HtmlTextAreaElement,
-        from: usize,
-        to: usize,
-        insert: &str,
-        whole: &str,
-    ) -> bool {
-        let _ = el.focus();
-        let _ = el.set_selection_range(
+    fn edit(&self, el: &FieldEl, from: usize, to: usize, insert: &str, whole: &str) -> bool {
+        el.focus();
+        el.set_selection_range(
             u32::try_from(from).unwrap_or(u32::MAX),
             u32::try_from(to).unwrap_or(u32::MAX),
         );
@@ -446,7 +506,7 @@ impl MentionPicker {
             insert_mention(&text, &typing, cursor, &person.display_name, person.id);
         if !self.edit(&el, edit.from, edit.to, &edit.insert, &new_text) {
             let at = u32::try_from(after).unwrap_or(u32::MAX);
-            let _ = el.set_selection_range(at, at);
+            el.set_selection_range(at, at);
         }
     }
 

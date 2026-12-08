@@ -6,6 +6,28 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Mention people in a task's title** (#426, first slice). Type `@` in a
+  task's title, when you add a task or edit one, to pick someone from your
+  People, as in a node's text and notes. The task's row then shows their
+  current name, as a link to their card for you, on the Project page, in
+  My Day, on the dashboard and Focus cards, in the Plan and on the
+  Calendar. The bell's line for a task due today names them too. A
+  person's page counts the tasks that mention them under "Mentioned in".
+
+### Security
+
+- Task-title mentions follow the rules mentions in text already have. A
+  title's mention is real only when the save that adds it is made by the
+  person's owner, so a co-editor can't plant a token that the owner's
+  next edit makes real. Someone else is told the name only while the
+  person's owner can still open the task's Project, and a task in the
+  trash names nobody. Where nobody may be named, the title shows
+  `@label`, never the raw token. The rows are their own table
+  (`task_mentions`, migration 075), join the people merge, the backup
+  (format 24) and the restore, and go with the task or the person.
+
 ## [3.60.2] - 2026-12-08
 
 ### Changed

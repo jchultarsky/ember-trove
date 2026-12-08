@@ -1501,9 +1501,10 @@ pub(crate) async fn restore_into(
     // the notes they hang on. Only rows the archive's own text and people
     // back up (`BackupData::restorable_mentions`).
     for m in data.restorable_mentions() {
-        let (table, column, id) = match (m.node_id, m.note_id) {
-            (Some(node), None) => ("node_mentions", "node_id", node.0),
-            (None, Some(note)) => ("note_mentions", "note_id", note.0),
+        let (table, column, id) = match (m.node_id, m.note_id, m.task_id) {
+            (Some(node), None, None) => ("node_mentions", "node_id", node.0),
+            (None, Some(note), None) => ("note_mentions", "note_id", note.0),
+            (None, None, Some(task)) => ("task_mentions", "task_id", task.0),
             _ => continue,
         };
         // SECURITY: `table` and `column` are the two literals above.

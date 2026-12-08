@@ -1067,7 +1067,7 @@ fn TaskChip(task: TaskSummary) -> impl IntoView {
                 style=format!("background-color: {color};")
             />
             <span class="truncate text-stone-700 dark:text-stone-300 flex-1 min-w-0">
-                {task.title}
+                {crate::mention::title_words(&task.title, &task.mentions)}
             </span>
             {waiting.then(|| view! {
                 <span class=format!("text-[10px] px-1.5 py-0.5 rounded flex-shrink-0 {WAITING_TONE}")

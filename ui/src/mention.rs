@@ -1237,3 +1237,95 @@ mod tests {
         assert!(named_somewhere > 500, "{named_somewhere}");
     }
 }
+
+/// A task's title (#426) with the people it mentions named, for the
+/// reader the names were answered for (`ListedTask.mentions` and the
+/// like).
+///
+/// A title is one line of inline Markdown. It is cut at its mentions
+/// (`common::mention::pieces`): each run of words is rendered and
+/// sanitized on its own (`render_markdown_inline`), and each mention is
+/// an element of the page's own with the name as a text node. So no
+/// name is ever written into HTML that a writer's words could take in
+/// (the two designs `with_mentions` warns against), and there is no
+/// check to make: the words and the names never share a parse.
+///
+/// The link's class carries `m-title`, which no sanitized text can hold
+/// (the sanitizers drop every `m-…` but a body render's own), so the
+/// look of a link to a person is the page's alone, as in a body.
+pub fn title_view(title: &str, names: &[MentionName]) -> leptos::prelude::AnyView {
+    use common::mention::{Piece, pieces};
+    use leptos::prelude::*;
+    let parts: Vec<AnyView> = pieces(title)
+        .into_iter()
+        .map(|piece| match piece {
+            Piece::Text(words) => {
+                // The inline renderer trims: keep the spaces that part a
+                // word from a name.
+                let lead = if words.starts_with(char::is_whitespace) {
+                    " "
+                } else {
+                    ""
+                };
+                let trail = if words.trim().is_empty() || !words.ends_with(char::is_whitespace) {
+                    ""
+                } else {
+                    " "
+                };
+                let html = crate::markdown::render_markdown_inline(words);
+                view! { {lead}<span inner_html=html></span>{trail} }.into_any()
+            }
+            Piece::Mention(m) => match names.iter().find(|n| n.person_id == m.person_id) {
+                Some(n) if n.mine => view! {
+                    <a class="mention m-title" href=format!("/people/{}", n.link_target().0)>
+                        {n.display_name.clone()}
+                    </a>
+                }
+                .into_any(),
+                Some(n) => {
+                    view! { <span class="mention">{n.display_name.clone()}</span> }.into_any()
+                }
+                None => view! {
+                    <span class="mention-unresolved" title="Not linked to a person">
+                        {format!("@{}", m.label)}
+                    </span>
+                }
+                .into_any(),
+            },
+        })
+        .collect();
+    parts.into_any()
+}
+
+/// A task's title (#426) as plain words, with each mention's name (or
+/// `@label` where the reader is told none): for a place that shows the
+/// title as text inside a control (a calendar chip, the Plan's button,
+/// a dashboard card), where a link would be out of place.
+///
+/// The words are Markdown read as plain text, a piece at a time, and the
+/// result goes into a text node, never HTML.
+pub fn title_words(title: &str, names: &[MentionName]) -> String {
+    use common::mention::{Piece, pieces};
+    let mut out = String::new();
+    for piece in pieces(title) {
+        match piece {
+            Piece::Text(words) => {
+                if words.starts_with(char::is_whitespace) && !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(&crate::markdown::markdown_inline_plain_text(words));
+                if words.ends_with(char::is_whitespace) && !words.trim().is_empty() {
+                    out.push(' ');
+                }
+            }
+            Piece::Mention(m) => match names.iter().find(|n| n.person_id == m.person_id) {
+                Some(n) => out.push_str(&n.display_name),
+                None => {
+                    out.push('@');
+                    out.push_str(m.label);
+                }
+            },
+        }
+    }
+    out
+}

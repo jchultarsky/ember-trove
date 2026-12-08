@@ -285,6 +285,8 @@ fn TaskRow(
     // The row's own count, kept current by the editor's dependencies
     // section; the list's next load brings the server's.
     let blocked_by = RwSignal::new(task.blocked_by);
+    // Who the title names, for this reader (#426).
+    let names = RwSignal::new(task.mentions);
     let task = task.task;
     let task_id = task.id;
     let node_id = task.node_id;
@@ -382,6 +384,7 @@ fn TaskRow(
                                 reopen=std::sync::Arc::new(move || {
                                     editing_id.try_set(Some(task_id));
                                 })
+                                names=names
                             />
                         </div>
                     }.into_any()
@@ -395,8 +398,7 @@ fn TaskRow(
                               style=move || if status_done(&status_sig.get()) {
                                   "text-decoration: line-through;"
                               } else { "" }
-                              inner_html=crate::markdown::render_markdown_inline(&td)>
-                        </span>
+                        >{move || crate::mention::title_view(&td, &names.get())}</span>
                     }
                     .into_any();
                     let meta_line = view! {

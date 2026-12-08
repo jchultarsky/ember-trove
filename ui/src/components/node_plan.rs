@@ -133,7 +133,7 @@ fn rows(plan: Plan, today: Date) -> Vec<Row> {
 #[component]
 fn PlanTask(task: ListedTask, overdue: bool) -> impl IntoView {
     let id = task.id;
-    let title = crate::markdown::markdown_inline_plain_text(&task.title);
+    let title = crate::mention::title_words(&task.title, &task.mentions);
     let sections = use_context::<NodeSections>();
     let show = move |_| {
         // Not in the DOM while Tasks is folded: open it, and the reader
@@ -364,6 +364,7 @@ mod tests {
                 updated_at: Timestamp::UNIX_EPOCH,
             },
             blocked_by: 0,
+            mentions: vec![],
         }
     }
 
