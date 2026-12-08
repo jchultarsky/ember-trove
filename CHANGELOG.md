@@ -6,17 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [3.62.0] - 2026-12-08
-
 ### Added
 
-- **Mention people in a Project's Brief** (#426, second slice). Type `@`
-  in the Brief's headline, pitch or points to pick someone from your
-  People. The Brief then shows their current name, as a link to their
-  card for you, on the Project page and on the dashboard card. A
-  person's page lists the Projects whose Brief mentions them under
-  "Mentioned in". History's line for a replaced Brief shows a mention as
-  `@name`.
 - **Mention people in captures and templates** (#426, third slice). Type
   `@` when you write or edit a capture, in Quick capture, or in a
   template's body, to pick someone from your People. A capture's card and
@@ -34,6 +25,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   owner's next node made from it would make that mention real and tell
   the admin the person's name. A capture's or a template's names are
   read only from the reader's own People: nothing is stored for them.
+
+## [3.62.0] - 2026-12-08
+
+### Added
+
+- **Mention people in a Project's Brief** (#426, second slice). Type `@`
+  in the Brief's headline, pitch or points to pick someone from your
+  People. The Brief then shows their current name, as a link to their
+  card for you, on the Project page and on the dashboard card. A
+  person's page lists the Projects whose Brief mentions them under
+  "Mentioned in". History's line for a replaced Brief shows a mention as
+  `@name`.
+
+### Security
 
 - Brief mentions follow the rules a body's mentions have. A mention is
   real only when the save that adds it is made by the person's owner, so
