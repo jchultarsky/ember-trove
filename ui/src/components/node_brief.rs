@@ -22,6 +22,13 @@
 //!   documentation.
 //!
 //! [`BriefBody`] is also the dashboard card's Brief (`compact`).
+//!
+//! - People are mentioned with `@` (#426, slice 2): a picker on each of
+//!   the three fields. The names come with the Brief
+//!   (`ProjectBrief::mentions`, for this reader). The pitch is rendered
+//!   through the checked Markdown path (`render_note`), a point and the
+//!   headline a piece at a time (`mention::title_view`,
+//!   `plain_line_view`): a name is never put into Markdown.
 
 use common::brief::{
     BriefInput, MAX_HEADLINE, ProjectBrief, STALE_AFTER_DAYS, StatusMove, move_status_section,
@@ -35,10 +42,12 @@ use leptos::prelude::*;
 use crate::components::format_helpers::format_relative_short;
 use crate::components::icon_button::{IconButton, IconButtonVariant};
 use crate::components::load_error::LoadError;
+use crate::components::mention_picker::{Dock, MentionPicker};
 use crate::components::node_section::{NodeSection, SectionShell};
 use crate::components::toast::{ToastLevel, push_toast};
 use crate::error::UiError;
-use crate::markdown::{render_markdown_inline, render_markdown_plain};
+use crate::markdown::render_note;
+use crate::mention::{plain_line_view, title_view};
 
 /// How many points a dashboard card shows before "+N more".
 const CARD_POINTS: usize = 5;
@@ -78,19 +87,21 @@ fn sentence(message: &str) -> String {
 /// is clamped and only the first points show.
 #[component]
 pub fn BriefBody(brief: ProjectBrief, #[prop(optional)] compact: bool) -> impl IntoView {
-    let pitch_html = (!brief.pitch.is_empty()).then(|| render_markdown_plain(&brief.pitch));
+    let names = brief.mentions.clone();
+    let pitch_html = (!brief.pitch.is_empty()).then(|| render_note(&brief.pitch, &names));
     let shown = if compact {
         CARD_POINTS
     } else {
         brief.points.len()
     };
     let hidden = brief.points.len().saturating_sub(shown);
-    let points: Vec<String> = brief
+    let points: Vec<AnyView> = brief
         .points
         .iter()
         .take(shown)
-        .map(|p| render_markdown_inline(p))
+        .map(|p| title_view(p, &names))
         .collect();
+    let headline = brief.headline.clone().map(|h| plain_line_view(&h, &names));
     let stale = brief.is_stale(Timestamp::now(), STALE_AFTER_DAYS);
     let age = format_relative_short(&brief.updated_at);
     let pitch_class = format!(
@@ -101,7 +112,7 @@ pub fn BriefBody(brief: ProjectBrief, #[prop(optional)] compact: bool) -> impl I
 
     view! {
         <div class="space-y-2 min-w-0" data-testid="brief">
-            {brief.headline.clone().map(|h| view! {
+            {headline.map(|h| view! {
                 <p class="text-sm font-semibold text-stone-900 dark:text-stone-100 break-words"
                     data-testid="brief-headline">
                     {h}
@@ -113,7 +124,7 @@ pub fn BriefBody(brief: ProjectBrief, #[prop(optional)] compact: bool) -> impl I
             {(!points.is_empty()).then(|| view! {
                 <ul class="list-disc pl-5 space-y-0.5 text-sm text-stone-700 dark:text-stone-300
                     break-words" data-testid="brief-points">
-                    {points.into_iter().map(|html| view! { <li inner_html=html /> }).collect_view()}
+                    {points.into_iter().map(|p| view! { <li>{p}</li> }).collect_view()}
                 </ul>
             })}
             {(hidden > 0).then(|| view! {
@@ -158,6 +169,9 @@ struct BriefForm {
     outdated: RwSignal<bool>,
     busy: RwSignal<bool>,
     confirm_remove: RwSignal<bool>,
+    /// The people the Brief came with, as this reader knows them: the
+    /// pickers' known names (#426).
+    known: RwSignal<Vec<common::mention::MentionName>>,
 }
 
 impl BriefForm {
@@ -172,6 +186,7 @@ impl BriefForm {
             outdated: RwSignal::new(false),
             busy: RwSignal::new(false),
             confirm_remove: RwSignal::new(false),
+            known: RwSignal::new(Vec::new()),
         }
     }
 
@@ -192,6 +207,8 @@ impl BriefForm {
         self.outdated.set(false);
         self.busy.set(false);
         self.confirm_remove.set(false);
+        self.known
+            .set(current.map(|b| b.mentions.clone()).unwrap_or_default());
     }
 
     fn input(&self) -> BriefInput {
@@ -274,6 +291,15 @@ fn BriefEditor(
     on_cancel: Callback<()>,
 ) -> impl IntoView {
     let headline_ref: NodeRef<leptos::html::Input> = NodeRef::new();
+    let pitch_ref: NodeRef<leptos::html::Textarea> = NodeRef::new();
+    let points_ref: NodeRef<leptos::html::Textarea> = NodeRef::new();
+    // The `@` pickers (#426, slice 2), one per field.
+    let headline_picker = MentionPicker::for_line(form.headline, headline_ref);
+    let pitch_picker = MentionPicker::new(form.pitch, pitch_ref);
+    let points_picker = MentionPicker::new(form.points, points_ref);
+    for picker in [headline_picker, pitch_picker, points_picker] {
+        picker.set_known(form.known.get_untracked());
+    }
     Effect::new(move |_| {
         if let Some(el) = headline_ref.get() {
             let _ = el.focus();
@@ -390,7 +416,7 @@ fn BriefEditor(
                     }}
                 </div>
             })}
-            <div>
+            <div class="relative">
                 <label for="brief-headline" class=LABEL_CLASS>"Headline"</label>
                 <input
                     id="brief-headline"
@@ -398,37 +424,88 @@ fn BriefEditor(
                     type="text"
                     class=INPUT_CLASS
                     maxlength=MAX_HEADLINE
+                    autocomplete="off"
                     placeholder="Where it stands, in one line (optional)"
+                    aria-autocomplete="list"
+                    aria-controls=move || headline_picker.controls()
+                    aria-activedescendant=move || headline_picker.active_descendant()
                     prop:value=move || form.headline.get()
-                    on:input=move |ev| form.headline.set(event_target_value(&ev))
+                    on:input=move |ev| {
+                        form.headline.set(event_target_value(&ev));
+                        headline_picker.after_input(&ev);
+                    }
+                    on:click=move |_| headline_picker.after_click()
+                    on:keyup=move |ev: leptos::ev::KeyboardEvent| headline_picker.on_keyup(&ev)
+                    on:blur=move |_| headline_picker.close()
+                    on:keydown=move |ev: leptos::ev::KeyboardEvent| {
+                        // The list takes its keys first: Enter on a
+                        // highlighted person picks them, not Save.
+                        if headline_picker.on_keydown(&ev) {
+                            ev.stop_propagation();
+                        }
+                    }
                 />
+                {headline_picker.view(Dock::Below)}
             </div>
-            <div>
+            <div class="relative">
                 <label for="brief-pitch" class=LABEL_CLASS>"Pitch"</label>
                 <textarea
                     id="brief-pitch"
+                    node_ref=pitch_ref
                     rows="5"
                     class=INPUT_CLASS
                     aria-describedby="brief-pitch-hint"
                     placeholder="What this project is, why it matters, where it stands now"
+                    aria-autocomplete="list"
+                    aria-controls=move || pitch_picker.controls()
+                    aria-activedescendant=move || pitch_picker.active_descendant()
                     prop:value=move || form.pitch.get()
-                    on:input=move |ev| form.pitch.set(event_target_value(&ev))
+                    on:input=move |ev| {
+                        form.pitch.set(event_target_value(&ev));
+                        pitch_picker.after_input(&ev);
+                    }
+                    on:click=move |_| pitch_picker.after_click()
+                    on:keyup=move |ev: leptos::ev::KeyboardEvent| pitch_picker.on_keyup(&ev)
+                    on:blur=move |_| pitch_picker.close()
+                    on:keydown=move |ev: leptos::ev::KeyboardEvent| {
+                        if pitch_picker.on_keydown(&ev) {
+                            ev.stop_propagation();
+                        }
+                    }
                 />
+                {pitch_picker.view(Dock::Below)}
                 <p id="brief-pitch-hint" class=HINT_CLASS>
-                    "Markdown: **bold**, *italic*, `code`, [links](https://…), lists."
+                    "Markdown: **bold**, *italic*, `code`, [links](https://…), lists. \
+                     Type @ to mention a person."
                 </p>
             </div>
-            <div>
+            <div class="relative">
                 <label for="brief-points" class=LABEL_CLASS>"Points"</label>
                 <textarea
                     id="brief-points"
+                    node_ref=points_ref
                     rows="4"
                     class=INPUT_CLASS
                     aria-describedby="brief-points-hint"
                     placeholder="One per line: blockers, next moves, things to watch"
+                    aria-autocomplete="list"
+                    aria-controls=move || points_picker.controls()
+                    aria-activedescendant=move || points_picker.active_descendant()
                     prop:value=move || form.points.get()
-                    on:input=move |ev| form.points.set(event_target_value(&ev))
+                    on:input=move |ev| {
+                        form.points.set(event_target_value(&ev));
+                        points_picker.after_input(&ev);
+                    }
+                    on:click=move |_| points_picker.after_click()
+                    on:keyup=move |ev: leptos::ev::KeyboardEvent| points_picker.on_keyup(&ev)
+                    on:blur=move |_| points_picker.close()
+                    on:keydown=move |ev: leptos::ev::KeyboardEvent| {
+                        if points_picker.on_keydown(&ev) {
+                            ev.stop_propagation();
+                        }
+                    }
                 />
+                {points_picker.view(Dock::Below)}
                 // #317: the rule stays visible once the field has text, and
                 // the count shows how the text will be split.
                 <p id="brief-points-hint" class=HINT_CLASS aria-live="polite"

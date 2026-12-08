@@ -16067,12 +16067,14 @@ mod mentions {
                     node_id: Some(node),
                     note_id: None,
                     task_id: None,
+                    brief_node_id: None,
                     person_id: ada.id
                 },
                 BackupMention {
                     node_id: None,
                     note_id: Some(note),
                     task_id: None,
+                    brief_node_id: None,
                     person_id: ada.id
                 },
             ]
@@ -16081,6 +16083,7 @@ mod mentions {
             node_id: Some(plain),
             note_id: None,
             task_id: None,
+            brief_node_id: None,
             person_id: ada.id,
         });
 
@@ -19615,6 +19618,221 @@ mod mentions {
             .await
             .expect("list");
         assert_eq!(listed[0].tasks, 2);
+    }
+
+    // ── Mentions in a Brief (#426, slice 2) ───────────────────────────
+
+    /// Save `points` as the node's Brief, by `by`, against the version
+    /// stored now (a test's saves don't race).
+    #[allow(clippy::expect_used)]
+    async fn brief_say(
+        pool: &PgPool,
+        node: NodeId,
+        by: &str,
+        points: &[&str],
+    ) -> common::brief::ProjectBrief {
+        use super::super::brief::{BriefRepo, PgBriefRepo};
+        let repo = PgBriefRepo::new(pool.clone());
+        let expected = repo.get(node).await.expect("read").map(|b| b.updated_at);
+        let fields = common::brief::BriefFields {
+            headline: None,
+            pitch: String::new(),
+            points: points.iter().map(|p| p.to_string()).collect(),
+        };
+        repo.save(node, &fields, expected, &actor(by))
+            .await
+            .expect("brief")
+            .0
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn brief_rows(pool: &PgPool, node: NodeId) -> Vec<PersonId> {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT person_id FROM brief_mentions WHERE node_id = $1 ORDER BY person_id",
+        )
+        .bind(node.0)
+        .fetch_all(pool)
+        .await
+        .expect("rows")
+        .into_iter()
+        .map(PersonId)
+        .collect()
+    }
+
+    /// As the route reads it: with the ids the stored Brief holds.
+    #[allow(clippy::expect_used)]
+    async fn brief_names(pool: &PgPool, node: NodeId, reader: &str) -> Vec<(String, bool)> {
+        use super::super::brief::{BriefRepo, PgBriefRepo};
+        let brief = PgBriefRepo::new(pool.clone())
+            .get(node)
+            .await
+            .expect("read")
+            .expect("a brief");
+        let held = common::mention::mentioned_ids(&brief.fields().text());
+        told(
+            PgMentionRepo::new(pool.clone())
+                .for_brief(node, reader, &held)
+                .await
+                .expect("names"),
+        )
+    }
+
+    /// SECURITY, rule 1 for a Brief: a co-editor's token with the id of
+    /// the owner's person is never made real, by the planter or by the
+    /// owner's later saves around it. Her own mention is; one taken out
+    /// loses its row, and a removed Brief takes its rows.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_token_planted_in_a_brief_is_never_made_real(pool: PgPool) {
+        let ada = someone(&pool, "alice", "Ada Secret").await;
+        let node = a_node(&pool, "alice", "Shared project").await;
+        share(&pool, node, "alice", "bob").await;
+
+        let planted = format!("Call {}", token(&ada));
+        brief_say(&pool, node, "bob", &[&planted]).await;
+        assert_eq!(brief_rows(&pool, node).await, [], "made by the planter");
+        brief_say(&pool, node, "alice", &[&planted, "Ship it"]).await;
+        assert_eq!(
+            brief_rows(&pool, node).await,
+            [],
+            "saved around by the owner"
+        );
+        for reader in ["alice", "bob"] {
+            assert_eq!(brief_names(&pool, node, reader).await, [], "{reader}");
+        }
+
+        let abe = someone(&pool, "alice", "Abe").await;
+        let hers = format!("Ask {}", token(&abe));
+        brief_say(&pool, node, "alice", &[&planted, &hers]).await;
+        assert_eq!(brief_rows(&pool, node).await, [abe.id]);
+        assert_eq!(
+            brief_names(&pool, node, "bob").await,
+            [("Abe".into(), false)],
+            "told to a sharee while Alice can open the node"
+        );
+        // Bob takes it out: the row goes, whoever made it.
+        brief_say(&pool, node, "bob", &[&planted]).await;
+        assert_eq!(brief_rows(&pool, node).await, []);
+
+        brief_say(&pool, node, "alice", &[&hers]).await;
+        assert_eq!(brief_rows(&pool, node).await, [abe.id]);
+        let current = {
+            use super::super::brief::{BriefRepo, PgBriefRepo};
+            PgBriefRepo::new(pool.clone())
+                .get(node)
+                .await
+                .expect("read")
+                .expect("brief")
+        };
+        {
+            use super::super::brief::{BriefRepo, PgBriefRepo};
+            PgBriefRepo::new(pool.clone())
+                .delete(node, Some(current.updated_at), &actor("alice"))
+                .await
+                .expect("remove");
+        }
+        assert_eq!(brief_rows(&pool, node).await, [], "gone with the Brief");
+    }
+
+    /// SECURITY: "Move Status section into Brief" saves words its presser
+    /// did not type. A token the body holds with no row (planted by a
+    /// co-editor) stays unreal in the Brief; the presser's own real
+    /// mention in the body comes along.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_status_section_moved_into_the_brief_carries_only_real_mentions(pool: PgPool) {
+        let ada = someone(&pool, "alice", "Ada Secret").await;
+        let abe = someone(&pool, "alice", "Abe").await;
+        let node = a_node(&pool, "alice", "Shared project").await;
+        share(&pool, node, "alice", "bob").await;
+        save_body(
+            &pool,
+            node,
+            "alice",
+            &format!("## Status\n\n- With {}", token(&abe)),
+        )
+        .await
+        .expect("alice");
+        let section = format!("- With {}\n- Call {}", token(&abe), token(&ada));
+        save_body(&pool, node, "bob", &format!("## Status\n\n{section}"))
+            .await
+            .expect("bob plants");
+        assert_eq!(body_rows(&pool, node).await, [abe.id]);
+
+        // Alice presses Move: the Brief gets both lines.
+        brief_say(
+            &pool,
+            node,
+            "alice",
+            &[
+                &format!("With {}", token(&abe)),
+                &format!("Call {}", token(&ada)),
+            ],
+        )
+        .await;
+        assert_eq!(brief_rows(&pool, node).await, [abe.id]);
+        assert_eq!(
+            brief_names(&pool, node, "bob").await,
+            [("Abe".into(), false)]
+        );
+    }
+
+    /// A Brief follows the node's rights (rule 2), is listed in "Mentioned
+    /// in", moves to the person kept by a merge, and comes back from a
+    /// backup.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_briefs_mentions_follow_the_node_survive_a_merge_and_a_backup(pool: PgPool) {
+        let bea = someone(&pool, "bob", "Bea Contact").await;
+        let node = a_node(&pool, "alice", "Alice's project").await;
+        let grant = share(&pool, node, "alice", "bob").await;
+        brief_say(&pool, node, "bob", &[&format!("Meet {}", token(&bea))]).await;
+        assert_eq!(brief_rows(&pool, node).await, [bea.id]);
+        assert_eq!(
+            brief_names(&pool, node, "alice").await,
+            [("Bea Contact".into(), false)]
+        );
+        sqlx::query("DELETE FROM permissions WHERE id = $1")
+            .bind(grant.id.0)
+            .execute(&pool)
+            .await
+            .expect("revoke");
+        assert_eq!(brief_names(&pool, node, "alice").await, [], "share ended");
+        assert_eq!(
+            brief_names(&pool, node, "bob").await,
+            [("Bea Contact".into(), true)]
+        );
+
+        let ada = someone(&pool, "alice", "Ada").await;
+        let abe = someone(&pool, "alice", "Abe").await;
+        let own = a_node(&pool, "alice", "Errands").await;
+        brief_say(&pool, own, "alice", &[&format!("Call {}", token(&abe))]).await;
+        let mentions = PgMentionRepo::new(pool.clone());
+        let listed = mentions
+            .mentioned_in(abe.id, Some("alice"))
+            .await
+            .expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].in_body, listed[0].tasks, listed[0].in_brief),
+            (false, 0, true)
+        );
+
+        merged(&pool, "alice", ada.id, abe.id).await.expect("merge");
+        assert_eq!(brief_rows(&pool, own).await, [ada.id]);
+        assert_eq!(
+            brief_names(&pool, own, "alice").await,
+            [("Ada".into(), true)]
+        );
+
+        let mut tx = crate::backup::begin_snapshot(&pool).await.expect("begin");
+        let data = crate::backup::read_snapshot(&mut tx).await.expect("read");
+        drop(tx);
+        assert!(data.mentions.iter().any(|m| m.brief_node_id == Some(own)));
+        let mut tx = pool.begin().await.expect("tx");
+        crate::backup::restore_into(&mut tx, &data)
+            .await
+            .expect("restore");
+        tx.commit().await.expect("commit");
+        assert_eq!(brief_rows(&pool, own).await, [ada.id]);
+        assert_eq!(brief_rows(&pool, node).await, [bea.id]);
     }
 }
 

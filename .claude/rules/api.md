@@ -456,6 +456,41 @@ cargo check && cargo clippy -- -D warnings
 - Plain text built on the server from a title uses
   `common::mention::with_names` (names as told, else `@label`).
 
+## Mentions in a Brief (#426, slice 2)
+
+- A Brief has several writers (every editor of the Project): the body's
+  rule 1. `PgBriefRepo::save_via` calls `repo::mention::sync_brief_on`
+  in the transaction that writes the Brief, after its row is locked
+  (node, then Brief, then people, then rows). The Brief's three fields
+  are one text, `BriefFields::text` (a blank line apart; a token can't
+  span two fields). A save that changes nothing syncs nothing. Rows are
+  `brief_mentions` (migration 076), keyed by the node and cascading from
+  `project_briefs`: a removed Brief takes its rows.
+- **`make` is `common::brief::mentions_to_make`**: what the save added,
+  **less any person the node's body holds as a token with no row**
+  (`repo::mention::unreal_in_body`, read before the transaction opens).
+  "Move Status section into Brief" is two ordinary writes from the
+  page, so the server can't tell a move from typing; without this, a
+  token a co-editor planted in the Status section would be made real by
+  the owner's press. It understates (a person typed in the Brief whom
+  the body holds an unreal token of), never reveals. Anything else that
+  writes a Brief from text its caller did not type goes the same way.
+- Names ride on `ProjectBrief::mentions`, per reader, filled by
+  `routes::briefs::name_briefs` for `claims.sub` after the route's
+  check: `GET` and `PUT /nodes/{id}/brief`, and the dashboard's cards
+  (`dashboard_entries`, so Focus too). The backup reads none
+  (`list_all_on`), and History's metadata never holds them
+  (`superseded_metadata`). A new route that answers a Brief calls
+  `name_briefs`.
+- History's "replaced Brief" summary is `common::mention::plain`
+  (`@label`): it is read by every viewer, so it names nobody.
+- The merge holds `brief_mentions` rows after the task titles' and moves
+  them like them. A backup carries them as `BackupMention.brief_node_id`
+  (format 25); `restorable_mentions` keeps one only where the Brief comes
+  back (its node is restored) and its text holds the token; the restore
+  inserts them after the Briefs.
+- "Mentioned in" counts it as `PersonMention.in_brief`.
+
 ## Merging two people (S8c, #363)
 
 - `GET /people/{kept}/merge?from={gone}` answers the plan

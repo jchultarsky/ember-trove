@@ -6,6 +6,29 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Mention people in a Project's Brief** (#426, second slice). Type `@`
+  in the Brief's headline, pitch or points to pick someone from your
+  People. The Brief then shows their current name, as a link to their
+  card for you, on the Project page and on the dashboard card. A
+  person's page lists the Projects whose Brief mentions them under
+  "Mentioned in". History's line for a replaced Brief shows a mention as
+  `@name`.
+
+### Security
+
+- Brief mentions follow the rules a body's mentions have. A mention is
+  real only when the save that adds it is made by the person's owner, so
+  a co-editor can't plant one that the owner's next edit makes real.
+  Someone else is told the name only while the person's owner can still
+  open the Project. "Move Status section into Brief" carries over only
+  the mentions that were already real in the body: a token a co-editor
+  planted in the Status section stays unresolved in the Brief, though
+  the owner pressed the button. The rows are their own table
+  (`brief_mentions`, migration 076) and join the people merge and the
+  backup (format 25).
+
 ## [3.61.0] - 2026-12-08
 
 ### Added
