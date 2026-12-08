@@ -1046,7 +1046,7 @@ async fn my_day_keeps_done_tasks_only_when_focused_today(pool: PgPool) {
         .expect("create");
     for t in [&done_today, &carried_done] {
         tasks
-            .update(t.id, status_req(TaskStatus::Done))
+            .update(t.id, "alice", status_req(TaskStatus::Done))
             .await
             .expect("complete");
     }
@@ -8217,6 +8217,7 @@ async fn migration_050_folds_in_progress_into_open_and_adds_the_completion_date(
     let renamed = tasks
         .update(
             old,
+            "alice",
             UpdateTaskRequest {
                 title: Some("finished long ago, renamed".to_string()),
                 ..Default::default()
@@ -8241,7 +8242,7 @@ async fn migration_050_folds_in_progress_into_open_and_adds_the_completion_date(
         .expect("restore a legacy done task");
     // Ticking it again as done doesn't invent a date either.
     let still = tasks
-        .update(old, status_req(TaskStatus::Done))
+        .update(old, "alice", status_req(TaskStatus::Done))
         .await
         .expect("done again");
     assert_eq!(still.completed_at, None);
@@ -8269,7 +8270,7 @@ async fn a_task_carries_its_completion_date_only_while_done(pool: PgPool) {
     };
     let before = db_now().await;
     let done = tasks
-        .update(task.id, status_req(TaskStatus::Done))
+        .update(task.id, "alice", status_req(TaskStatus::Done))
         .await
         .expect("done");
     let at = done.completed_at.expect("a done task has its date");
@@ -8283,6 +8284,7 @@ async fn a_task_carries_its_completion_date_only_while_done(pool: PgPool) {
     let renamed = tasks
         .update(
             task.id,
+            "alice",
             UpdateTaskRequest {
                 title: Some("write the report, v2".to_string()),
                 ..Default::default()
@@ -8292,7 +8294,7 @@ async fn a_task_carries_its_completion_date_only_while_done(pool: PgPool) {
         .expect("rename");
     assert_eq!(renamed.completed_at, Some(at));
     let again = tasks
-        .update(task.id, status_req(TaskStatus::Done))
+        .update(task.id, "alice", status_req(TaskStatus::Done))
         .await
         .expect("done again");
     assert_eq!(again.completed_at, Some(at), "the first completion stands");
@@ -8300,11 +8302,11 @@ async fn a_task_carries_its_completion_date_only_while_done(pool: PgPool) {
     // Leaving done clears it, whichever way.
     for to in [TaskStatus::Open, TaskStatus::Waiting, TaskStatus::Cancelled] {
         tasks
-            .update(task.id, status_req(TaskStatus::Done))
+            .update(task.id, "alice", status_req(TaskStatus::Done))
             .await
             .expect("done");
         let left = tasks
-            .update(task.id, status_req(to.clone()))
+            .update(task.id, "alice", status_req(to.clone()))
             .await
             .expect("leave done");
         assert_eq!(left.status, to);
@@ -8312,7 +8314,7 @@ async fn a_task_carries_its_completion_date_only_while_done(pool: PgPool) {
     }
     // Completed again: stamped afresh (the loop above showed it cleared).
     let redone = tasks
-        .update(task.id, status_req(TaskStatus::Done))
+        .update(task.id, "alice", status_req(TaskStatus::Done))
         .await
         .expect("done");
     assert!(redone.completed_at.expect("date") >= at);
@@ -8416,7 +8418,7 @@ async fn task_states_and_completion_dates_survive_a_backup_round_trip(pool: PgPo
         .await
         .expect("create");
     let done = tasks
-        .update(done.id, status_req(TaskStatus::Done))
+        .update(done.id, "alice", status_req(TaskStatus::Done))
         .await
         .expect("done");
     let waiting = tasks
@@ -8445,7 +8447,7 @@ async fn task_states_and_completion_dates_survive_a_backup_round_trip(pool: PgPo
 
     // Restored over a database that has moved on.
     tasks
-        .update(done.id, status_req(TaskStatus::Open))
+        .update(done.id, "alice", status_req(TaskStatus::Open))
         .await
         .expect("reopen");
     let mut tx = pool.begin().await.unwrap();
@@ -9550,7 +9552,11 @@ async fn a_confirmed_close_does_exactly_what_its_preview_said(pool: PgPool) {
     .await;
     let done = raw_task(&pool, "alice", master.id.0, "already done").await;
     tasks
-        .update(common::id::TaskId(done), status_req(TaskStatus::Done))
+        .update(
+            common::id::TaskId(done),
+            "alice",
+            status_req(TaskStatus::Done),
+        )
         .await
         .expect("done");
     let dropped = raw_task(&pool, "alice", master.id.0, "already cancelled").await;
@@ -10025,7 +10031,11 @@ async fn a_plan_that_no_longer_holds_is_refused(pool: PgPool) {
     // A task that got done meanwhile is one task fewer.
     let shown = preview(&pool, master.id, ProjectState::Complete, "alice").await;
     PgTaskRepo::new(pool.clone())
-        .update(common::id::TaskId(task), status_req(TaskStatus::Done))
+        .update(
+            common::id::TaskId(task),
+            "alice",
+            status_req(TaskStatus::Done),
+        )
         .await
         .expect("done");
     stale(pool.clone(), shown.token).await;
@@ -11570,7 +11580,7 @@ async fn an_older_archive_restores_its_repeating_tasks_as_one_time_tasks(pool: P
         .await
         .expect("create");
     let done = tasks
-        .update(done.id, status_req(TaskStatus::Done))
+        .update(done.id, "alice", status_req(TaskStatus::Done))
         .await
         .expect("done");
     let next = tasks
@@ -11612,6 +11622,7 @@ async fn an_older_archive_restores_its_repeating_tasks_as_one_time_tasks(pool: P
     tasks
         .update(
             next.id,
+            "alice",
             UpdateTaskRequest {
                 title: Some("renamed since".into()),
                 due_date: Some(None),
@@ -11641,7 +11652,7 @@ async fn an_older_archive_restores_its_repeating_tasks_as_one_time_tasks(pool: P
     // A one-time task from here on: reopening the first deletes nothing,
     // and the next archive says nothing of a rule or a link.
     tasks
-        .update(done.id, status_req(TaskStatus::Open))
+        .update(done.id, "alice", status_req(TaskStatus::Open))
         .await
         .expect("reopen");
     assert_eq!(
@@ -12076,6 +12087,7 @@ async fn migration_053_drops_the_repeat_rule_and_leaves_every_task_as_it_was(poo
     let renamed = tasks
         .update(
             child,
+            "alice",
             UpdateTaskRequest {
                 title: Some("just a task".into()),
                 status: Some(TaskStatus::Done),
@@ -12087,7 +12099,7 @@ async fn migration_053_drops_the_repeat_rule_and_leaves_every_task_as_it_was(poo
     assert_eq!(renamed.title, "just a task");
     assert!(renamed.completed_at.is_some());
     tasks
-        .update(parent, status_req(TaskStatus::Open))
+        .update(parent, "alice", status_req(TaskStatus::Open))
         .await
         .expect("reopen");
     assert_eq!(
@@ -12505,7 +12517,7 @@ async fn an_update_never_takes_a_task_off_its_node(pool: PgPool) {
         ..Default::default()
     };
     let after = tasks
-        .update(task.id, asked_to_detach)
+        .update(task.id, "alice", asked_to_detach)
         .await
         .expect("update");
     assert_eq!(after.node_id, project, "still on its Project");
@@ -12515,6 +12527,7 @@ async fn an_update_never_takes_a_task_off_its_node(pool: PgPool) {
     let moved = tasks
         .update(
             task.id,
+            "alice",
             UpdateTaskRequest {
                 node_id: Some(Some(other)),
                 ..Default::default()
@@ -12524,7 +12537,7 @@ async fn an_update_never_takes_a_task_off_its_node(pool: PgPool) {
         .expect("move");
     assert_eq!(moved.node_id, other);
     let untouched = tasks
-        .update(task.id, status_req(TaskStatus::Waiting))
+        .update(task.id, "alice", status_req(TaskStatus::Waiting))
         .await
         .expect("update");
     assert_eq!(untouched.node_id, other);
@@ -16053,11 +16066,13 @@ mod mentions {
                 BackupMention {
                     node_id: Some(node),
                     note_id: None,
+                    task_id: None,
                     person_id: ada.id
                 },
                 BackupMention {
                     node_id: None,
                     note_id: Some(note),
+                    task_id: None,
                     person_id: ada.id
                 },
             ]
@@ -16065,6 +16080,7 @@ mod mentions {
         data.mentions.push(BackupMention {
             node_id: Some(plain),
             note_id: None,
+            task_id: None,
             person_id: ada.id,
         });
 
@@ -17647,7 +17663,7 @@ mod mentions {
 
     // ── From the fourth review of #364 ──
 
-    /// `drop_body_rows` now holds every mention row of the node, in
+    /// `drop_shared_rows` now holds every mention row of the node, in
     /// person-id order, on every save of a body. An account's purge
     /// deletes its people in the order a scan meets them, and each
     /// person's cascade then deletes that person's rows here. A node of
@@ -17791,7 +17807,7 @@ mod mentions {
     /// A note written while the person it mentions is being merged away
     /// has no row for that mention: `sync_note_on` asks once, waits for
     /// the person, finds them gone, and its view of the aliases is from
-    /// before the merge. A body's save asks twice (`make_body_rows`) and a
+    /// before the merge. A body's save asks twice (`make_shared_rows`) and a
     /// copy holds the people first; a note does neither.
     #[sqlx::test(migrations = "../migrations")]
     async fn a_note_written_during_a_merge_keeps_its_mention(pool: PgPool) {
@@ -18719,7 +18735,7 @@ mod mentions {
 
     /// A save reads the alias table before it waits for a person. One
     /// that waited for a merge takes the kept person only afterwards, in
-    /// `make_body_rows`' second pass, while it holds others. A second
+    /// `make_shared_rows`' second pass, while it holds others. A second
     /// merge, of the kept person with one of those, then has the kept
     /// person and waits for the other: it gives way, the save is not
     /// ended, and its second go is carried out.
@@ -19368,6 +19384,237 @@ mod mentions {
         .unwrap();
         one.close().await;
         assert_eq!((lock.as_str(), statement.as_str(), keys), ("0", "0", 0));
+    }
+
+    // ── Task titles (#426, slice 1) ────────────────────────────────────
+
+    #[allow(clippy::expect_used)]
+    async fn a_task(pool: &PgPool, node: NodeId, by: &str, title: &str) -> common::id::TaskId {
+        PgTaskRepo::new(pool.clone())
+            .create(node, by, task_req(title))
+            .await
+            .expect("task")
+            .id
+    }
+
+    async fn retitle(
+        pool: &PgPool,
+        task: common::id::TaskId,
+        by: &str,
+        title: &str,
+    ) -> Result<common::task::Task, EmberTroveError> {
+        PgTaskRepo::new(pool.clone())
+            .update(
+                task,
+                by,
+                common::task::UpdateTaskRequest {
+                    title: Some(title.to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn task_rows(pool: &PgPool, task: common::id::TaskId) -> Vec<PersonId> {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT person_id FROM task_mentions WHERE task_id = $1 ORDER BY person_id",
+        )
+        .bind(task.0)
+        .fetch_all(pool)
+        .await
+        .expect("rows")
+        .into_iter()
+        .map(PersonId)
+        .collect()
+    }
+
+    /// As the route reads it: with the ids the saved title holds.
+    #[allow(clippy::expect_used)]
+    async fn task_names(
+        pool: &PgPool,
+        task: common::id::TaskId,
+        reader: &str,
+    ) -> Vec<(String, bool)> {
+        let title: String = sqlx::query_scalar("SELECT title FROM node_tasks WHERE id = $1")
+            .bind(task.0)
+            .fetch_one(pool)
+            .await
+            .expect("title");
+        let held = common::mention::mentioned_ids(&title);
+        told(
+            PgMentionRepo::new(pool.clone())
+                .for_tasks(&[(task, held)], reader)
+                .await
+                .expect("names")
+                .remove(&task)
+                .unwrap_or_default(),
+        )
+    }
+
+    /// SECURITY, rule 1 for a title: a co-editor's token with the id of
+    /// the owner's person is never made real, by the planter or by the
+    /// owner's later saves of the title. Her own mention is.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_token_planted_in_a_task_title_is_never_made_real(pool: PgPool) {
+        let ada = someone(&pool, "alice", "Ada Secret").await;
+        let node = a_node(&pool, "alice", "Shared plan").await;
+        share(&pool, node, "alice", "bob").await;
+
+        let planted = format!("Call {}", token(&ada));
+        let task = a_task(&pool, node, "bob", &planted).await;
+        assert_eq!(task_rows(&pool, task).await, [], "made by the planter");
+        retitle(&pool, task, "bob", &format!("{planted} today"))
+            .await
+            .expect("bob edits");
+        retitle(&pool, task, "alice", &format!("{planted} today!"))
+            .await
+            .expect("alice edits around it");
+        assert_eq!(task_rows(&pool, task).await, []);
+        for reader in ["alice", "bob"] {
+            assert_eq!(task_names(&pool, task, reader).await, [], "{reader}");
+        }
+        // A status change sends no title and syncs nothing.
+        PgTaskRepo::new(pool.clone())
+            .update(task, "alice", status_req(TaskStatus::Waiting))
+            .await
+            .expect("waiting");
+        assert_eq!(task_rows(&pool, task).await, []);
+
+        // Her own mention, added in her own save.
+        let abe = someone(&pool, "alice", "Abe").await;
+        retitle(
+            &pool,
+            task,
+            "alice",
+            &format!("{planted} with {}", token(&abe)),
+        )
+        .await
+        .expect("her mention");
+        assert_eq!(task_rows(&pool, task).await, [abe.id]);
+        // A task made with her mention in it, by her.
+        let made = a_task(&pool, node, "alice", &format!("Ask {}", token(&ada))).await;
+        assert_eq!(task_rows(&pool, made).await, [ada.id]);
+        assert_eq!(
+            task_names(&pool, made, "alice").await,
+            [("Ada Secret".into(), true)]
+        );
+        // Taken out of the title: the row goes.
+        retitle(&pool, made, "bob", "Ask nobody")
+            .await
+            .expect("bob takes it out");
+        assert_eq!(task_rows(&pool, made).await, []);
+    }
+
+    /// SECURITY, rule 2 for a title: someone else is told the name only
+    /// while the person's owner can still open the task's node. A task in
+    /// the trash names nobody; a moved task follows its new node.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_task_titles_names_follow_its_node(pool: PgPool) {
+        let bea = someone(&pool, "bob", "Bea Contact").await;
+        let node = a_node(&pool, "alice", "Alice's project").await;
+        let grant = share(&pool, node, "alice", "bob").await;
+        let task = a_task(&pool, node, "bob", &format!("Meet {}", token(&bea))).await;
+        assert_eq!(task_rows(&pool, task).await, [bea.id]);
+        assert_eq!(
+            task_names(&pool, task, "bob").await,
+            [("Bea Contact".into(), true)]
+        );
+        assert_eq!(
+            task_names(&pool, task, "alice").await,
+            [("Bea Contact".into(), false)]
+        );
+        assert_eq!(
+            task_names(&pool, task, "carol").await,
+            [("Bea Contact".into(), false)]
+        );
+
+        // Bob's share ends: Alice is no longer told his contact's name.
+        sqlx::query("DELETE FROM permissions WHERE id = $1")
+            .bind(grant.id.0)
+            .execute(&pool)
+            .await
+            .expect("revoke");
+        assert_eq!(task_names(&pool, task, "alice").await, []);
+        assert_eq!(
+            task_names(&pool, task, "bob").await,
+            [("Bea Contact".into(), true)]
+        );
+
+        // Moved onto a node Bob can open again: told again.
+        let other = a_node(&pool, "alice", "Shared again").await;
+        share(&pool, other, "alice", "bob").await;
+        PgTaskRepo::new(pool.clone())
+            .update(
+                task,
+                "alice",
+                common::task::UpdateTaskRequest {
+                    node_id: Some(Some(other)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("move");
+        assert_eq!(
+            task_rows(&pool, task).await,
+            [bea.id],
+            "a move keeps its rows"
+        );
+        assert_eq!(
+            task_names(&pool, task, "alice").await,
+            [("Bea Contact".into(), false)]
+        );
+
+        // The trash names nobody, and keeps the rows for a restore.
+        let tasks = PgTaskRepo::new(pool.clone());
+        tasks.delete(task).await.expect("trash");
+        assert_eq!(task_names(&pool, task, "bob").await, []);
+        assert_eq!(task_rows(&pool, task).await, [bea.id]);
+        tasks.restore(task).await.expect("restore");
+        assert_eq!(
+            task_names(&pool, task, "bob").await,
+            [("Bea Contact".into(), true)]
+        );
+    }
+
+    /// "Mentioned in" counts task titles, and a merge moves a title's
+    /// rows: a title holding only the old id still names the kept person.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn task_titles_are_mentioned_in_and_survive_a_merge(pool: PgPool) {
+        let ada = someone(&pool, "alice", "Ada").await;
+        let abe = someone(&pool, "alice", "Abe").await;
+        let node = a_node(&pool, "alice", "Errands").await;
+        let one = a_task(&pool, node, "alice", &format!("Call {}", token(&abe))).await;
+        let both = a_task(
+            &pool,
+            node,
+            "alice",
+            &format!("{} and {}", token(&ada), token(&abe)),
+        )
+        .await;
+        let mentions = PgMentionRepo::new(pool.clone());
+        let listed = mentions
+            .mentioned_in(abe.id, Some("alice"))
+            .await
+            .expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].in_body, listed[0].notes, listed[0].tasks),
+            (false, 0, 2)
+        );
+
+        merged(&pool, "alice", ada.id, abe.id).await.expect("merge");
+        assert_eq!(task_rows(&pool, one).await, [ada.id]);
+        assert_eq!(task_rows(&pool, both).await, [ada.id]);
+        assert_eq!(
+            task_names(&pool, one, "alice").await,
+            [("Ada".into(), true)]
+        );
+        let listed = mentions
+            .mentioned_in(ada.id, Some("alice"))
+            .await
+            .expect("list");
+        assert_eq!(listed[0].tasks, 2);
     }
 }
 

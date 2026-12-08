@@ -2069,19 +2069,23 @@ fn MentionedIn(
     }
 }
 
-/// Where in the node the person is mentioned: "body", "2 notes", or both.
-fn mention_places(in_body: bool, notes: u32) -> String {
-    let notes = match notes {
+/// Where in the node the person is mentioned: "body", "2 notes",
+/// "1 task" (a task's title, #426), or several, in that order.
+fn mention_places(in_body: bool, notes: u32, tasks: u32) -> String {
+    let count = |n: u32, one: &str, many: &str| match n {
         0 => None,
-        1 => Some("1 note".to_string()),
-        n => Some(format!("{n} notes")),
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {many}")),
     };
-    match (in_body, notes) {
-        (true, Some(notes)) => format!("body, {notes}"),
-        (true, None) => "body".to_string(),
-        (false, Some(notes)) => notes,
-        (false, None) => String::new(),
-    }
+    [
+        in_body.then(|| "body".to_string()),
+        count(notes, "note", "notes"),
+        count(tasks, "task", "tasks"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(", ")
 }
 
 #[component]
@@ -2089,7 +2093,7 @@ fn MentionRow(mention: common::mention::PersonMention) -> impl IntoView {
     let navigate = use_navigate();
     let node = mention.node_id;
     let icon = crate::components::node_meta::type_icon(mention.node_type.as_str());
-    let places = mention_places(mention.in_body, mention.notes);
+    let places = mention_places(mention.in_body, mention.notes, mention.tasks);
     view! {
         <li data-testid="mentioned-in-row">
             <button type="button" class="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-200 hover:text-amber-700 cursor-pointer"
@@ -2204,9 +2208,11 @@ mod tests {
 
     #[test]
     fn mentioned_in_says_where() {
-        assert_eq!(mention_places(true, 0), "body");
-        assert_eq!(mention_places(true, 1), "body, 1 note");
-        assert_eq!(mention_places(false, 3), "3 notes");
+        assert_eq!(mention_places(true, 0, 0), "body");
+        assert_eq!(mention_places(true, 1, 0), "body, 1 note");
+        assert_eq!(mention_places(false, 3, 0), "3 notes");
+        assert_eq!(mention_places(false, 0, 1), "1 task");
+        assert_eq!(mention_places(true, 2, 3), "body, 2 notes, 3 tasks");
     }
 
     fn email(value: &str) -> ContactPoint {

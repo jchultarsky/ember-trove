@@ -230,7 +230,12 @@ pub fn change_details(entry: &ActivityEntry) -> Vec<DetailBlock> {
                     more: 0,
                 });
             }
-            let tasks = texts("tasks", Some("title"));
+            // A task's title may hold a mention (#426): "@label", never
+            // the raw token. A History line names nobody.
+            let tasks: Vec<String> = texts("tasks", Some("title"))
+                .iter()
+                .map(|t| common::mention::plain(t))
+                .collect();
             if !tasks.is_empty() {
                 let total = meta
                     .get("tasks_total")

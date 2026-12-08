@@ -292,7 +292,7 @@ impl CaptureRepo for PgCaptureRepo {
             }
             Destination::Task { node_id, req } => Made::Task {
                 project: node_id,
-                task: super::task::insert_task(&mut *tx, node_id, owner, &req).await?,
+                task: super::task::insert_task(&mut tx, node_id, owner, &req).await?,
             },
             Destination::Event(input) => {
                 Made::Event(super::event::insert_event(&mut tx, owner, &input).await?)

@@ -877,7 +877,12 @@ impl TaskRepo for StubTaskRepo {
         }
         Ok(authz_task(id))
     }
-    async fn update(&self, id: TaskId, req: UpdateTaskRequest) -> Result<Task, EmberTroveError> {
+    async fn update(
+        &self,
+        id: TaskId,
+        _saver: &str,
+        req: UpdateTaskRequest,
+    ) -> Result<Task, EmberTroveError> {
         // A write the handler should have refused fails the test loudly
         // instead of quietly returning 200 (see the authz world below).
         // S5c: a detach is refused from the request alone.
@@ -1935,6 +1940,18 @@ impl crate::repo::mention::MentionRepo for StubMentionRepo {
             .map(|(n, _)| (*n, vec![Self::ada(reader)]))
             .collect())
     }
+    async fn for_tasks(
+        &self,
+        tasks: &[(TaskId, Vec<common::id::PersonId>)],
+        reader: &str,
+    ) -> Result<std::collections::HashMap<TaskId, Vec<common::mention::MentionName>>, EmberTroveError>
+    {
+        MENTION_READERS.with(|v| v.borrow_mut().push(("for_tasks", reader.to_string())));
+        Ok(tasks
+            .iter()
+            .map(|(t, _)| (*t, vec![Self::ada(reader)]))
+            .collect())
+    }
     async fn mentioned_in(
         &self,
         person: common::id::PersonId,
@@ -1951,6 +1968,7 @@ impl crate::repo::mention::MentionRepo for StubMentionRepo {
             node_type: common::node::NodeType::Article,
             in_body: true,
             notes: 2,
+            tasks: 0,
         }])
     }
 }
@@ -7145,6 +7163,7 @@ async fn mentioned_in_is_for_the_persons_owner_only() {
             "node_type": "article",
             "in_body": true,
             "notes": 2,
+            "tasks": 0,
         }])
     );
     // Listed among what this account can open, not among everything.
