@@ -85,6 +85,11 @@ pub struct ListedEvent {
     pub event: Event,
     #[serde(default)]
     pub node_title: Option<String>,
+    /// Its node's kind (#453: the Agenda offers a Project's prep sheet),
+    /// read with `node_title`, from the same join and under the same
+    /// check: never told of a node the reader isn't told of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_kind: Option<NodeType>,
     pub may_edit: bool,
     /// The **reader's own** People named on it (S11a, PR 3), by name.
     /// Never anyone else's: each account's are its own, shown to it
@@ -560,6 +565,7 @@ mod tests {
                 updated_at: Timestamp::now(),
             },
             node_title: None,
+            node_kind: None,
             may_edit: true,
             people: Vec::new(),
         };

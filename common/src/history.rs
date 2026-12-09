@@ -247,6 +247,7 @@ mod tests {
                     updated_at: when,
                 },
                 node_title: None,
+                node_kind: None,
                 may_edit: false,
                 people: Vec::new(),
             },

@@ -173,9 +173,12 @@ async fn create_event(
     Json(input): Json<EventInput>,
 ) -> Result<(StatusCode, Json<ListedEvent>), ApiError> {
     let input = clean(input)?;
-    let node_title = match input.node_id {
-        Some(node) => Some(destination(&state, &claims, node).await?.title),
-        None => None,
+    let (node_title, node_kind) = match input.node_id {
+        Some(node) => {
+            let facts = destination(&state, &claims, node).await?;
+            (Some(facts.title), Some(facts.kind))
+        }
+        None => (None, None),
     };
     let event = state.events.create(&claims.sub, &input).await?;
     Ok((
@@ -183,6 +186,7 @@ async fn create_event(
         Json(ListedEvent {
             event,
             node_title,
+            node_kind,
             may_edit: true,
             // A new event names nobody yet.
             people: Vec::new(),
@@ -202,6 +206,7 @@ async fn get_event(
     Ok(Json(ListedEvent {
         event: stored.event,
         node_title: stored.node_title,
+        node_kind: stored.node_kind,
         may_edit,
         people,
     }))
@@ -222,10 +227,10 @@ async fn update_event(
         return Err(ApiError::Forbidden("insufficient permission".to_string()));
     }
     let from = stored.event.node_id;
-    let node_title = if input.node_id == from {
+    let (node_title, node_kind) = if input.node_id == from {
         // Staying where it is: a node whose kind changed since keeps its
         // events editable (the tasks' exemption).
-        stored.node_title.clone()
+        (stored.node_title.clone(), stored.node_kind.clone())
     } else {
         let to = match input.node_id {
             Some(node) => Some((node, destination(&state, &claims, node).await?)),
@@ -254,7 +259,10 @@ async fn update_event(
                 }
             }
         }
-        to.map(|(_, facts)| facts.title)
+        match to {
+            Some((_, facts)) => (Some(facts.title), Some(facts.kind)),
+            None => (None, None),
+        }
     };
     let event = state
         .events
@@ -270,6 +278,7 @@ async fn update_event(
     Ok(Json(ListedEvent {
         event,
         node_title,
+        node_kind,
         may_edit: true,
         people,
     }))

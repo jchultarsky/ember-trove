@@ -666,6 +666,15 @@ of its scopes; every other route answers 403.
 | `events:write` | `POST /api/events`, `PUT /api/events/{id}/people/{person_id}`. No change or delete |
 | `people:read` | `GET /api/people/directory`, `POST /api/people/directory/search {q}`, `GET /api/people/directory/{id}`: each person's name, company line, position and email addresses, to match a name or an address. Never phones, postal addresses, birthdays or notes; the search never matches a phone. `/api/people` itself stays closed |
 
+**Recording a call** (#453): a call is an event on its Project. With
+`events:write`, `POST /api/events` with `{"node_id": <project>, "title":
+…, "label": "call", "on_day": "YYYY-MM-DD", "at_time": "HH:MM"}`, then
+`PUT /api/events/{id}/people/{person_id}` for each of the caller's People
+on it (ids from `people:read`'s directory). It shows on My Day's Agenda
+for today and the next two working days, with a link to the Project's
+prep sheet, and in History once its day has passed. Trove reads no
+calendar: the caller decides what to record.
+
 Every error is JSON, `{"error": "…"}`; a request the API can't read
 (a missing query field, a wrong JSON field, an id that isn't one) says
 what is wrong, with a 400 or a 422. A refused token answers 401 with `token_invalid`, `token_expired` or

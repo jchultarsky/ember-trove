@@ -11589,6 +11589,7 @@ impl crate::repo::event::EventRepo for StubEventRepo {
         Ok(crate::repo::event::StoredEvent {
             event,
             node_owner: node.as_ref().map(|n| n.owner_id.clone()),
+            node_kind: node.as_ref().map(|n| n.node_type.clone()),
             node_title: node.map(|n| n.title),
         })
     }
@@ -11626,6 +11627,7 @@ impl crate::repo::event::EventRepo for StubEventRepo {
             .map(|e| common::event::ListedEvent {
                 event: e.clone(),
                 node_title: None,
+                node_kind: None,
                 may_edit: true,
                 people: self.people(e.id, subject),
             })
@@ -11656,6 +11658,7 @@ impl crate::repo::event::EventRepo for StubEventRepo {
             .map(|e| common::event::ListedEvent {
                 event: e.clone(),
                 node_title: None,
+                node_kind: None,
                 may_edit: edits,
                 people: self.people(e.id, subject),
             })
@@ -11697,6 +11700,7 @@ impl crate::repo::event::EventRepo for StubEventRepo {
             .map(|e| common::event::ListedEvent {
                 event: e.clone(),
                 node_title: None,
+                node_kind: None,
                 may_edit: true,
                 people: self.people(e.id, subject),
             })
@@ -12294,9 +12298,23 @@ async fn an_event_is_made_only_where_the_caller_edits_and_only_on_a_project_or_a
         )
     };
 
-    for node in [None, Some(AZ_MY_PROJECT), Some(AZ_MY_AREA)] {
+    for (node, kind) in [
+        (None, None),
+        (Some(AZ_MY_PROJECT), Some("project")),
+        (Some(AZ_MY_AREA), Some("area")),
+    ] {
         let (status, body) = app.call(fake_claims(), post(node, " Launch ")).await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
+        // #453: the node's kind rides with its title, here and on a read.
+        assert_eq!(body.get("node_kind").and_then(|k| k.as_str()), kind);
+        let id = body["id"].as_str().unwrap().to_string();
+        let (_, read) = app
+            .call(
+                fake_claims(),
+                json_req("GET", &format!("/events/{id}"), serde_json::Value::Null),
+            )
+            .await;
+        assert_eq!(read.get("node_kind").and_then(|k| k.as_str()), kind);
         assert_eq!(body["title"], "Launch");
         assert_eq!(body["at_time"], "14:30:00");
         assert_eq!(body["label"], "milestone");

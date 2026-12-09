@@ -178,6 +178,7 @@ mod tests {
                 updated_at: Timestamp::UNIX_EPOCH,
             },
             node_title: None,
+            node_kind: None,
             may_edit: true,
             people: Vec::new(),
         }

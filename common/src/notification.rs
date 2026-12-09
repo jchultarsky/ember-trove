@@ -422,6 +422,7 @@ mod tests {
                 updated_at: Timestamp::now(),
             },
             node_title: node.map(|_| "Health".to_string()),
+            node_kind: None,
             may_edit: true,
             people: vec![],
         }

@@ -68,6 +68,7 @@ pub struct StoredEvent {
     /// node.
     pub node_owner: Option<String>,
     pub node_title: Option<String>,
+    pub node_kind: Option<NodeType>,
 }
 
 /// What the route's rights check saw of the event it is about to write.
@@ -357,6 +358,7 @@ struct ListedRow {
     #[sqlx(flatten)]
     event: Row,
     node_title: Option<String>,
+    node_kind: Option<String>,
     may_edit: bool,
     people: sqlx::types::Json<Vec<EventPerson>>,
 }
@@ -366,6 +368,7 @@ impl From<ListedRow> for ListedEvent {
         ListedEvent {
             event: r.event.into(),
             node_title: r.node_title,
+            node_kind: r.node_kind.as_deref().and_then(NodeType::parse_compat),
             may_edit: r.may_edit,
             people: r.people.0,
         }
@@ -467,9 +470,11 @@ impl EventRepo for PgEventRepo {
             event: Row,
             node_owner: Option<String>,
             node_title: Option<String>,
+            node_kind: Option<String>,
         }
         let row: Option<Stored> = sqlx::query_as(&format!(
-            "SELECT {}, n.owner_id AS node_owner, n.title AS node_title \
+            "SELECT {}, n.owner_id AS node_owner, n.title AS node_title, \
+                    n.node_type::text AS node_kind \
              FROM events e LEFT JOIN nodes n ON n.id = e.node_id WHERE e.id = $1",
             cols("e")
         ))
@@ -482,6 +487,7 @@ impl EventRepo for PgEventRepo {
             event: row.event.into(),
             node_owner: row.node_owner,
             node_title: row.node_title,
+            node_kind: row.node_kind.as_deref().and_then(NodeType::parse_compat),
         })
     }
 
@@ -511,7 +517,7 @@ impl EventRepo for PgEventRepo {
         // by its owner; one on a node by `owned_or_granted`, which has
         // no admin branch.
         let rows: Vec<ListedRow> = sqlx::query_as(&format!(
-            "SELECT {cols}, n.title AS node_title, \
+            "SELECT {cols}, n.title AS node_title, n.node_type::text AS node_kind, \
                     (e.node_id IS NULL OR {edits}) AS may_edit, \
                     {people} AS people \
              FROM events e LEFT JOIN nodes n ON n.id = e.node_id \
@@ -550,7 +556,8 @@ impl EventRepo for PgEventRepo {
         // Newest first for the cut, so a long History loses its oldest
         // days; then in calendar order, as every list is.
         let rows: Vec<ListedRow> = sqlx::query_as(&format!(
-            "SELECT {cols}, n.title AS node_title, ($3 OR {edits}) AS may_edit, \
+            "SELECT {cols}, n.title AS node_title, n.node_type::text AS node_kind, \
+                    ($3 OR {edits}) AS may_edit, \
                     {people} AS people \
              FROM events e JOIN nodes n ON n.id = e.node_id \
              WHERE e.node_id = $2 \
@@ -609,7 +616,7 @@ impl EventRepo for PgEventRepo {
         // subject's own naming this person. Newest first for the cut,
         // then in calendar order.
         let rows: Vec<ListedRow> = sqlx::query_as(&format!(
-            "SELECT {cols}, n.title AS node_title, \
+            "SELECT {cols}, n.title AS node_title, n.node_type::text AS node_kind, \
                     (e.node_id IS NULL OR {edits}) AS may_edit, \
                     {people} AS people \
              FROM events e LEFT JOIN nodes n ON n.id = e.node_id \
