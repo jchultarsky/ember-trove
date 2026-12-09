@@ -14512,7 +14512,6 @@ async fn a_token_refused_a_read_of_people_is_pointed_to_the_directory() {
         ("GET", format!("/people/{person}")),
         ("POST", "/people/search".to_string()),
         ("POST", "/people/lookup".to_string()),
-        ("GET", format!("/nodes/{node}/people")),
     ] {
         let (status, answer) = token_call(&repo, method, &uri, TOKEN_A).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");
@@ -14522,6 +14521,10 @@ async fn a_token_refused_a_read_of_people_is_pointed_to_the_directory() {
             "{method} {uri}: {answer}"
         );
     }
+    // A node's members are open to people:read since #451: past the gate.
+    let (status, answer) =
+        token_call(&repo, "GET", &format!("/nodes/{node}/people"), TOKEN_A).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
     let (status, answer) = token_call(&repo, "GET", "/recent", TOKEN_A).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(!answer.contains("directory"), "{answer}");
@@ -14866,6 +14869,85 @@ async fn each_create_scope_opens_its_routes_and_no_change_or_delete() {
             );
         }
     }
+}
+
+/// #451 (owner decision 2026-12-09): a `people:read` token reads who is on
+/// a node, by name and role only, even on its own account's Project where
+/// a session sees the whole card; and only where the account may look.
+#[tokio::test]
+async fn a_people_read_token_reads_a_nodes_members_by_name_and_role_only() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    repo.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::PeopleRead],
+    );
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo.clone());
+    let project = Uuid::from_u128(AZ_MY_PROJECT);
+
+    let (status, body) = token_call_on(
+        state.clone(),
+        "GET",
+        &format!("/nodes/{project}/people"),
+        TOKEN_A,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let members: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
+    assert_eq!(members.len(), 1, "{body}");
+    let m = &members[0];
+    assert_eq!(m["display_name"], "Ada");
+    assert_eq!(m["person_id"], Uuid::from_u128(AZ_PERSON).to_string());
+    assert!(
+        m["person"].is_null() && m["note"].is_null(),
+        "the card told: {body}"
+    );
+    for hidden in ["birthday", "emails", "phones", "owner_id"] {
+        assert!(!body.contains(hidden), "{hidden} told: {body}");
+    }
+
+    // A session on the same node still sees the card: only the token is cut.
+    let app = claims_app(
+        "/nodes/{node_id}/people",
+        crate::routes::people::node_router(),
+    );
+    let resp = app
+        .oneshot(
+            Request::get(format!("/nodes/{project}/people"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let session = body_json(resp).await;
+    assert!(!session[0]["person"].is_null(), "{session}");
+
+    // A node the account can't see is refused as for a session.
+    let foreign = Uuid::from_u128(AZ_FOREIGN_NODE);
+    let (status, _) = token_call_on(
+        state.clone(),
+        "GET",
+        &format!("/nodes/{foreign}/people"),
+        TOKEN_A,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Adding someone stays people:write.
+    let (status, body) = token_call_with(
+        state,
+        "POST",
+        &format!("/nodes/{project}/people"),
+        TOKEN_A,
+        r#"{"person_id":"00000000-0000-0000-0000-000000000000"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.contains("token's scopes"), "{body}");
 }
 
 // ── The debrief (#457) ───────────────────────────────────────────────────────

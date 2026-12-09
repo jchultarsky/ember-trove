@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.68.0] - 2026-12-09
+
 ### Added
 
 - **Readiness, slice 5: the debrief after a call** (#457; no migration,
@@ -20,6 +22,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   (`POST /api/nodes/{id}/debrief`). What was typed is kept on the device
   until it is saved or discarded.
 
+- **API tokens: who is on a Project** (#451; owner decision of
+  2026-12-09). A `people:read` token may read `GET /api/nodes/{id}/people`
+  for any node its account can read. It is answered name and role only
+  (with the person's id, for a mention), never the card, even on the
+  account's own Project. Adding someone stays `people:write`.
+
+- **The weekly review, slice 1** (#460; no migration, no new route). A
+  Review page in the sidebar, read once a week:
+  - **They owe, waiting longest:** Waiting tasks on someone for 7 days or
+    more, by person or company, the longest waiting first; younger ones
+    are one line.
+  - **We owe, overdue:** My Day's Overdue rule, in one list.
+  - **Next week:** milestones, events and tasks due over the next seven
+    days, with a Prep link per Project.
+  - **Quiet projects:** the quiet review, also still on the dashboard.
+
+  Each read fails on its own. Calls not debriefed and the weekly nudge
+  follow in later slices.
+
 ### Security
 
 - The debrief adds no rule of sight: each part keeps its own. Rights on
@@ -27,6 +48,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   another node, is the same 404 as a missing one; a party must be the
   caller's own (another account's is a 404 and nothing is written); the
   Brief carries its version (412). The route is closed to API tokens.
+
+- The members read widens what a `people:read` token can see by name and
+  role only, the shape someone a Project is shared with already sees.
+  The node's own rights check still comes first.
 
 ## [3.67.0] - 2026-12-09
 

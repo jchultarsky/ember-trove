@@ -12,6 +12,12 @@ Keep it current as part of each change (see `POLICY.md` §10).
   `task_waiting::set_on`). Owner decisions of 2026-12-09: one save for
   everything; "they owe" waits since the call's day; the Brief block is
   optional and closed.
+- **The weekly review, slice 1** (#460; no migration, no route). A page
+  over reads that exist (`/tasks/all`, `/events`, `/dashboard/quiet`);
+  rules in `common::review`. Owner decisions of 2026-12-09 (D1 to D7)
+  are in the issue. Slice 2 (calls not debriefed: migration 079,
+  `node_notes.debrief_of`, `review_marks`) and slice 3 (the Friday
+  nudge) follow.
 
 - **Readiness, slice 2: who a Waiting task waits on** (#455; migration
   078, backup 26). Its own table `task_waiting`; a party of the setter's

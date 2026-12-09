@@ -437,7 +437,7 @@ details.
 | POST | `/api/people/{id}/merge` | Body `{from, confirm}`: merge `from` into `{id}` in one transaction, if `confirm` is the token of the plan as it is now. The one who goes is deleted and their id becomes an alias of the one kept (their mentions show the kept person; no text is changed). **404** unless both are the caller's own; **412** if anything changed since the plan; **422** if the plan has a refusal; **409** if the rows are busy (try again). There is no undo |
 | GET | `/api/people/birthdays?from=&to=` | The caller's own people whose birthday falls between two days (`YYYY-MM-DD`, both included, at most 800 apart): `person_id`, `display_name`, `on_day`, and `age` when the year is known. 29 February falls on the 28th in a year without one. No admin access |
 | GET | `/api/people/roles` | The caller's roles with counts (suggestions) |
-| GET | `/api/nodes/{id}/people` | A node's people, redacted per viewer |
+| GET | `/api/nodes/{id}/people` | A node's people, redacted per viewer. Open to a `people:read` token, which always gets name and role only |
 | POST | `/api/nodes/{id}/people` | Add one of the caller's people to a node (the node's owner only; the node must be a Project, else **422**) |
 | PUT / DELETE | `/api/nodes/{id}/people/{membership_id}` | Change a membership's role/note, or remove it (the node's owner only) |
 
@@ -667,7 +667,7 @@ of its scopes; every other route answers 403.
 | `people:write` | `POST /api/people`, `POST /api/nodes/{id}/people`: add a person, put one on a node you own. No edit or delete of a person or a membership |
 | `events:read` | `GET /api/events?from=&to=`, `GET /api/events/{id}`, `GET /api/nodes/{id}/events` |
 | `events:write` | `POST /api/events`, `PUT /api/events/{id}/people/{person_id}`. No change or delete |
-| `people:read` | `GET /api/people/directory`, `POST /api/people/directory/search {q}`, `GET /api/people/directory/{id}`: each person's name, company line, position and email addresses, to match a name or an address. Never phones, postal addresses, birthdays or notes; the search never matches a phone. `/api/people` itself stays closed, and its 403 names these three routes |
+| `people:read` | `GET /api/people/directory`, `POST /api/people/directory/search {q}`, `GET /api/people/directory/{id}`, and `GET /api/nodes/{id}/people` (who is on a node, by name and role only, for any node the account can read): each person's name, company line, position and email addresses, to match a name or an address. Never phones, postal addresses, birthdays or notes; the search never matches a phone. `/api/people` itself stays closed, and its 403 names these three routes |
 
 **Recording a call** (#453): a call is an event on its Project. With
 `events:write`, `POST /api/events` with `{"node_id": <project>, "title":
