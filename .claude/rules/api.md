@@ -1086,6 +1086,24 @@ cargo check && cargo clippy -- -D warnings
 - The calendar view (S11b) and milestones (S12) are built. Recurrence
   is not planned (§11).
 
+## The debrief (#457)
+
+- `POST /nodes/{id}/debrief` (`routes/debrief.rs`, `repo/debrief.rs`,
+  rules in `common::debrief`). Order: `plan(&req, None)` from the
+  request alone (422); `require_editor`; `Capability::Tasks` (and
+  `Brief` when one is sent); the call through `events::reach`, and on
+  this node, else `missing(EVENT)`; `plan(&req, Some(call))`; the repo.
+- **One transaction, through the shared helpers**: `brief::save_on`,
+  `note::insert_note`, `task::insert_task`, `task_waiting::set_on`.
+  Anything later that writes one of those as part of a bigger act calls
+  the `_on` form on its connection, never the repo method (which opens
+  its own transaction). The Brief's mention scan runs before the
+  transaction opens.
+- A party not the caller's own fails `set_on` (404) and the whole
+  debrief rolls back (`a_debrief_that_fails_anywhere_writes_nothing`).
+- Not in `api_token::ROUTES`: a debrief is the owner's own act.
+- Each task made is told with `dispatch_task_event(EVENT_TASK_CREATED)`.
+
 ## Captures (#234)
 
 - A capture is unclassified Inbox input (`captures`, migration 043). Notes

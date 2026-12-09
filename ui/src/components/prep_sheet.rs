@@ -93,8 +93,22 @@ fn Sheet(id: NodeId, title: String) -> impl IntoView {
                     {title}
                 </h1>
             </div>
-            <div class="flex items-center gap-2 print:hidden">
+            <div class="flex flex-wrap items-center gap-2 print:hidden">
                 <a class=LINK href=format!("/nodes/{id}") data-testid="prep-back">"Open the project"</a>
+                // The latest call that has taken place (#457).
+                {move || events.list.get().and_then(Result::ok).and_then(|l| {
+                    common::debrief::last_call(
+                        &l.events,
+                        crate::components::format_helpers::local_today(),
+                        crate::components::debrief::local_time_of_day(),
+                    )
+                    .filter(|e| e.may_edit)
+                    .cloned()
+                })
+                .map(|e| view! {
+                    <crate::components::debrief::DebriefButton node_id=id event=Some(e)
+                        label="Debrief the last call" test_id="prep-debrief" />
+                })}
                 <button
                     type="button"
                     class="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm border border-stone-200

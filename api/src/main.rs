@@ -225,6 +225,7 @@ async fn main() -> anyhow::Result<()> {
         briefs: Arc::new(repo::brief::PgBriefRepo::new(pool.clone())),
         focus: Arc::new(repo::project_focus::PgFocusRepo::new(pool.clone())),
         task_waiting: Arc::new(repo::task_waiting::PgTaskWaitingRepo::new(pool.clone())),
+        debriefs: Arc::new(repo::debrief::PgDebriefRepo::new(pool.clone())),
         task_dependencies: Arc::new(repo::task_dependency::PgTaskDependencyRepo::new(
             pool.clone(),
         )),

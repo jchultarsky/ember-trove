@@ -197,51 +197,64 @@ impl TaskWaitingRepo for PgTaskWaitingRepo {
         since: Date,
         setter: &str,
     ) -> Result<(), EmberTroveError> {
-        // The party is read by id AND the setter in the statement that
-        // writes, so another account's id writes nothing, exactly as a
-        // missing one. The foreign key holds the party's row meanwhile.
-        const UPSERT: &str = "ON CONFLICT (task_id) DO UPDATE SET since = EXCLUDED.since, \
-             owner_id = EXCLUDED.owner_id, person_id = EXCLUDED.person_id, \
-             company_id = EXCLUDED.company_id";
-        let (sql, party, missing) = match on {
-            None => (
-                format!(
-                    "INSERT INTO task_waiting (task_id, since) \
-                     SELECT $1, $2 WHERE $3::uuid IS NULL AND $4::text IS NOT NULL {UPSERT}"
-                ),
-                None,
-                "",
-            ),
-            Some(PartyRef::Person(p)) => (
-                format!(
-                    "INSERT INTO task_waiting (task_id, since, owner_id, person_id) \
-                     SELECT $1, $2, owner_id, id FROM people \
-                     WHERE id = $3 AND owner_id = $4 {UPSERT}"
-                ),
-                Some(p.0),
-                PERSON_NOT_FOUND,
-            ),
-            Some(PartyRef::Company(c)) => (
-                format!(
-                    "INSERT INTO task_waiting (task_id, since, owner_id, company_id) \
-                     SELECT $1, $2, owner_id, id FROM companies \
-                     WHERE id = $3 AND owner_id = $4 {UPSERT}"
-                ),
-                Some(c.0),
-                COMPANY_NOT_FOUND,
-            ),
-        };
-        let written = sqlx::query(&sql)
-            .bind(task.0)
-            .bind(since)
-            .bind(party)
-            .bind(setter)
-            .execute(&self.pool)
-            .await
-            .map_err(failed("set waiting"))?;
-        if written.rows_affected() == 0 {
-            return Err(EmberTroveError::NotFound(missing.to_string()));
-        }
-        Ok(())
+        let mut conn = self.pool.acquire().await.map_err(failed("set waiting"))?;
+        set_on(&mut conn, task, on, since, setter).await
     }
+}
+
+/// [`TaskWaitingRepo::set`] on a connection, so the debrief (#457) can
+/// name a party inside its transaction.
+pub(crate) async fn set_on(
+    conn: &mut sqlx::PgConnection,
+    task: TaskId,
+    on: Option<PartyRef>,
+    since: Date,
+    setter: &str,
+) -> Result<(), EmberTroveError> {
+    // The party is read by id AND the setter in the statement that
+    // writes, so another account's id writes nothing, exactly as a
+    // missing one. The foreign key holds the party's row meanwhile.
+    const UPSERT: &str = "ON CONFLICT (task_id) DO UPDATE SET since = EXCLUDED.since, \
+         owner_id = EXCLUDED.owner_id, person_id = EXCLUDED.person_id, \
+         company_id = EXCLUDED.company_id";
+    let (sql, party, missing) = match on {
+        None => (
+            format!(
+                "INSERT INTO task_waiting (task_id, since) \
+                 SELECT $1, $2 WHERE $3::uuid IS NULL AND $4::text IS NOT NULL {UPSERT}"
+            ),
+            None,
+            "",
+        ),
+        Some(PartyRef::Person(p)) => (
+            format!(
+                "INSERT INTO task_waiting (task_id, since, owner_id, person_id) \
+                 SELECT $1, $2, owner_id, id FROM people \
+                 WHERE id = $3 AND owner_id = $4 {UPSERT}"
+            ),
+            Some(p.0),
+            PERSON_NOT_FOUND,
+        ),
+        Some(PartyRef::Company(c)) => (
+            format!(
+                "INSERT INTO task_waiting (task_id, since, owner_id, company_id) \
+                 SELECT $1, $2, owner_id, id FROM companies \
+                 WHERE id = $3 AND owner_id = $4 {UPSERT}"
+            ),
+            Some(c.0),
+            COMPANY_NOT_FOUND,
+        ),
+    };
+    let written = sqlx::query(&sql)
+        .bind(task.0)
+        .bind(since)
+        .bind(party)
+        .bind(setter)
+        .execute(conn)
+        .await
+        .map_err(failed("set waiting"))?;
+    if written.rows_affected() == 0 {
+        return Err(EmberTroveError::NotFound(missing.to_string()));
+    }
+    Ok(())
 }

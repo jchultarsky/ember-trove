@@ -5,6 +5,14 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-11-30)
 
+- **Readiness, slice 5: the debrief** (#457; no migration, no backup
+  change). `POST /nodes/{id}/debrief` writes the Brief, a note and the
+  tasks in one transaction through the shared helpers
+  (`brief::save_on`, `note::insert_note`, `task::insert_task`,
+  `task_waiting::set_on`). Owner decisions of 2026-12-09: one save for
+  everything; "they owe" waits since the call's day; the Brief block is
+  optional and closed.
+
 - **Readiness, slice 2: who a Waiting task waits on** (#455; migration
   078, backup 26). Its own table `task_waiting`; a party of the setter's
   own (person or company), named by the mentions rule; the day stamped

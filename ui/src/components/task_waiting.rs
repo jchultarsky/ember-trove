@@ -27,7 +27,7 @@ fn choice_of(on: &Option<WaitingParty>) -> String {
 /// A party set by someone else: kept only while nothing is changed.
 const OTHERS: &str = "others";
 
-fn party_of(choice: &str) -> Option<PartyRef> {
+pub(crate) fn party_of(choice: &str) -> Option<PartyRef> {
     let (kind, id) = choice.split_once(':')?;
     let id = uuid::Uuid::parse_str(id).ok()?;
     match kind {

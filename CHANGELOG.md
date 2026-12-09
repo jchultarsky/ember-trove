@@ -8,6 +8,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Readiness, slice 5: the debrief after a call** (#457; no migration,
+  no backup change). A call on a Project that has taken place offers
+  "Debrief": from its line in History, from the Agenda (where Prep
+  becomes Debrief once the call's time has passed) and from the prep
+  sheet ("Debrief the last call"). One dialog holds what was said (a
+  note headed by the call, with the @ picker), what we owe (tasks, with a
+  due day), what they owe (Waiting tasks on one of your People or
+  Companies, the call's People first, waiting since the call) and, when
+  asked for, the Brief. One save writes all of it or nothing
+  (`POST /api/nodes/{id}/debrief`). What was typed is kept on the device
+  until it is saved or discarded.
+
 - **API tokens: who is on a Project** (#451; owner decision of
   2026-12-09). A `people:read` token may read `GET /api/nodes/{id}/people`
   for any node its account can read. It is answered name and role only
@@ -15,6 +27,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   account's own Project. Adding someone stays `people:write`.
 
 ### Security
+
+- The debrief adds no rule of sight: each part keeps its own. Rights on
+  the node come before anything about the call; a hidden call, or one on
+  another node, is the same 404 as a missing one; a party must be the
+  caller's own (another account's is a 404 and nothing is written); the
+  Brief carries its version (412). The route is closed to API tokens.
 
 - The members read widens what a `people:read` token can see by name and
   role only, the shape someone a Project is shared with already sees.

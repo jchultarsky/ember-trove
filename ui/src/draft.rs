@@ -228,6 +228,39 @@ pub fn write_company_draft(key: &str, draft: &CompanyFormDraft) -> bool {
     }
 }
 
+/// Read a debrief's draft (#457) under `key`
+/// (`common::debrief::DebriefDraft::key`). An expired one is removed.
+pub fn read_debrief_draft(key: &str) -> Option<common::debrief::DebriefDraft> {
+    let s = storage()?;
+    let d: common::debrief::DebriefDraft =
+        serde_json::from_str(&s.get_item(key).ok().flatten()?).ok()?;
+    if is_expired(d.saved_at, now_ms()) {
+        let _ = s.remove_item(key);
+        return None;
+    }
+    Some(d)
+}
+
+/// Keep a debrief's draft, and say whether it was stored (nothing is
+/// stored after logout). An empty one is dropped instead.
+pub fn write_debrief_draft(key: &str, draft: &common::debrief::DebriefDraft) -> bool {
+    if draft.is_empty() {
+        clear_form_draft(key);
+        return false;
+    }
+    if LOGGED_OUT.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let draft = common::debrief::DebriefDraft {
+        saved_at: Some(now_ms()),
+        ..draft.clone()
+    };
+    match (storage(), serde_json::to_string(&draft)) {
+        (Some(s), Ok(json)) => s.set_item(key, &json).is_ok(),
+        _ => false,
+    }
+}
+
 /// Drop a form draft (saved, cancelled, dismissed or discarded).
 pub fn clear_form_draft(key: &str) {
     if let Some(s) = storage() {

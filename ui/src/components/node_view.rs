@@ -322,6 +322,14 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                             let history_changed = Callback::new(move |()| {
                                 let _ = history_writes.try_update(|n| *n += 1);
                             });
+                            // A debrief (#457) writes tasks, a note and the
+                            // Brief: the page reads them again.
+                            provide_context(crate::components::debrief::DebriefWritten(
+                                Callback::new(move |()| {
+                                    let _ = task_refresh.try_update(|n| *n += 1);
+                                    reload_node.run(());
+                                }),
+                            ));
                             let state_settled = Callback::new(move |()| {
                                 reload_focus.run(());
                                 let _ = state_writes.try_update(|n| *n += 1);
