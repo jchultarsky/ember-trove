@@ -6,6 +6,33 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.64.0] - 2026-12-08
+
+### Added
+
+- **A handover note when you park a project** (#443, readiness slice 1).
+  Parking a project, from its state chip or from its dashboard card, now
+  asks "What will you need to know when this wakes up?" and shows the
+  project's Brief to update. "Park" saves the Brief when you changed it
+  and then parks; "Park without changing the Brief" only parks. If the
+  park fails after the Brief was saved, you are told the project is not
+  parked. Data health's "Park" fix for a label that already says so does
+  not ask.
+- **Review quiet projects** (#443). When any of your own active projects
+  has gone 60 days with nothing touched (no edit, note, task, Brief or
+  event change, by anyone), the dashboard says how many and offers a
+  review: each project shows when it was last touched and how old its
+  Brief is, with Park… and Keep active. Keep active takes it off the
+  review for another 60 days. "Park all shown, without notes" parks the
+  list after a confirmation. Migration 077 adds `project_review_kept`.
+
+### Security
+
+- The quiet review lists the caller's own projects only, with no admin
+  bypass, and keeping a project active is the same 404 for another
+  account's project as for a missing one. API tokens can't reach it.
+  What was kept is screen state: purged with the account, not backed up.
+
 ## [3.63.0] - 2026-12-08
 
 ### Added

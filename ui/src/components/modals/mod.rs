@@ -8,6 +8,7 @@ pub mod delete_confirm;
 pub mod fast_capture;
 pub mod help;
 pub mod merge_people;
+pub mod park_handover;
 
 use leptos::html;
 use leptos::portal::Portal;

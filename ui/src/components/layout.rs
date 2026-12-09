@@ -588,6 +588,7 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
             // The confirmation before a cascade (S6b): one for the app.
             <crate::components::modals::cascade_confirm::CascadeConfirmModal />
             <crate::components::modals::merge_people::MergePeopleModal />
+            <crate::components::modals::park_handover::ParkHandoverModal />
 
             // v2.10.0 — Help modal: Shortcuts / Concepts / Workflow tabs.
             // Triggered by `?` (kept the legacy `show_shortcuts` signal name

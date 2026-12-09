@@ -5,6 +5,11 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-11-30)
 
+- **Readiness, slice 1: parking with a handover, and the quiet review**
+  (#443; migration 077, no backup change). The handover note is the Brief;
+  quiet is 60 days with no touch (`common::quiet`, decided in Rust);
+  "Keep active" is `project_review_kept` (screen state, purged, not backed
+  up). Owner decisions of 2026-12-08 in the issue.
 - **Mentions everywhere a person writes** (#426; v3.61.0 task titles, migration 075;
   v3.62.0 Briefs, migration 076, backup format 25; v3.63.0 captures and templates,
   no table). Shared texts keep rows under S9's rules (`task_mentions`,

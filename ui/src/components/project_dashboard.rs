@@ -98,6 +98,9 @@ pub fn ProjectDashboard() -> impl IntoView {
                 // refetches, and a Suspense would swap the page for its
                 // skeleton each time and lose the scroll position.
 
+                // ── Quiet projects (#443): a line, only when there are some.
+                <crate::components::quiet_review::QuietReviewSection refresh=dashboard_refresh />
+
                 // ── Focus (#282) ───────────────────────────────────────
                 <Transition fallback=move || view! {
                     <crate::components::skeleton::SkeletonBar />

@@ -284,6 +284,8 @@ test('a project is parked, made active and completed from its page', async ({ pa
   await chip.click();
   await expect(option('active')).toHaveAttribute('aria-checked', 'true');
   await option('parked').click();
+  // It asks for a handover note first (#443); here, none.
+  await page.getByTestId('park-without-note').click();
   await expect(chip).toHaveAttribute('data-state', 'parked');
   await expect(chip).toContainText(/Parked since [A-Z][a-z]{2} \d/);
   await expect(focus).toHaveCount(0);
@@ -325,6 +327,7 @@ test('a project is parked, made active and completed from its page', async ({ pa
   expect(new URL(page.url()).pathname).toBe(`/nodes/${p.id}`);
   await chip.click();
   await option('parked').click();
+  await page.getByTestId('park-without-note').click();
   await expect(chip).toHaveAttribute('data-state', 'parked');
   await saved();
 
@@ -375,6 +378,7 @@ test("the Project page's task list follows the state chip", async ({ page, reque
   );
   await page.getByTestId('project-state-chip').click();
   await page.getByTestId('project-state-option-parked').click();
+  await page.getByTestId('park-without-note').click();
   await tasks;
   await expect(mark(carried.id)).toHaveAccessibleName('Add to My Day');
   await expect(mark(chosen.id)).toHaveAccessibleName('Remove from My Day');
@@ -396,7 +400,8 @@ test('a failed save puts the state chip back and says so', async ({ page, reques
   );
   await chip.click();
   await page.getByTestId('project-state-option-parked').click();
-  await expect(page.locator('[role="alert"], [role="status"]').filter({ hasText: /save the state/ })).toBeVisible();
+  await page.getByTestId('park-without-note').click();
+  await expect(page.locator('[role="alert"], [role="status"]').filter({ hasText: /park the project/ })).toBeVisible();
   await expect(chip).toHaveAttribute('data-state', 'active');
   expect(await stateOf(request, p.id)).toBe('active');
   // And the Focus control is back as it was: still in Focus.
@@ -482,6 +487,7 @@ test('the dashboard keeps parked projects in a closed group', async ({ page, req
     .and(page.locator('[data-project-state="active"]'))
     .getByRole('button', { name: /^Park/ })
     .click();
+  await page.getByTestId('park-without-note').click();
   await expect(parked.getByTestId('project-card').filter({ hasText: moving.title })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe('/dashboard');
   expect(await stateOf(request, moving.id)).toBe('parked');

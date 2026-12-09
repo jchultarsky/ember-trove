@@ -106,7 +106,48 @@ pub fn ProjectStateBadge(
 /// toast) or the person went back from the dialog (said by nobody). The
 /// caller puts back what it showed. Both callbacks run after an `.await`
 /// and must use `try_` access on their signals.
+///
+/// Parking asks first for a handover note, the Brief (#443): the park
+/// dialog opens, and it saves and parks. Only when it can't open (another
+/// dialog is on screen) is the project parked without asking.
 pub fn declare(
+    node_id: NodeId,
+    next: ProjectState,
+    on_saved: impl Fn(Node) + Send + Sync + 'static,
+    on_failed: impl Fn() + Send + Sync + 'static,
+) {
+    if next == ProjectState::Parked {
+        let on_saved: std::sync::Arc<dyn Fn(Node) + Send + Sync> = std::sync::Arc::new(on_saved);
+        let on_failed: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(on_failed);
+        let asked = crate::components::modals::park_handover::ask(
+            crate::components::modals::park_handover::ParkRequest {
+                node_id,
+                on_saved: on_saved.clone(),
+                on_back: on_failed.clone(),
+            },
+        );
+        if !asked {
+            declare_asking_for_closes(node_id, next, move |n| on_saved(n), move || on_failed());
+        }
+        return;
+    }
+    declare_asking_for_closes(node_id, next, on_saved, on_failed);
+}
+
+/// [`declare`] with no handover question: Data health's fix for a label
+/// that already reads as parked (#443). The project was set aside long
+/// ago, and the person is correcting the record, not deciding now. A
+/// terminal state still asks what to close, as in `declare`.
+pub fn declare_without_note(
+    node_id: NodeId,
+    next: ProjectState,
+    on_saved: impl Fn(Node) + Send + Sync + 'static,
+    on_failed: impl Fn() + Send + Sync + 'static,
+) {
+    declare_asking_for_closes(node_id, next, on_saved, on_failed);
+}
+
+fn declare_asking_for_closes(
     node_id: NodeId,
     next: ProjectState,
     on_saved: impl Fn(Node) + Send + Sync + 'static,
@@ -301,10 +342,11 @@ pub fn ProjectStateChip(
         if prev == Some(next) && prev_at.is_some() {
             return;
         }
-        // Parking and re-opening show at once. Closing waits for the
-        // server: it may first ask what to do about what is under the
-        // project, and the chip must not say "Complete" while it asks.
-        if !next.is_terminal() {
+        // Re-opening shows at once. Closing waits for the server: it may
+        // first ask what to do about what is under the project, and the
+        // chip must not say "Complete" while it asks. Parking waits too:
+        // it first asks for a handover note (#443).
+        if !next.is_terminal() && next != ProjectState::Parked {
             state.set(Some(next));
             if prev != Some(next) {
                 // The old state's date is not this one's: show none until
