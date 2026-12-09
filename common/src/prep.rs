@@ -57,12 +57,23 @@ pub fn whose_move(tasks: &[ListedTask]) -> WhoseMove {
         .filter(|t| t.status == TaskStatus::Waiting)
         .cloned()
         .collect();
-    they_owe.sort_by_key(|t| (t.updated_at, t.sort_order));
+    // Longest waiting first (#455): by the day it has waited since, and
+    // those with no day (from before it was recorded) after, oldest
+    // change first.
+    they_owe.sort_by_key(|t| {
+        (
+            t.waiting.is_none(),
+            t.waiting.as_ref().map(|w| w.since),
+            t.updated_at,
+            t.sort_order,
+        )
+    });
     WhoseMove { we_owe, they_owe }
 }
 
 /// How long ago a task last changed, in the reader's days. Said as a
-/// change, never as how long it has waited: nothing stores that.
+/// change, never as how long it has waited: for a task with no recorded
+/// day (`ListedTask::waiting`; #455), nothing stores that.
 #[must_use]
 pub fn changed_words(changed_on: Date, today: Date) -> String {
     match days_between(changed_on, today) {
@@ -208,7 +219,30 @@ mod tests {
             },
             blocked_by: 0,
             mentions: vec![],
+            waiting: None,
         }
+    }
+
+    #[test]
+    fn they_owe_longest_waiting_first_and_unrecorded_after() {
+        let waiting = |title: &str, since: Option<u32>, changed: u32| ListedTask {
+            waiting: since.map(|d| crate::task_waiting::Waiting {
+                since: day(12, d),
+                on: None,
+            }),
+            ..task(title, TaskStatus::Waiting, None, 0, at(12, changed))
+        };
+        let moves = whose_move(&[
+            waiting("recent", Some(8), 1),
+            waiting("unrecorded early", None, 2),
+            waiting("oldest", Some(1), 9),
+            waiting("unrecorded late", None, 5),
+        ]);
+        let titles: Vec<&str> = moves.they_owe.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["oldest", "recent", "unrecorded early", "unrecorded late"]
+        );
     }
 
     fn event(title: &str, on: Date, time: Option<(u32, u32)>, label: Option<&str>) -> ListedEvent {

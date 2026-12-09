@@ -341,11 +341,18 @@ fn TaskList(
                         {tasks.into_iter().map(|t| {
                             let words = title_words(&t.title, &t.mentions);
                             let due = t.due_date.map(|d| due_badge_view(d, is_overdue(&t.status, Some(d), today)));
-                            let changed = say_changed.then(|| changed_words(local_date(&t.updated_at), today));
+                            // Who it waits on and since when, once recorded (#455);
+                            // before that, only when it last changed.
+                            let waited = say_changed
+                                .then(|| t.waiting.as_ref().map(|w| common::task_waiting::row_words(w, today)))
+                                .flatten();
+                            let changed = (say_changed && waited.is_none())
+                                .then(|| changed_words(local_date(&t.updated_at), today));
                             view! {
                                 <li class=LINE data-testid="prep-task" data-prep-task=t.id.to_string()>
                                     <a class=LINK href=format!("/nodes/{node}?task={}", t.id)>{words}</a>
                                     {due.map(|d| view! { <span class="ml-2 text-xs">{d}</span> })}
+                                    {waited.map(|w| view! { <span class=format!("ml-2 {META}") data-testid="prep-waiting">{w}</span> })}
                                     {changed.map(|c| view! { <span class=format!("ml-2 {META}") data-testid="prep-changed">{c}</span> })}
                                 </li>
                             }

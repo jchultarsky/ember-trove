@@ -72,6 +72,7 @@ pub mod task_dependencies;
 pub mod task_panel;
 pub mod task_row;
 pub mod task_row_scaffold;
+pub mod task_waiting;
 pub mod tasks_view;
 pub mod templates_view;
 pub mod toast;

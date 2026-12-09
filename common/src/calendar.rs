@@ -204,6 +204,7 @@ mod tests {
             project_state: None,
             blocked_by: 0,
             mentions: vec![],
+            waiting: None,
         }
     }
 

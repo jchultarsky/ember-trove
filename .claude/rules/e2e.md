@@ -579,3 +579,10 @@ CI job is too slow a feedback loop for selector work.
   COOKIE_KEY), and clearing an inherited list needs `!reset`.
 - Bump the `@playwright/test` version and the Docker image tag in
   `scripts/e2e.sh` **together**.
+
+- **Waiting on** (#455, waiting.spec.ts): a row's line is
+  `task-waiting`; the editor's section `task-waiting-section`, its
+  chooser `getByRole('combobox', { name: 'Waiting on' })` (use
+  `selectOption({ label })`), its day `waiting-since` (fill), its age
+  `waiting-age`. Fixtures hold `e2e wt `; `wipe` removes nodes, people
+  and companies for both identities.

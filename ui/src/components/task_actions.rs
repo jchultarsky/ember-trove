@@ -391,6 +391,14 @@ impl TaskEditDraft {
         ]
     }
 
+    /// Whether the task is Waiting as saved (#455): the editor then says
+    /// who it waits on. A pick in the state picker is not saved yet.
+    pub fn is_waiting(&self) -> bool {
+        self.base_status
+            .try_with_value(|s| s == TaskStatus::Waiting.as_str())
+            .unwrap_or(false)
+    }
+
     /// Whether the editor offers the state picker: for a task that is not
     /// done. A done task is reopened with its checkbox.
     pub fn picks_state(&self) -> bool {

@@ -813,12 +813,18 @@ fn authz_task(id: TaskId) -> Task {
         AZ_GUEST_TASK => ("guest", AZ_OWNED_NODE),
         AZ_SHARED_TASK => ("someone-else", AZ_SHARED_PROJECT),
         AZ_MINE_ON_SHARED_TASK => ("test-sub", AZ_SHARED_PROJECT),
+        AZ_WAITING_VIEW_TASK => ("someone-else", AZ_VIEW_NODE),
         // Any other id: the caller's own task on their own Project.
         _ => ("test-sub", AZ_TASKS_PROJECT),
+    };
+    let status = match id.0.as_u128() {
+        AZ_WAITING_TASK | AZ_WAITING_VIEW_TASK => TaskStatus::Waiting,
+        _ => TaskStatus::Open,
     };
     Task {
         owner_id: owner.to_string(),
         node_id: az_node(node),
+        status,
         ..stub_task(id)
     }
 }
@@ -3173,6 +3179,7 @@ fn test_state() -> AppState {
         briefs: Arc::new(StubBriefRepo),
         focus: Arc::new(StubFocusRepo),
         task_dependencies: Arc::new(StubTaskDependencyRepo),
+        task_waiting: Arc::new(StubTaskWaitingRepo),
         node_versions: Arc::new(StubNodeVersionRepo),
         templates: Arc::new(StubTemplateRepo),
         search_presets: Arc::new(StubSearchPresetRepo),
@@ -5292,6 +5299,23 @@ async fn a_foreign_thing_reads_exactly_like_a_missing_one() {
             format!("/tasks/{}/restore", id(AZ_FOREIGN_TASK)),
             format!("/tasks/{}/restore", id(AZ_MISSING)),
             none(),
+        ),
+        // Who a task waits on (#455).
+        (
+            "/tasks",
+            tasks::task_router,
+            "GET",
+            format!("/tasks/{}/waiting", id(AZ_FOREIGN_TASK)),
+            format!("/tasks/{}/waiting", id(AZ_MISSING)),
+            none(),
+        ),
+        (
+            "/tasks",
+            tasks::task_router,
+            "PUT",
+            format!("/tasks/{}/waiting", id(AZ_FOREIGN_TASK)),
+            format!("/tasks/{}/waiting", id(AZ_MISSING)),
+            serde_json::json!({ "on": null, "since": "2026-12-01", "today": "2026-12-09" }),
         ),
         // Task dependencies (S5d): the task in the path. (The task named
         // in the body has its own test: both URIs here get one body.)
@@ -7959,13 +7983,25 @@ const AZ_DEP_GONE: u128 = 0xa2_0d03;
 /// The caller's own tasks, for "this task" and "the other one".
 const AZ_MY_TASK: u128 = 0xa2_0d10;
 const AZ_MY_OTHER_TASK: u128 = 0xa2_0d11;
+/// #455: Waiting tasks, the caller's own and one on a node they view.
+const AZ_WAITING_TASK: u128 = 0xa2_0e10;
+const AZ_WAITING_VIEW_TASK: u128 = 0xa2_0e11;
+/// The caller's own person and company, for a task's "waiting on". Any
+/// other id is someone else's or missing: the stub can't tell, like the
+/// route.
+const AZ_MY_PARTY: u128 = 0xa2_0e20;
 
 /// Whether a task in the authorization world is one its caller may edit:
 /// what `require_task_editor` must have settled before a write gets here.
 fn az_task_is_editable(task: TaskId) -> bool {
     !matches!(
         task.0.as_u128(),
-        AZ_FOREIGN_TASK | AZ_VIEW_TASK | AZ_REVOKED_TASK | AZ_DEMOTED_TASK | AZ_MISSING
+        AZ_FOREIGN_TASK
+            | AZ_VIEW_TASK
+            | AZ_REVOKED_TASK
+            | AZ_DEMOTED_TASK
+            | AZ_MISSING
+            | AZ_WAITING_VIEW_TASK
     )
 }
 
@@ -8002,6 +8038,69 @@ fn assert_all_seen_as(expected: Option<&str>) {
     assert!(!seen.is_empty(), "no call recorded its reader");
     for (call, viewer) in &seen {
         assert_eq!(viewer.as_deref(), expected, "{call} was read as {viewer:?}");
+    }
+}
+
+thread_local! {
+    /// #455: each call to the waiting stub, with the reader or setter.
+    static WAITING_CALLS: std::cell::RefCell<Vec<(&'static str, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Answers every Waiting task as waiting on the caller's own Ada; a write
+/// the route should have refused panics.
+struct StubTaskWaitingRepo;
+#[async_trait]
+impl crate::repo::task_waiting::TaskWaitingRepo for StubTaskWaitingRepo {
+    async fn for_tasks(
+        &self,
+        tasks: &[TaskId],
+        reader: &str,
+    ) -> Result<std::collections::HashMap<TaskId, common::task_waiting::Waiting>, EmberTroveError>
+    {
+        WAITING_CALLS.with(|v| v.borrow_mut().push(("for_tasks", reader.to_string())));
+        Ok(tasks
+            .iter()
+            .map(|t| {
+                (
+                    *t,
+                    common::task_waiting::Waiting {
+                        since: common::when::ymd(2026, 12, 1).unwrap(),
+                        on: Some(common::task_waiting::WaitingParty::Person {
+                            id: Some(common::id::PersonId(Uuid::from_u128(AZ_MY_PARTY))),
+                            name: "Ada".into(),
+                        }),
+                    },
+                )
+            })
+            .collect())
+    }
+    async fn set(
+        &self,
+        task: TaskId,
+        on: Option<common::task_waiting::PartyRef>,
+        _since: common::when::Date,
+        setter: &str,
+    ) -> Result<(), EmberTroveError> {
+        assert!(
+            az_task_is_editable(task),
+            "a write the route should have refused"
+        );
+        assert_eq!(
+            task.0.as_u128(),
+            AZ_WAITING_TASK,
+            "only a Waiting task is written"
+        );
+        WAITING_CALLS.with(|v| v.borrow_mut().push(("set", setter.to_string())));
+        use crate::repo::task_waiting::{COMPANY_NOT_FOUND, PERSON_NOT_FOUND};
+        use common::task_waiting::PartyRef;
+        match on {
+            None => Ok(()),
+            Some(PartyRef::Person(p)) if p.0.as_u128() == AZ_MY_PARTY => Ok(()),
+            Some(PartyRef::Company(c)) if c.0.as_u128() == AZ_MY_PARTY => Ok(()),
+            Some(PartyRef::Person(_)) => Err(EmberTroveError::NotFound(PERSON_NOT_FOUND.into())),
+            Some(PartyRef::Company(_)) => Err(EmberTroveError::NotFound(COMPANY_NOT_FOUND.into())),
+        }
     }
 }
 
@@ -8200,6 +8299,106 @@ async fn remove_dep(task: u128, depends_on: u128) -> (StatusCode, String) {
         serde_json::json!({}),
     )
     .await
+}
+
+async fn put_waiting(task: u128, body: serde_json::Value) -> (StatusCode, String) {
+    dep_request(
+        fake_claims(),
+        "PUT",
+        format!("/tasks/{}/waiting", Uuid::from_u128(task)),
+        body,
+    )
+    .await
+}
+
+fn waiting_body(on: serde_json::Value, since: &str) -> serde_json::Value {
+    serde_json::json!({ "on": on, "since": since, "today": "2026-12-09" })
+}
+
+/// #455: the order of the checks on `PUT /tasks/{id}/waiting`. The day is
+/// settled from the request alone; then the task and edit rights on it;
+/// then that it is Waiting; then the party, one of the caller's own. A
+/// write that got past a check panics in the stub.
+#[tokio::test]
+async fn a_tasks_waiting_on_is_set_only_by_an_editor_to_a_party_of_their_own() {
+    let mine = serde_json::json!({ "person": Uuid::from_u128(AZ_MY_PARTY) });
+    let company = serde_json::json!({ "company": Uuid::from_u128(AZ_MY_PARTY) });
+    let theirs = serde_json::json!({ "person": Uuid::from_u128(AZ_FOREIGN_NODE) });
+
+    // The day, before anything is looked at: the same for any task.
+    let future = put_waiting(AZ_WAITING_TASK, waiting_body(mine.clone(), "2026-12-10")).await;
+    assert_eq!(future.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", future.1);
+    assert!(future.1.contains(common::task_waiting::SINCE_IN_THE_FUTURE));
+    assert_eq!(
+        put_waiting(AZ_MISSING, waiting_body(mine.clone(), "2026-12-10")).await,
+        future
+    );
+
+    for on in [mine.clone(), company, serde_json::Value::Null] {
+        let (status, body) = put_waiting(AZ_WAITING_TASK, waiting_body(on, "2026-12-01")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            body.contains("\"Ada\""),
+            "the answer is the caller's view: {body}"
+        );
+    }
+    // Someone else's person, or none at all: one 404, naming no id.
+    let (status, body) = put_waiting(AZ_WAITING_TASK, waiting_body(theirs, "2026-12-01")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(
+        body.contains("person not found")
+            && !body.contains(&Uuid::from_u128(AZ_FOREIGN_NODE).to_string())
+    );
+    WAITING_CALLS.with(|v| {
+        assert!(
+            v.borrow().iter().all(|(_, who)| who == "test-sub"),
+            "{:?}",
+            v.borrow()
+        );
+    });
+
+    // A task that is not Waiting.
+    let (status, body) = put_waiting(AZ_MY_TASK, waiting_body(mine.clone(), "2026-12-01")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.contains(common::task_waiting::NOT_WAITING));
+    // A viewer is told no; a task they can't see reads as missing.
+    let viewed = put_waiting(
+        AZ_WAITING_VIEW_TASK,
+        waiting_body(mine.clone(), "2026-12-01"),
+    )
+    .await;
+    assert_eq!(viewed.0, StatusCode::FORBIDDEN, "{}", viewed.1);
+    for task in [AZ_FOREIGN_TASK, AZ_REVOKED_TASK, AZ_MISSING] {
+        let (status, body) = put_waiting(task, waiting_body(mine.clone(), "2026-12-01")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{task:#x}: {body}");
+    }
+}
+
+/// #455: a viewer is told who a task waits on (by the repo's rule), and
+/// always as themself; a task they can't see is the same 404 as a
+/// missing one.
+#[tokio::test]
+async fn a_tasks_waiting_on_is_read_by_its_viewers_as_themselves() {
+    let get = |task: u128| {
+        dep_request(
+            fake_claims(),
+            "GET",
+            format!("/tasks/{}/waiting", Uuid::from_u128(task)),
+            serde_json::Value::Null,
+        )
+    };
+    let (status, body) = get(AZ_WAITING_VIEW_TASK).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("\"since\":\"2026-12-01\""), "{body}");
+    // Not Waiting: null, and the repo is not asked.
+    WAITING_CALLS.with(|v| v.borrow_mut().clear());
+    assert_eq!(get(AZ_MY_TASK).await, (StatusCode::OK, "null".to_string()));
+    WAITING_CALLS.with(|v| assert!(v.borrow().is_empty()));
+    let missing = get(AZ_MISSING).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    for task in [AZ_FOREIGN_TASK, AZ_REVOKED_TASK] {
+        assert_eq!(get(task).await, missing, "{task:#x}");
+    }
 }
 
 /// S5d: a task can't wait for itself. Settled from the request alone,

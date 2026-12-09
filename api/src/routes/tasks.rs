@@ -15,6 +15,7 @@ use common::{
         TaskCounts, TaskSummary, UpdateTaskRequest,
     },
     task_dependency::{AddDependencyRequest, TaskDependencies, TaskLink, refused_outright},
+    task_waiting::{NOT_WAITING, Waiting, WaitingInput},
     webhook::{EVENT_TASK_CREATED, EVENT_TASK_DELETED, EVENT_TASK_UPDATED},
 };
 use garde::Validate;
@@ -53,6 +54,7 @@ pub fn task_router() -> Router<AppState> {
             delete(remove_dependencies_not_shown),
         )
         .route("/{id}/dependencies/{other}", delete(remove_dependency))
+        .route("/{id}/waiting", get(get_waiting).put(set_waiting))
         .route("/reorder", put(reorder_tasks))
 }
 
@@ -183,10 +185,92 @@ pub(crate) async fn name_feed(
         asked_of(tasks.iter().map(|t| (t.task.id, t.task.title.as_str()))),
     )
     .await?;
+    let mut waiting = waiting_of(state, claims, tasks.iter().map(|t| &t.task)).await?;
     for t in tasks {
         t.mentions = named.remove(&t.task.id).unwrap_or_default();
+        t.waiting = waiting.remove(&t.task.id);
     }
     Ok(())
+}
+
+/// Who each Waiting task waits on, as the caller is told (#455).
+/// SECURITY: called after the route's own check that the caller may read
+/// these tasks, for the caller in person (`claims.sub`, never a list
+/// scope). Asks nothing when none is Waiting.
+async fn waiting_of<'a>(
+    state: &AppState,
+    claims: &AuthClaims,
+    tasks: impl Iterator<Item = &'a Task>,
+) -> Result<std::collections::HashMap<TaskId, Waiting>, ApiError> {
+    let ids: Vec<TaskId> = tasks
+        .filter(|t| t.status == common::task::TaskStatus::Waiting)
+        .map(|t| t.id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    Ok(state.task_waiting.for_tasks(&ids, &claims.sub).await?)
+}
+
+/// A task the caller may view, or the same 404 as a missing one.
+async fn viewable_task(state: &AppState, claims: &AuthClaims, id: Uuid) -> Result<Task, ApiError> {
+    let task = state
+        .tasks
+        .get(TaskId(id))
+        .await
+        .map_err(or_missing_row(TASK))?;
+    if !can_view(state.permissions.as_ref(), claims, task.node_id).await? {
+        return Err(missing(TASK));
+    }
+    Ok(task)
+}
+
+/// GET /tasks/{id}/waiting — who a Waiting task waits on and since when,
+/// as the caller is told (#455). `null` for a task that isn't Waiting.
+async fn get_waiting(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Option<Waiting>>, ApiError> {
+    let task = viewable_task(&state, &claims, id).await?;
+    let mut told = waiting_of(&state, &claims, std::iter::once(&task)).await?;
+    Ok(Json(told.remove(&task.id)))
+}
+
+/// PUT /tasks/{id}/waiting — set a Waiting task's day and party (#455).
+///
+/// The order of the checks is the rule:
+/// 1. what the request alone settles (the day);
+/// 2. the task, and edit rights on it (`require_task_editor`);
+/// 3. that it is Waiting (422);
+/// 4. the party, in the repo's one statement: one of the **caller's
+///    own** People or Companies, else the same 404 as a missing one.
+///
+/// No webhook and nothing in History: the task's own fields are unchanged.
+async fn set_waiting(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<WaitingInput>,
+) -> Result<Json<Option<Waiting>>, ApiError> {
+    if let Some(refusal) = common::task_waiting::refusal(&input) {
+        return Err(ApiError::Validation(refusal.to_string()));
+    }
+    let task = state
+        .tasks
+        .get(TaskId(id))
+        .await
+        .map_err(or_missing_row(TASK))?;
+    require_task_editor(&state, &claims, &task).await?;
+    if task.status != common::task::TaskStatus::Waiting {
+        return Err(ApiError::Validation(NOT_WAITING.to_string()));
+    }
+    state
+        .task_waiting
+        .set(task.id, input.on, input.since, &claims.sub)
+        .await?;
+    let mut told = waiting_of(&state, &claims, std::iter::once(&task)).await?;
+    Ok(Json(told.remove(&task.id)))
 }
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
@@ -207,8 +291,10 @@ async fn list_tasks(
         asked_of(tasks.iter().map(|t| (t.task.id, t.task.title.as_str()))),
     )
     .await?;
+    let mut waiting = waiting_of(&state, &claims, tasks.iter().map(|t| &t.task)).await?;
     for t in &mut tasks {
         t.mentions = named.remove(&t.task.id).unwrap_or_default();
+        t.waiting = waiting.remove(&t.task.id);
     }
     Ok(Json(tasks))
 }

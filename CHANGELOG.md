@@ -6,6 +6,29 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.67.0] - 2026-12-09
+
+### Added
+
+- **Readiness, slice 2: who a Waiting task waits on, and since when**
+  (#455; migration 078, backup format 26). A task that becomes Waiting
+  is stamped with the reader's own day; its editor has a "Waiting on"
+  line to name one of the reader's own People or Companies and to change
+  the day. Rows on My Day and the Project page say "on Ada · 12 days";
+  the prep sheet's "They owe" says it too and lists the longest waiting
+  first. Leaving Waiting forgets it. Tasks already Waiting get no day
+  (none is made up); the prep sheet then says when they last changed.
+  Routes: `GET`/`PUT /api/tasks/{id}/waiting`. A merge of two people
+  moves it; a backup carries it.
+
+### Security
+
+- A task's party is always the setter's own person or company, checked
+  in the statement that writes it (another account's is a 404) and held
+  by the database's keys. It is named to anyone else only while its
+  owner can still open the task's Project, and never with its id:
+  otherwise it reads "someone". The new routes are closed to API tokens.
+
 ## [3.66.0] - 2026-12-09
 
 ### Added
