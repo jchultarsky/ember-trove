@@ -76,7 +76,10 @@ pub fn AgendaStrip() -> impl IntoView {
 }
 
 fn agenda_row(e: ListedEvent) -> impl IntoView {
-    let prep = offers_prep(&e);
+    // Once the call has taken place, Prep becomes Debrief (#457).
+    let debrief = crate::components::debrief::offered_now(&e);
+    let prep = offers_prep(&e) && !debrief;
+    let for_debrief = e.clone();
     let node = e.event.node_id;
     let time = e.event.at_time.map(|t| t.strf("%H:%M").to_string());
     let people: Vec<String> = e.people.iter().map(|p| p.display_name.clone()).collect();
@@ -94,6 +97,12 @@ fn agenda_row(e: ListedEvent) -> impl IntoView {
             {node.zip(e.node_title.clone()).map(|(id, title)| view! {
                 <span class="text-xs text-stone-500 dark:text-stone-400">
                     " · "<a class=LINK href=format!("/nodes/{id}") data-testid="agenda-node">{title}</a>
+                </span>
+            })}
+            {node.filter(|_| debrief).map(|id| view! {
+                <span class="ml-2">
+                    <crate::components::debrief::DebriefButton node_id=id event=Some(for_debrief)
+                        label="Debrief" test_id="agenda-debrief" />
                 </span>
             })}
             {node.filter(|_| prep).map(|id| view! {

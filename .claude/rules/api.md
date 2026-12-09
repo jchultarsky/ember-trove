@@ -1086,6 +1086,24 @@ cargo check && cargo clippy -- -D warnings
 - The calendar view (S11b) and milestones (S12) are built. Recurrence
   is not planned (§11).
 
+## The debrief (#457)
+
+- `POST /nodes/{id}/debrief` (`routes/debrief.rs`, `repo/debrief.rs`,
+  rules in `common::debrief`). Order: `plan(&req, None)` from the
+  request alone (422); `require_editor`; `Capability::Tasks` (and
+  `Brief` when one is sent); the call through `events::reach`, and on
+  this node, else `missing(EVENT)`; `plan(&req, Some(call))`; the repo.
+- **One transaction, through the shared helpers**: `brief::save_on`,
+  `note::insert_note`, `task::insert_task`, `task_waiting::set_on`.
+  Anything later that writes one of those as part of a bigger act calls
+  the `_on` form on its connection, never the repo method (which opens
+  its own transaction). The Brief's mention scan runs before the
+  transaction opens.
+- A party not the caller's own fails `set_on` (404) and the whole
+  debrief rolls back (`a_debrief_that_fails_anywhere_writes_nothing`).
+- Not in `api_token::ROUTES`: a debrief is the owner's own act.
+- Each task made is told with `dispatch_task_event(EVENT_TASK_CREATED)`.
+
 ## Captures (#234)
 
 - A capture is unclassified Inbox input (`captures`, migration 043). Notes
@@ -2360,6 +2378,14 @@ cargo check && cargo clippy -- -D warnings
     `Person` is not told to a token until someone decides it is. Never
     phones, postal addresses, a birthday, the notes, the owner or dates
     (`a_token_is_told_the_matching_fields_and_nothing_else`).
+  - **A node's members** (#451, owner decision 2026-12-09):
+    `GET /nodes/{node_id}/people` is open to `people:read`, after the
+    route's own `require_viewer`. A token is always answered
+    `MembershipView::redacted` (id, person id, name, role), even on its
+    own account's Project where a session gets the card: the handler
+    matches on the `TokenCaller` extension. Adding a member stays
+    `people:write`
+    (`a_people_read_token_reads_a_nodes_members_by_name_and_role_only`).
   - **The search matches those fields only** (`DirectoryEntry::matches`,
     in Rust over the owner's list, at most `DIRECTORY_SEARCHED`), never
     the repo's `q`: that one also matches phones, and a token could learn

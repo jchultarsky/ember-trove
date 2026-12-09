@@ -1,0 +1,396 @@
+//! The weekly review (#460; owner decisions of 2026-12-09 in the issue).
+//!
+//! One page, read once a week, over reads the app already makes: the
+//! reader's own open tasks (`/tasks/all`, with who each Waiting task
+//! waits on), their events in the week ahead, and the quiet review. The
+//! page merges them with these rules; no server route answers the whole
+//! page, so each read keeps its own rule of sight.
+//!
+//! Every day here is the reader's own (`today` from the browser).
+
+use crate::event::ListedEvent;
+use crate::plan::is_milestone;
+use crate::task::MyDayTask;
+use crate::task_waiting::{WaitingParty, days_waiting};
+use crate::when::{Date, Duration};
+
+/// From how many days a Waiting task is listed by name (D2). Younger
+/// ones are one line with a count.
+pub const WAIT_AFTER_DAYS: i64 = 7;
+
+/// How many days "the week ahead" holds: tomorrow and the six after.
+pub const WEEK_AHEAD_DAYS: i64 = 7;
+
+/// One party, and what they owe that has waited long enough to chase.
+#[derive(Debug, Clone)]
+pub struct PartyOwes {
+    /// The party as the reader is told it (a name, or "someone").
+    pub party: WaitingParty,
+    /// Oldest first.
+    pub tasks: Vec<MyDayTask>,
+}
+
+impl PartyOwes {
+    /// The longest any of its tasks has waited.
+    #[must_use]
+    pub fn longest(&self, today: Date) -> i64 {
+        self.tasks
+            .iter()
+            .filter_map(|t| t.waiting.as_ref())
+            .map(|w| days_waiting(w.since, today))
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// Section 1: what others owe us.
+#[derive(Debug, Clone, Default)]
+pub struct TheyOwe {
+    /// Parties with a task waiting [`WAIT_AFTER_DAYS`] or more, the
+    /// longest waiting first.
+    pub parties: Vec<PartyOwes>,
+    /// Waiting on a party, but for less than [`WAIT_AFTER_DAYS`].
+    pub younger: usize,
+    /// Waiting with nobody named, or with no day.
+    pub unnamed: usize,
+}
+
+/// The key two rows share when they wait on one party. A party the
+/// reader is not told of ("someone") is one group.
+fn party_key(p: &WaitingParty) -> String {
+    match p {
+        WaitingParty::Person { id: Some(id), .. } => format!("person:{id}"),
+        WaitingParty::Company { id: Some(id), .. } => format!("company:{id}"),
+        WaitingParty::Person { id: None, name } => format!("person-name:{name}"),
+        WaitingParty::Company { id: None, name } => format!("company-name:{name}"),
+        WaitingParty::Someone => "someone".to_string(),
+    }
+}
+
+/// Section 1 from the reader's open tasks.
+#[must_use]
+pub fn they_owe(tasks: &[MyDayTask], today: Date) -> TheyOwe {
+    let mut out = TheyOwe::default();
+    let mut groups: Vec<(String, PartyOwes)> = Vec::new();
+    for t in tasks
+        .iter()
+        .filter(|t| t.task.status == crate::task::TaskStatus::Waiting)
+    {
+        let Some((party, since)) = t
+            .waiting
+            .as_ref()
+            .and_then(|w| w.on.as_ref().map(|p| (p, w.since)))
+        else {
+            out.unnamed += 1;
+            continue;
+        };
+        if days_waiting(since, today) < WAIT_AFTER_DAYS {
+            out.younger += 1;
+            continue;
+        }
+        let key = party_key(party);
+        match groups.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, g)) => g.tasks.push(t.clone()),
+            None => groups.push((
+                key,
+                PartyOwes {
+                    party: party.clone(),
+                    tasks: vec![t.clone()],
+                },
+            )),
+        }
+    }
+    let mut parties: Vec<PartyOwes> = groups.into_iter().map(|(_, g)| g).collect();
+    for g in &mut parties {
+        g.tasks.sort_by_key(|t| t.waiting.as_ref().map(|w| w.since));
+    }
+    parties.sort_by(|a, b| {
+        b.longest(today)
+            .cmp(&a.longest(today))
+            .then_with(|| a.party.name().cmp(&b.party.name()))
+    });
+    out.parties = parties;
+    out
+}
+
+/// Section 3: what we owe that is overdue, by My Day's Overdue rule
+/// (`MyDayTask::in_overdue_zone`), oldest due date first.
+#[must_use]
+pub fn we_owe_overdue(tasks: &[MyDayTask], today: Date) -> Vec<MyDayTask> {
+    let mut out: Vec<MyDayTask> = tasks
+        .iter()
+        .filter(|t| t.in_overdue_zone(today))
+        .cloned()
+        .collect();
+    out.sort_by_key(|t| t.task.due_date);
+    out
+}
+
+/// The days of the week ahead, first and last, for the events read.
+#[must_use]
+pub fn week_ahead(today: Date) -> (Date, Date) {
+    (
+        today + Duration::days(1),
+        today + Duration::days(WEEK_AHEAD_DAYS),
+    )
+}
+
+/// One thing a day of the week ahead holds.
+#[derive(Debug, Clone)]
+pub enum AheadItem {
+    Milestone(ListedEvent),
+    Event(ListedEvent),
+    /// A task still to do, due that day.
+    Task(MyDayTask),
+}
+
+/// A day of the week ahead that has something on it.
+#[derive(Debug, Clone)]
+pub struct AheadDay {
+    pub day: Date,
+    /// Milestones, then the other events (no time first, then by time),
+    /// then the tasks due: the Plan's order (S12).
+    pub items: Vec<AheadItem>,
+}
+
+/// The index of `day` in `days`, added when it is not there yet.
+fn day_index(days: &mut Vec<AheadDay>, day: Date) -> usize {
+    if let Some(i) = days.iter().position(|d| d.day == day) {
+        return i;
+    }
+    days.push(AheadDay {
+        day,
+        items: Vec::new(),
+    });
+    days.len() - 1
+}
+
+/// Section 4 from the events of the window and the reader's open tasks.
+/// Anything outside [`week_ahead`] is left out, whatever the reads held.
+#[must_use]
+pub fn ahead(events: &[ListedEvent], tasks: &[MyDayTask], today: Date) -> Vec<AheadDay> {
+    let (from, to) = week_ahead(today);
+    let within = |d: Date| d >= from && d <= to;
+    let mut days: Vec<AheadDay> = Vec::new();
+
+    let mut evs: Vec<&ListedEvent> = events.iter().filter(|e| within(e.event.on_day)).collect();
+    evs.sort_by_key(|e| {
+        (
+            !is_milestone(e.event.label.as_deref()),
+            e.event.at_time,
+            e.event.title.clone(),
+        )
+    });
+    for e in evs {
+        let i = day_index(&mut days, e.event.on_day);
+        let item = if is_milestone(e.event.label.as_deref()) {
+            AheadItem::Milestone(e.clone())
+        } else {
+            AheadItem::Event(e.clone())
+        };
+        days[i].items.push(item);
+    }
+    for t in tasks {
+        if let Some(due) = t.task.due_date.filter(|d| within(*d))
+            && !t.task.status.is_terminal()
+        {
+            let i = day_index(&mut days, due);
+            days[i].items.push(AheadItem::Task(t.clone()));
+        }
+    }
+    days.sort_by_key(|d| d.day);
+    days
+}
+
+/// The Projects of the week ahead that have a prep sheet, once each, in
+/// the order their first event comes: "Prep" links for the section.
+#[must_use]
+pub fn preps(days: &[AheadDay]) -> Vec<(crate::id::NodeId, String)> {
+    let mut out: Vec<(crate::id::NodeId, String)> = Vec::new();
+    for d in days {
+        for item in &d.items {
+            let (AheadItem::Milestone(e) | AheadItem::Event(e)) = item else {
+                continue;
+            };
+            if !crate::agenda::offers_prep(e) {
+                continue;
+            }
+            if let (Some(id), Some(title)) = (e.event.node_id, e.node_title.clone())
+                && !out.iter().any(|(n, _)| *n == id)
+            {
+                out.push((id, title));
+            }
+        }
+    }
+    out
+}
+
+/// The line under "They owe" for what is not listed by name, if any.
+#[must_use]
+pub fn younger_words(t: &TheyOwe) -> Option<String> {
+    let mut parts = Vec::new();
+    if t.younger > 0 {
+        parts.push(format!(
+            "{} waiting less than {WAIT_AFTER_DAYS} days",
+            t.younger
+        ));
+    }
+    if t.unnamed > 0 {
+        parts.push(format!("{} with nobody named", t.unnamed));
+    }
+    (!parts.is_empty()).then(|| format!("Also {}.", parts.join(", ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::Event;
+    use crate::id::{EventId, NodeId, PersonId, TaskId};
+    use crate::node::NodeType;
+    use crate::project_state::ProjectState;
+    use crate::task::{TaskPriority, TaskStatus};
+    use crate::task_waiting::Waiting;
+    use crate::when::{Timestamp, ymd};
+    use uuid::Uuid;
+
+    fn day(d: u32) -> Date {
+        ymd(2026, 12, d).unwrap()
+    }
+
+    fn task(n: u128, status: TaskStatus, due: Option<Date>) -> MyDayTask {
+        let json = serde_json::json!({
+            "id": TaskId(Uuid::from_u128(n)),
+            "node_id": NodeId(Uuid::from_u128(1)),
+            "owner_id": "me",
+            "title": format!("task {n}"),
+            "status": status,
+            "priority": TaskPriority::Medium,
+            "due_date": due,
+            "focus_date": null,
+            "sort_order": 0,
+            "created_at": Timestamp::UNIX_EPOCH,
+            "updated_at": Timestamp::UNIX_EPOCH,
+            "node_title": "P",
+            "project_state": ProjectState::Active,
+        });
+        serde_json::from_value(json).unwrap()
+    }
+
+    fn waiting_on(n: u128, who: Option<(u128, &str)>, since: Date) -> MyDayTask {
+        let mut t = task(n, TaskStatus::Waiting, None);
+        t.waiting = Some(Waiting {
+            since,
+            on: who.map(|(id, name)| WaitingParty::Person {
+                id: Some(PersonId(Uuid::from_u128(id))),
+                name: name.into(),
+            }),
+        });
+        t
+    }
+
+    fn event(title: &str, on: Date, label: Option<&str>, at: Option<u32>) -> ListedEvent {
+        ListedEvent {
+            event: Event {
+                id: EventId(Uuid::new_v4()),
+                owner_id: "me".into(),
+                node_id: Some(NodeId(Uuid::from_u128(1))),
+                title: title.into(),
+                on_day: on,
+                at_time: at.and_then(|h| crate::when::TimeOfDay::from_hms(h, 0, 0)),
+                label: label.map(str::to_string),
+                body: None,
+                created_at: Timestamp::UNIX_EPOCH,
+                updated_at: Timestamp::UNIX_EPOCH,
+            },
+            node_title: Some("P".into()),
+            node_kind: Some(NodeType::Project),
+            may_edit: true,
+            people: vec![],
+        }
+    }
+
+    #[test]
+    fn they_owe_groups_by_party_from_seven_days_and_counts_the_rest() {
+        let today = day(20);
+        let tasks = [
+            waiting_on(1, Some((10, "Ada")), day(13)), // 7 days: listed
+            waiting_on(2, Some((11, "Bo")), day(1)),   // 19 days: first
+            waiting_on(3, Some((10, "Ada")), day(5)),  // Ada's oldest
+            waiting_on(4, Some((10, "Ada")), day(15)), // 5 days: younger
+            waiting_on(5, None, day(1)),               // nobody named
+            task(6, TaskStatus::Open, None),           // not Waiting
+        ];
+        let owed = they_owe(&tasks, today);
+        let names: Vec<_> = owed
+            .parties
+            .iter()
+            .map(|p| p.party.name().unwrap())
+            .collect();
+        assert_eq!(names, ["Bo", "Ada"]);
+        let ada: Vec<u128> = owed.parties[1]
+            .tasks
+            .iter()
+            .map(|t| t.task.id.0.as_u128())
+            .collect();
+        assert_eq!(ada, [3, 1], "oldest first");
+        assert_eq!((owed.younger, owed.unnamed), (1, 1));
+        assert_eq!(
+            younger_words(&owed).as_deref(),
+            Some("Also 1 waiting less than 7 days, 1 with nobody named.")
+        );
+        assert!(younger_words(&TheyOwe::default()).is_none());
+    }
+
+    #[test]
+    fn overdue_is_my_days_rule_oldest_first() {
+        let today = day(20);
+        let mut parked = task(3, TaskStatus::Open, Some(day(2)));
+        parked.project_state = Some(ProjectState::Parked);
+        let tasks = [
+            task(1, TaskStatus::Open, Some(day(18))),
+            task(2, TaskStatus::Open, Some(day(10))),
+            parked,
+            task(4, TaskStatus::Waiting, Some(day(1))),
+            task(5, TaskStatus::Open, Some(day(20))),
+        ];
+        let ids: Vec<u128> = we_owe_overdue(&tasks, today)
+            .iter()
+            .map(|t| t.task.id.0.as_u128())
+            .collect();
+        assert_eq!(ids, [2, 1]);
+    }
+
+    #[test]
+    fn the_week_ahead_is_tomorrow_and_six_more_in_the_plans_order() {
+        let today = day(20);
+        assert_eq!(week_ahead(today), (day(21), day(27)));
+        let events = [
+            event("Today", day(20), None, None),
+            event("Late", day(22), None, Some(16)),
+            event("Early", day(22), None, Some(9)),
+            event("Launch", day(22), Some("Milestone"), None),
+            event("Beyond", day(28), None, None),
+        ];
+        let tasks = [
+            task(1, TaskStatus::Open, Some(day(22))),
+            task(2, TaskStatus::Open, Some(day(27))),
+            task(3, TaskStatus::Open, Some(day(28))),
+        ];
+        let days = ahead(&events, &tasks, today);
+        assert_eq!(
+            days.iter().map(|d| d.day).collect::<Vec<_>>(),
+            [day(22), day(27)]
+        );
+        let words: Vec<String> = days[0]
+            .items
+            .iter()
+            .map(|i| match i {
+                AheadItem::Milestone(e) => format!("m:{}", e.event.title),
+                AheadItem::Event(e) => format!("e:{}", e.event.title),
+                AheadItem::Task(t) => format!("t:{}", t.task.title),
+            })
+            .collect();
+        assert_eq!(words, ["m:Launch", "e:Early", "e:Late", "t:task 1"]);
+        assert_eq!(preps(&days).len(), 1, "one Project, once");
+    }
+}

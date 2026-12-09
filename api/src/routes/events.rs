@@ -72,7 +72,7 @@ struct Window {
 /// The event, for a caller who may see it; for anyone else the same 404
 /// as an id that doesn't exist. With it, whether the caller may change
 /// it.
-async fn reach(
+pub(crate) async fn reach(
     state: &AppState,
     claims: &AuthClaims,
     id: EventId,

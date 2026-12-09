@@ -24,7 +24,7 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   <Route path=path!("/tasks/captures") view=|| view!{ <TasksView active=TasksTab::Captures/> } />
   ```
 - **URL map:** `/tasks/my-day` · `/tasks/captures` · `/tasks/calendar` · `/dashboard` ·
-  `/graph` · `/search` · `/notes` · `/people` · `/people/:id` · `/companies` · `/companies/:id` · `/events` · `/nodes` · `/nodes/new` · `/nodes/:id` ·
+  `/graph` · `/search` · `/notes` · `/people` · `/people/:id` · `/companies` · `/companies/:id` · `/events` · `/review` · `/nodes` · `/nodes/new` · `/nodes/:id` ·
   `/nodes/:id/edit` · `/tags` · `/templates` · `/data-health` · `/webhooks` · `/admin/users` · `/admin/permissions` ·
   `/admin/backup` · `/admin/performance`. Legacy `/my-day`, `/inbox`, `/calendar` redirect to `/tasks/...`
   (bookmarks/PWA shortcuts predating v2.3.0). The Inbox became Captures (S4c,
@@ -722,6 +722,24 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     and still shows the others.
   - Printing hides `.app-chrome` (the sidebar and the phone's top bar)
     in `input.css`; a control on a printable page is `print:hidden`.
+- **The debrief** (#457; `debrief.rs`): `DebriefButton` owns its
+  `DebriefDialog`. It is offered where `debrief::offered_now` says (a
+  call on a Project that has taken place by the reader's clock, and
+  `may_edit`): `EventRow` (History), the Agenda (instead of Prep) and
+  the prep sheet (`common::debrief::last_call`). A new place offers it
+  the same way. The node page provides `DebriefWritten`, and a save
+  calls it so the tasks, History and the Brief read again; elsewhere a
+  toast says what was saved (`DebriefSaved::words`). The draft is
+  `DebriefDraft` under the form-draft prefix, per account, node and
+  call; an empty one is dropped, a save or "Discard it" clears it.
+- **The weekly review is a view over reads that exist** (#460;
+  `review.rs`, rules in `common::review`): the reader's open tasks
+  (`list_open_tasks`, which carries `waiting`), the week's events
+  (`fetch_events` over `review::week_ahead`) and `QuietReviewSection`.
+  Each fails on its own; the week ahead still shows its events when the
+  tasks failed. Nothing on the page writes: a row is a link to where the
+  thing changes (`/nodes/{id}?task=`). Don't add a route that answers the
+  whole page, and don't group, sort or threshold in the view.
 - **The Calendar is a view over three reads** (S11b, #383;
   `calendar_view.rs`): the tasks due on the caller's nodes and those shared
   with them (`/calendar`, per month; the events' rule since 2026-12-05),
