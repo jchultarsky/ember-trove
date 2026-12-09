@@ -25176,3 +25176,165 @@ mod task_waiting_tests {
         assert_eq!(row(&pool, t).await, Some((day(2), None, None, None)));
     }
 }
+
+/// #457: a debrief is one transaction.
+mod debrief_tests {
+    use super::*;
+    use crate::repo::activity::ActivityActor;
+    use crate::repo::debrief::{DebriefRepo, PgDebriefRepo};
+    use crate::repo::person::{PersonRepo, PgPersonRepo};
+    use common::brief::BriefInput;
+    use common::debrief::{Call, DebriefRequest, TheyOwe, WeOwe, plan};
+    use common::id::{NodeId, PersonId};
+    use common::person::PersonInput;
+    use common::task_waiting::PartyRef;
+
+    #[allow(clippy::expect_used)]
+    fn day(d: u32) -> Date {
+        common::when::ymd(2026, 12, d).expect("a day")
+    }
+
+    fn actor(who: &str) -> ActivityActor {
+        ActivityActor {
+            subject_id: who.to_string(),
+            metadata: serde_json::json!({}),
+        }
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn person(pool: &PgPool, owner: &str, name: &str) -> PersonId {
+        PgPersonRepo::new(pool.clone())
+            .create(
+                owner,
+                &PersonInput {
+                    display_name: name.into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("person")
+            .id
+    }
+
+    fn request(on: PartyRef, brief: Option<BriefInput>) -> DebriefRequest {
+        DebriefRequest {
+            event_id: None,
+            note: "Pilot agreed.".into(),
+            we_owe: vec![WeOwe {
+                title: "Send quote".into(),
+                due: Some(day(12)),
+            }],
+            they_owe: vec![TheyOwe {
+                title: "Signed NDA".into(),
+                on,
+            }],
+            brief,
+            today: day(9),
+        }
+    }
+
+    async fn counts(pool: &PgPool, node: NodeId) -> (i64, i64, i64, i64) {
+        let one = |sql: &'static str| async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .bind(node.0)
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        };
+        (
+            one("SELECT count(*) FROM node_notes WHERE node_id = $1").await,
+            one("SELECT count(*) FROM node_tasks WHERE node_id = $1").await,
+            one(
+                "SELECT count(*) FROM task_waiting w JOIN node_tasks t ON t.id = w.task_id \
+                 WHERE t.node_id = $1",
+            )
+            .await,
+            one("SELECT count(*) FROM project_briefs WHERE node_id = $1").await,
+        )
+    }
+
+    /// Everything lands: the note under its heading, an open task, a
+    /// Waiting task on the caller's own person since the call, the Brief.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_debrief_lands_whole(pool: PgPool) {
+        let node = NodeId(insert_raw_node(&pool, "ann", "project", "P", "").await);
+        own(&pool, node, "ann").await;
+        let ada = person(&pool, "ann", "Ada").await;
+        let brief = BriefInput {
+            headline: None,
+            pitch: "Renewal in March".into(),
+            points: vec![],
+            expected_updated_at: None,
+        };
+        let call = Call {
+            title: "Check-in call",
+            on_day: day(7),
+        };
+        let p = plan(&request(PartyRef::Person(ada), Some(brief)), Some(call)).unwrap();
+        let made = PgDebriefRepo::new(pool.clone())
+            .record(node, &actor("ann"), p)
+            .await
+            .unwrap();
+        assert!(
+            made.note
+                .unwrap()
+                .body
+                .starts_with("**Debrief: Check-in call")
+        );
+        assert_eq!(made.we_owe.len(), 1);
+        assert_eq!(made.we_owe[0].due_date, Some(day(12)));
+        assert_eq!(made.they_owe[0].status, common::task::TaskStatus::Waiting);
+        assert_eq!(made.brief.unwrap().pitch, "Renewal in March");
+        let row: (Date, Option<String>, Option<uuid::Uuid>) = sqlx::query_as(
+            "SELECT since, owner_id, person_id FROM task_waiting WHERE task_id = $1",
+        )
+        .bind(made.they_owe[0].id.0)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(row, (day(7), Some("ann".into()), Some(ada.0)));
+        assert_eq!(counts(&pool, node).await, (1, 2, 1, 1));
+    }
+
+    /// SECURITY: another account's person is refused in its insert, and
+    /// the Brief, the note and the first task go with it. So does a Brief
+    /// edited from a version that is no longer there.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_debrief_that_fails_anywhere_writes_nothing(pool: PgPool) {
+        let node = NodeId(insert_raw_node(&pool, "ann", "project", "P", "").await);
+        own(&pool, node, "ann").await;
+        grant(&pool, node, "bob", "editor").await;
+        let anns = person(&pool, "ann", "Ada").await;
+        let brief = || BriefInput {
+            headline: None,
+            pitch: "New words".into(),
+            points: vec![],
+            expected_updated_at: None,
+        };
+        let repo = PgDebriefRepo::new(pool.clone());
+        let p = plan(&request(PartyRef::Person(anns), Some(brief())), None).unwrap();
+        let err = repo.record(node, &actor("bob"), p).await.unwrap_err();
+        assert!(matches!(err, EmberTroveError::NotFound(_)), "{err:?}");
+        assert_eq!(counts(&pool, node).await, (0, 0, 0, 0));
+
+        // A Brief that exists now, edited as if there were none: 412.
+        let first = plan(
+            &DebriefRequest {
+                note: String::new(),
+                we_owe: vec![],
+                they_owe: vec![],
+                ..request(PartyRef::Person(anns), Some(brief()))
+            },
+            None,
+        )
+        .unwrap();
+        repo.record(node, &actor("ann"), first).await.unwrap();
+        let stale = plan(&request(PartyRef::Person(anns), Some(brief())), None).unwrap();
+        let err = repo.record(node, &actor("ann"), stale).await.unwrap_err();
+        assert!(
+            matches!(err, EmberTroveError::PreconditionFailed(_)),
+            "{err:?}"
+        );
+        assert_eq!(counts(&pool, node).await, (0, 0, 0, 1));
+    }
+}

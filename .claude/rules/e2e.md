@@ -524,6 +524,15 @@ CI job is too slow a feedback loop for selector work.
   (textboxes "Name", "Web address (optional)"). Vaults belong to the
   identity: wipe them through `/api/vaults` before and after.
 
+- **The debrief** (#457, debrief.spec.ts): the dialog is
+  `getByRole('dialog', { name: 'Debrief' })`; the opener is named
+  "Debrief <title>" (`debrief-open`; `agenda-debrief`, `prep-debrief`).
+  Inside: textboxes "What was said", "What we owe", "What they owe",
+  "Where it stands"; the chooser is `combobox` "Who owes it" with an
+  `optgroup` "On this call"; `debrief-brief-toggle`, `debrief-save`,
+  `debrief-error`, `debrief-restored`. A call is only offered once it
+  has taken place: make it on `localISO(-1)`. Fixtures hold `e2e db`.
+
 ## Writing new specs
 
 - One spec file per surface; keep the suite **sequential** (`workers: 1`) —

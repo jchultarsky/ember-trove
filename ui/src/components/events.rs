@@ -430,6 +430,11 @@ pub fn EventRow(
     let people = RwSignal::new(event.people.clone());
     let (edit_label, delete_label) = (format!("Edit {title}"), format!("Delete {title}"));
     let question = format!("Delete \u{201c}{title}\u{201d}? It can\u{2019}t be brought back.");
+    // A call on a Project that has taken place is offered its debrief
+    // (#457).
+    let debrief = crate::components::debrief::offered_now(&event)
+        .then(|| event.event.node_id.map(|n| (n, event.clone())))
+        .flatten();
     let stored = StoredValue::new(event);
 
     // Made here, not where the form is rendered: a callback made inside
@@ -507,6 +512,10 @@ pub fn EventRow(
                         </div>
                         {(may_edit && !confirming.get()).then(|| view! {
                             <div class="flex items-center gap-1">
+                                {debrief.clone().map(|(node, e)| view! {
+                                    <crate::components::debrief::DebriefButton node_id=node event=Some(e)
+                                        label="Debrief" />
+                                })}
                                 <IconButton icon="edit" label=edit_label
                                     on_click=Callback::new(move |()| editing.set(true)) />
                                 <IconButton icon="delete" label=delete_label

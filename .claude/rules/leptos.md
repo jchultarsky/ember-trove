@@ -722,6 +722,16 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     and still shows the others.
   - Printing hides `.app-chrome` (the sidebar and the phone's top bar)
     in `input.css`; a control on a printable page is `print:hidden`.
+- **The debrief** (#457; `debrief.rs`): `DebriefButton` owns its
+  `DebriefDialog`. It is offered where `debrief::offered_now` says (a
+  call on a Project that has taken place by the reader's clock, and
+  `may_edit`): `EventRow` (History), the Agenda (instead of Prep) and
+  the prep sheet (`common::debrief::last_call`). A new place offers it
+  the same way. The node page provides `DebriefWritten`, and a save
+  calls it so the tasks, History and the Brief read again; elsewhere a
+  toast says what was saved (`DebriefSaved::words`). The draft is
+  `DebriefDraft` under the form-draft prefix, per account, node and
+  call; an empty one is dropped, a save or "Discard it" clears it.
 - **The Calendar is a view over three reads** (S11b, #383;
   `calendar_view.rs`): the tasks due on the caller's nodes and those shared
   with them (`/calendar`, per month; the events' rule since 2026-12-05),
