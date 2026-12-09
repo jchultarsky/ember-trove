@@ -93,7 +93,7 @@ fn Sheet(id: NodeId, title: String) -> impl IntoView {
                     {title}
                 </h1>
             </div>
-            <div class="flex items-center gap-2 print:hidden">
+            <div class="flex flex-wrap items-center gap-2 print:hidden">
                 <a class=LINK href=format!("/nodes/{id}") data-testid="prep-back">"Open the project"</a>
                 // The latest call that has taken place (#457).
                 {move || events.list.get().and_then(Result::ok).and_then(|l| {
