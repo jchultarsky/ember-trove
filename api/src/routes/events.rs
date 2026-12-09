@@ -59,6 +59,10 @@ pub fn router() -> Router<AppState> {
             "/{id}/people/{person_id}",
             axum::routing::put(add_person).delete(remove_person),
         )
+        .route(
+            "/{id}/no-debrief-needed",
+            axum::routing::put(mark_no_debrief).delete(unmark_no_debrief),
+        )
 }
 
 /// `GET /events?from=&to=`: days, both included. Nothing typed is in a
@@ -188,8 +192,10 @@ async fn create_event(
             node_title,
             node_kind,
             may_edit: true,
-            // A new event names nobody yet.
+            // A new event names nobody yet, and nothing debriefs it.
             people: Vec::new(),
+            debriefed: false,
+            no_debrief_needed: false,
         }),
     ))
 }
@@ -203,12 +209,15 @@ async fn get_event(
     let (stored, may_edit) = reach(&state, &claims, EventId(id)).await?;
     // The caller's own people on it, and nobody else's.
     let people = state.events.people_of(EventId(id), &claims.sub).await?;
+    let (debriefed, no_debrief_needed) = state.events.review_of(EventId(id), &claims.sub).await?;
     Ok(Json(ListedEvent {
         event: stored.event,
         node_title: stored.node_title,
         node_kind: stored.node_kind,
         may_edit,
         people,
+        debriefed,
+        no_debrief_needed,
     }))
 }
 
@@ -275,12 +284,15 @@ async fn update_event(
         .await
         .map_err(or_missing_row(EVENT))?;
     let people = state.events.people_of(EventId(id), &claims.sub).await?;
+    let (debriefed, no_debrief_needed) = state.events.review_of(EventId(id), &claims.sub).await?;
     Ok(Json(ListedEvent {
         event,
         node_title,
         node_kind,
         may_edit: true,
         people,
+        debriefed,
+        no_debrief_needed,
     }))
 }
 
@@ -321,6 +333,41 @@ async fn remove_person(
             .remove_person(EventId(id), PersonId(person_id), &claims.sub)
             .await?,
     ))
+}
+
+/// PUT /events/{id}/no-debrief-needed — the caller says this call needs
+/// no debrief (#460, D4): the weekly review stops asking them. Their mark
+/// alone; nobody else's review changes.
+///
+/// SECURITY: `reach` first, so a hidden event is a missing one. Seeing
+/// it is enough: the mark is the reader's own screen state.
+async fn mark_no_debrief(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    reach(&state, &claims, EventId(id)).await?;
+    state
+        .events
+        .set_no_debrief_needed(EventId(id), &claims.sub, true)
+        .await
+        .map_err(or_missing_row(EVENT))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// DELETE /events/{id}/no-debrief-needed — take the caller's mark off.
+async fn unmark_no_debrief(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    reach(&state, &claims, EventId(id)).await?;
+    state
+        .events
+        .set_no_debrief_needed(EventId(id), &claims.sub, false)
+        .await
+        .map_err(or_missing_row(EVENT))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// DELETE /events/{id}

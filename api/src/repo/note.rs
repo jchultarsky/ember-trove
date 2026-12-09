@@ -543,6 +543,28 @@ impl NoteRepo for PgNoteRepo {
     }
 }
 
+/// Every debrief link (#460), all owners, for the backup's snapshot
+/// (`backup::read_snapshot`). Live notes only: the archive holds no
+/// note in the trash.
+pub(crate) async fn list_debrief_links_on(
+    conn: &mut sqlx::PgConnection,
+) -> Result<Vec<common::debrief::DebriefLink>, EmberTroveError> {
+    let rows: Vec<(uuid::Uuid, uuid::Uuid)> = sqlx::query_as(
+        "SELECT id, debrief_of FROM node_notes \
+         WHERE debrief_of IS NOT NULL AND deleted_at IS NULL ORDER BY id",
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(|e| EmberTroveError::Internal(format!("list debrief links failed: {e}")))?;
+    Ok(rows
+        .into_iter()
+        .map(|(n, e)| common::debrief::DebriefLink {
+            note_id: NoteId(n),
+            event_id: common::id::EventId(e),
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::escape_like;

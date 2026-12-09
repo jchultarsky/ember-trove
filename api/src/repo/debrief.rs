@@ -88,7 +88,18 @@ impl DebriefRepo for PgDebriefRepo {
             made.brief = Some(brief);
         }
         if let Some(req) = &plan.note {
-            made.note = Some(super::note::insert_note(&mut tx, node, owner, req, None).await?);
+            let note = super::note::insert_note(&mut tx, node, owner, req, None).await?;
+            // The call it debriefs (#460, D3a). The route checked the
+            // event is on this node.
+            if let Some(call) = plan.call {
+                sqlx::query("UPDATE node_notes SET debrief_of = $1 WHERE id = $2")
+                    .bind(call.0)
+                    .bind(note.id.0)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db("link the note to its call"))?;
+            }
+            made.note = Some(note);
         }
         for t in &plan.tasks {
             let task = super::task::insert_task(&mut tx, node, owner, &t.req).await?;

@@ -97,6 +97,14 @@ pub struct ListedEvent {
     /// lists.
     #[serde(default)]
     pub people: Vec<EventPerson>,
+    /// A live note on its node debriefs it (#460, D3a). Told to whoever
+    /// may read the event: they may read the node's notes too.
+    #[serde(default)]
+    pub debriefed: bool,
+    /// The **reader** marked it "No debrief needed" (#460, D4). Each
+    /// reader's own.
+    #[serde(default)]
+    pub no_debrief_needed: bool,
 }
 
 /// One of the reader's own People on an event.
@@ -568,6 +576,8 @@ mod tests {
             node_kind: None,
             may_edit: true,
             people: Vec::new(),
+            debriefed: false,
+            no_debrief_needed: false,
         };
         let ids = |list: &[ListedEvent]| -> Vec<u128> {
             list.iter().map(|e| e.event.id.0.as_u128()).collect()

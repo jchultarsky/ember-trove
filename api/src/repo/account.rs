@@ -428,7 +428,7 @@ fn demotion_second(at: Timestamp) -> i64 {
 
 /// Per-account settings: table and the column naming the account. Fixed
 /// identifiers only; the subject is always a bind parameter.
-const SETTINGS: [(&str, &str); 13] = [
+const SETTINGS: [(&str, &str); 14] = [
     // Personal API tokens (#412): the account's credentials go first.
     ("api_tokens", "owner_id"),
     ("tags", "owner_id"),
@@ -452,6 +452,9 @@ const SETTINGS: [(&str, &str); 13] = [
     ("notification_marks", "subject_id"),
     // The projects the account kept active in the quiet review (#443).
     ("project_review_kept", "subject_id"),
+    // The calls the account marked "No debrief needed" (#460), on anyone's
+    // events. Others' marks on this account's events go with the events.
+    ("review_marks", "subject_id"),
 ];
 
 /// Archives of removed edges (migrations 033, 034, 041, 042).

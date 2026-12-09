@@ -25182,10 +25182,11 @@ mod debrief_tests {
     use super::*;
     use crate::repo::activity::ActivityActor;
     use crate::repo::debrief::{DebriefRepo, PgDebriefRepo};
+    use crate::repo::event::EventRepo;
     use crate::repo::person::{PersonRepo, PgPersonRepo};
     use common::brief::BriefInput;
     use common::debrief::{Call, DebriefRequest, TheyOwe, WeOwe, plan};
-    use common::id::{NodeId, PersonId};
+    use common::id::{EventId, NodeId, PersonId};
     use common::person::PersonInput;
     use common::task_waiting::PartyRef;
 
@@ -25267,7 +25268,17 @@ mod debrief_tests {
             points: vec![],
             expected_updated_at: None,
         };
+        let event: uuid::Uuid = sqlx::query_scalar(
+            "INSERT INTO events (owner_id, node_id, title, on_day) \
+             VALUES ('ann', $1, 'Check-in call', $2) RETURNING id",
+        )
+        .bind(node.0)
+        .bind(day(7))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         let call = Call {
+            id: EventId(event),
             title: "Check-in call",
             on_day: day(7),
         };
@@ -25295,6 +25306,143 @@ mod debrief_tests {
         .unwrap();
         assert_eq!(row, (day(7), Some("ann".into()), Some(ada.0)));
         assert_eq!(counts(&pool, node).await, (1, 2, 1, 1));
+        // The note records its call (#460), and the lists say so.
+        let events = crate::repo::event::PgEventRepo::new(pool.clone());
+        let listed = events.list_for_node(node, "ann", false).await.unwrap();
+        assert!(listed.events[0].debriefed);
+        // A note in the trash debriefs nothing.
+        sqlx::query("UPDATE node_notes SET deleted_at = now() WHERE debrief_of = $1")
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let listed = events.list_for_node(node, "ann", false).await.unwrap();
+        assert!(!listed.events[0].debriefed);
+    }
+
+    /// #460, format 27: a restore brings back which note debriefs which
+    /// call, keeps the note's dates, and an older archive keeps the live
+    /// links.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_restore_brings_back_which_note_debriefs_which_call(pool: PgPool) {
+        let node = NodeId(insert_raw_node(&pool, "ann", "project", "P", "").await);
+        own(&pool, node, "ann").await;
+        let event: uuid::Uuid = sqlx::query_scalar(
+            "INSERT INTO events (owner_id, node_id, title, on_day) \
+             VALUES ('ann', $1, 'Call', $2) RETURNING id",
+        )
+        .bind(node.0)
+        .bind(day(7))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let (note, updated): (uuid::Uuid, common::when::Timestamp) = sqlx::query_as(
+            "INSERT INTO node_notes (node_id, owner_id, body, debrief_of, created_at) \
+             VALUES ($1, 'ann', 'said', $2, now() - interval '1 day') \
+             RETURNING id, updated_at",
+        )
+        .bind(node.0)
+        .bind(event)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mut tx = crate::backup::begin_snapshot(&pool).await.unwrap();
+        let data = crate::backup::read_snapshot(&mut tx).await.unwrap();
+        drop(tx);
+        assert_eq!(data.debrief_links.as_deref().map(<[_]>::len), Some(1));
+        let linked = || async {
+            sqlx::query_as::<_, (Option<uuid::Uuid>, common::when::Timestamp)>(
+                "SELECT debrief_of, updated_at FROM node_notes WHERE id = $1",
+            )
+            .bind(note)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        for archive in [
+            data.clone(),
+            common::backup::BackupData {
+                debrief_links: None,
+                ..data
+            },
+        ] {
+            let mut tx = pool.begin().await.unwrap();
+            crate::backup::restore_into(&mut tx, &archive)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(linked().await, (Some(event), updated));
+        }
+    }
+
+    /// #460 (D4): "No debrief needed" is each reader's own, and goes
+    /// with its event.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_no_debrief_mark_is_its_readers_own(pool: PgPool) {
+        let node = NodeId(insert_raw_node(&pool, "ann", "project", "P", "").await);
+        own(&pool, node, "ann").await;
+        sqlx::query(
+            "INSERT INTO permissions (node_id, subject_id, role, granted_by) \
+             VALUES ($1, 'bob', 'viewer', 'ann')",
+        )
+        .bind(node.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let event: uuid::Uuid = sqlx::query_scalar(
+            "INSERT INTO events (owner_id, node_id, title, on_day) \
+             VALUES ('ann', $1, 'Call', $2) RETURNING id",
+        )
+        .bind(node.0)
+        .bind(day(7))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let events = crate::repo::event::PgEventRepo::new(pool.clone());
+        events
+            .set_no_debrief_needed(EventId(event), "bob", true)
+            .await
+            .unwrap();
+        events
+            .set_no_debrief_needed(EventId(event), "bob", true)
+            .await
+            .unwrap();
+        let marked = |who: &'static str| {
+            let events = &events;
+            async move { events.list(who, day(1), day(30)).await.unwrap().events[0].no_debrief_needed }
+        };
+        assert!(marked("bob").await);
+        assert!(!marked("ann").await);
+        assert_eq!(
+            events.review_of(EventId(event), "bob").await.unwrap(),
+            (false, true)
+        );
+        events
+            .set_no_debrief_needed(EventId(event), "bob", false)
+            .await
+            .unwrap();
+        assert!(!marked("bob").await);
+        // A mark on an event that is gone is a 404, and the mark goes with it.
+        events
+            .set_no_debrief_needed(EventId(event), "bob", true)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM events WHERE id = $1")
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM review_marks")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+        assert!(matches!(
+            events
+                .set_no_debrief_needed(EventId(event), "bob", true)
+                .await,
+            Err(EmberTroveError::NotFound(_))
+        ));
     }
 
     /// SECURITY: another account's person is refused in its insert, and

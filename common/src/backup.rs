@@ -174,7 +174,12 @@ pub struct EntityCounts {
 /// them and say nothing, so the number moves. Archives of 3 to 25 still
 /// restore: none holds one, and the live ones are kept where their task
 /// is back and still Waiting ([`BackupData::task_waiting`]).
-pub const SCHEMA_VERSION: u32 = 26;
+/// 27 (#460): the archive carries which note debriefs which call
+/// (`debrief_links`). An older release would restore the notes unlinked,
+/// and the weekly review would ask again about every call, so the number
+/// moves. Archives of 3 to 26 still restore: none holds one, and the live
+/// links are kept where both ends are back ([`BackupData::debrief_links`]).
+pub const SCHEMA_VERSION: u32 = 27;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -789,6 +794,14 @@ pub struct BackupData {
     /// `task_waiting::restorable` lets through comes back.
     #[serde(default)]
     pub task_waiting: Option<Vec<crate::task_waiting::WaitingRecord>>,
+    // ── Format 27: which note debriefs which call (#460) ──────────────────
+    /// A link hangs on a note and an event, which every restore replaces.
+    /// `Some` sets the archive's; `None` (an archive from before format
+    /// 27) never held any: the live ones are read before anything is
+    /// deleted and put back. Either way only what
+    /// `debrief::restorable_links` lets through.
+    #[serde(default)]
+    pub debrief_links: Option<Vec<crate::debrief::DebriefLink>>,
 }
 
 /// One account's kept place for a vertex of its graph (S13).
@@ -1327,7 +1340,7 @@ mod tests {
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 26);
+        assert_eq!(SCHEMA_VERSION, 27);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )
