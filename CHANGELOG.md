@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.69.0] - 2026-12-09
+
 ### Added
 
 - **The weekly review, slice 2: calls not debriefed** (#460; migration
