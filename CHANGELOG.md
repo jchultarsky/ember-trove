@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.63.0] - 2026-12-08
+
 ### Added
 
 - **Mention people in captures and templates** (#426, third slice). Type
