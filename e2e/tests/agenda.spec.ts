@@ -63,7 +63,7 @@ test('the agenda lists the window, in order, with Prep on a Project only', async
   const area = await createNode(request, `${PREFIX}${stamp} area`, { node_type: 'area' });
   const last = lastOffset();
 
-  await add(request, { title: `${MARK} call ${stamp}`, on_day: localISO(0), at_time: '14:00', node_id: project.id, label: 'call' });
+  await add(request, { title: `${MARK} call ${stamp}`, on_day: localISO(0), at_time: '23:59', node_id: project.id, label: 'call' });
   await add(request, { title: `${MARK} all day ${stamp}`, on_day: localISO(0), node_id: area.id });
   await add(request, { title: `${MARK} private ${stamp}`, on_day: localISO(last) });
   await add(request, { title: `${MARK} too late ${stamp}`, on_day: localISO(last + 1) });
@@ -80,7 +80,7 @@ test('the agenda lists the window, in order, with Prep on a Project only', async
   const todays = today.getByTestId('agenda-event').filter({ hasText: String(stamp) });
   await expect(todays.nth(0)).toContainText('all day');
   await expect(todays.nth(1)).toContainText('call');
-  await expect(todays.nth(1).getByTestId('agenda-time')).toHaveText('14:00');
+  await expect(todays.nth(1).getByTestId('agenda-time')).toHaveText('23:59');
   await expect(todays.nth(1).getByTestId('agenda-label')).toHaveText('call');
 
   // Prep on the Project's event, not on the Area's or the private one.
@@ -95,6 +95,27 @@ test('the agenda lists the window, in order, with Prep on a Project only', async
   // One click to the prep sheet.
   await todays.nth(1).getByTestId('agenda-prep').click();
   await expect(page).toHaveURL(new RegExp(`/nodes/${project.id}/prep$`));
+});
+
+// #457: once a Project's call has taken place, Prep becomes Debrief.
+// 00:00 today has always passed; 23:59 (almost) never has.
+test('a call that has taken place offers its debrief instead of Prep', async ({ page, request }) => {
+  const stamp = Date.now();
+  const project = await createProject(request, `${PREFIX}${stamp} project`);
+  await add(request, { title: `${MARK} early ${stamp}`, on_day: localISO(0), at_time: '00:00', node_id: project.id });
+  await add(request, { title: `${MARK} late ${stamp}`, on_day: localISO(0), at_time: '23:59', node_id: project.id });
+
+  await myDay(page);
+  const ours = page.getByTestId('agenda').getByTestId('agenda-event').filter({ hasText: String(stamp) });
+  const early = ours.filter({ hasText: 'early' });
+  const late = ours.filter({ hasText: 'late' });
+  await expect(early.getByTestId('agenda-prep')).toHaveCount(0);
+  await expect(late.getByTestId('agenda-debrief')).toHaveCount(0);
+  await expect(late.getByTestId('agenda-prep')).toBeVisible();
+  await early.getByTestId('agenda-debrief').click();
+  await expect(page.getByRole('dialog', { name: 'Debrief' }).getByRole('heading')).toContainText(
+    `Debrief: ${MARK} early ${stamp}`,
+  );
 });
 
 const isEvents = (url: URL) => url.pathname === '/api/events';

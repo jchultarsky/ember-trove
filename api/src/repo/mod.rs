@@ -11,6 +11,7 @@ pub mod company;
 pub mod company_account;
 pub mod company_link;
 pub mod data_health;
+pub mod debrief;
 pub mod edge;
 pub mod editor_pref;
 pub mod event;

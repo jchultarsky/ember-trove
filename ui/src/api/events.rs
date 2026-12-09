@@ -77,3 +77,11 @@ pub async fn take_person_off_event(
 ) -> Result<Vec<common::event::EventPerson>, UiError> {
     super::delete_json(&format!("/events/{event}/people/{person}")).await
 }
+
+/// Save a debrief (#457): the note, the tasks and the Brief, in one go.
+pub async fn save_debrief(
+    node: common::id::NodeId,
+    req: &common::debrief::DebriefRequest,
+) -> Result<common::debrief::DebriefSaved, UiError> {
+    super::post_json(&format!("/nodes/{node}/debrief"), req).await
+}

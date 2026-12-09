@@ -16,6 +16,7 @@ pub mod company_accounts;
 pub mod company_links;
 pub mod dark_mode_toggle;
 pub mod data_health_view;
+pub mod debrief;
 pub mod due_date_field;
 pub mod empty_state;
 pub mod events;

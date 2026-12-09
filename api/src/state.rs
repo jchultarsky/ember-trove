@@ -68,6 +68,7 @@ pub struct AppState {
     /// the rights on each task's node.
     pub task_dependencies: Arc<dyn crate::repo::task_dependency::TaskDependencyRepo>,
     pub task_waiting: Arc<dyn crate::repo::task_waiting::TaskWaitingRepo>,
+    pub debriefs: Arc<dyn crate::repo::debrief::DebriefRepo>,
     pub search: Arc<dyn SearchRepo>,
     pub graph: Arc<dyn GraphRepo>,
     pub backup: Arc<dyn BackupRepo>,

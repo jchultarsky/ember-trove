@@ -550,3 +550,9 @@ Append new entries as you learn them. Format: **Symptom → Cause → Fix → da
   changing a renderer. The title renderer now reads a `[label](url)`
   left in its words as a link (`common::node_link::written_links`)
   without rewriting what is stored.
+
+## CI "repo tests (postgres)" fails on clippy::unwrap_used in a pg_tests helper (2026-12-09)
+
+- **Symptom:** the local gate is green, and CI's postgres job stops at compile with `used unwrap() on a Result value` in `api/src/repo/pg_tests.rs`.
+- **Cause:** `pg_tests` builds only with `--features pg-tests`, so the local clippy gate never lints it. `allow-unwrap-in-tests` covers `#[test]` functions, not a helper `fn` or closure in the module. This happened in #455 and again in #457.
+- **Fix:** put `#[allow(clippy::unwrap_used)]`, with a one-line reason, on the helper. Before pushing a change to `pg_tests.rs`, run `cargo clippy -p api --features pg-tests --all-targets -- -D warnings`.

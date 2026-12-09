@@ -188,6 +188,117 @@ async fn record_superseded(
     .await
 }
 
+/// [`BriefRepo::save_via`] on a connection, inside the caller's
+/// transaction (the debrief, #457). `mentioned` and `unreal` are read
+/// before the transaction opens: a scan holds no locks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn save_on(
+    conn: &mut PgConnection,
+    node: NodeId,
+    fields: &BriefFields,
+    expected: Option<Timestamp>,
+    actor: &ActivityActor,
+    via: Option<&ViaToken>,
+    mentioned: &[common::id::PersonId],
+    unreal: &[common::id::PersonId],
+) -> Result<(ProjectBrief, BriefSave), EmberTroveError> {
+    let new_text = fields.text();
+    let current = locked(&mut *conn, node).await?;
+    // The Brief as it was: a bounded text (`MAX_PITCH`, `MAX_POINTS`).
+    let old_text = current
+        .as_ref()
+        .map(|c| c.fields().text())
+        .unwrap_or_default();
+    if let Some(why) =
+        common::brief::version_refusal(current.as_ref().map(|c| c.updated_at), expected)
+    {
+        return Err(EmberTroveError::PreconditionFailed(why.to_string()));
+    }
+    let mode = match save_mode(
+        current.as_ref(),
+        fields,
+        &actor.subject_id,
+        Timestamp::now(),
+    ) {
+        // A token acts as its owner, so the in-place rule would let it
+        // rewrite the owner's own fresh words with no trace (#412).
+        BriefSave::InPlace if via.is_some() => BriefSave::Supersede,
+        m => m,
+    };
+    // The mark: this save's token, or none (a save in the app clears it).
+    let (via_id, via_name) = (via.map(|v| v.id), via.map(|v| v.name.as_str()));
+    let row: Option<Row> = match (mode, current) {
+        (BriefSave::Unchanged, Some(cur)) => return Ok((cur, mode)),
+        (BriefSave::InPlace, Some(_)) => sqlx::query_as(&format!(
+            "UPDATE project_briefs
+             SET headline = $2, pitch = $3, points = $4, updated_at = clock_timestamp(),
+                 via_token_id = $5, via_token_name = $6
+             WHERE node_id = $1
+             RETURNING {COLUMNS}"
+        ))
+        .bind(node.0)
+        .bind(&fields.headline)
+        .bind(&fields.pitch)
+        .bind(&fields.points)
+        .bind(via_id)
+        .bind(via_name)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db("update"))?,
+        (BriefSave::Supersede, Some(cur)) => {
+            record_superseded(&mut *conn, &cur, actor, false, via.is_some()).await?;
+            sqlx::query_as(&format!(
+                "UPDATE project_briefs
+                 SET headline = $2, pitch = $3, points = $4, author_id = $5,
+                     stated_at = clock_timestamp(), updated_at = clock_timestamp(),
+                     via_token_id = $6, via_token_name = $7
+                 WHERE node_id = $1
+                 RETURNING {COLUMNS}"
+            ))
+            .bind(node.0)
+            .bind(&fields.headline)
+            .bind(&fields.pitch)
+            .bind(&fields.points)
+            .bind(&actor.subject_id)
+            .bind(via_id)
+            .bind(via_name)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(db("supersede"))?
+        }
+        // No Brief yet. A concurrent first save holds the key: the
+        // loser gets 412 like any other lost race, not a 500.
+        _ => sqlx::query_as(&format!(
+            "INSERT INTO project_briefs
+                 (node_id, headline, pitch, points, author_id, stated_at, updated_at,
+                  via_token_id, via_token_name)
+             VALUES ($1, $2, $3, $4, $5, clock_timestamp(), clock_timestamp(), $6, $7)
+             ON CONFLICT (node_id) DO NOTHING
+             RETURNING {COLUMNS}"
+        ))
+        .bind(node.0)
+        .bind(&fields.headline)
+        .bind(&fields.pitch)
+        .bind(&fields.points)
+        .bind(&actor.subject_id)
+        .bind(via_id)
+        .bind(via_name)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|e| match &e {
+            // The node was deleted meanwhile.
+            sqlx::Error::Database(d) if d.is_foreign_key_violation() => {
+                EmberTroveError::NotFound("node not found".to_string())
+            }
+            _ => db("insert")(e),
+        })?,
+    };
+    let brief: ProjectBrief = row.ok_or_else(stale)?.into();
+    let make = common::brief::mentions_to_make(&old_text, &new_text, unreal);
+    super::mention::sync_brief_on(&mut *conn, node, mentioned, &make, &actor.subject_id).await?;
+    Ok((brief, mode))
+}
+
 #[async_trait]
 impl BriefRepo for PgBriefRepo {
     async fn get(&self, node: NodeId) -> Result<Option<ProjectBrief>, EmberTroveError> {
@@ -244,99 +355,10 @@ impl BriefRepo for PgBriefRepo {
             super::mention::unreal_in_body(&self.pool, node).await?
         };
         let mut tx = self.pool.begin().await.map_err(db("begin"))?;
-        let current = locked(&mut tx, node).await?;
-        // The Brief as it was: a bounded text (`MAX_PITCH`, `MAX_POINTS`).
-        let old_text = current
-            .as_ref()
-            .map(|c| c.fields().text())
-            .unwrap_or_default();
-        if let Some(why) =
-            common::brief::version_refusal(current.as_ref().map(|c| c.updated_at), expected)
-        {
-            return Err(EmberTroveError::PreconditionFailed(why.to_string()));
-        }
-        let mode = match save_mode(
-            current.as_ref(),
-            fields,
-            &actor.subject_id,
-            Timestamp::now(),
-        ) {
-            // A token acts as its owner, so the in-place rule would let it
-            // rewrite the owner's own fresh words with no trace (#412).
-            BriefSave::InPlace if via.is_some() => BriefSave::Supersede,
-            m => m,
-        };
-        // The mark: this save's token, or none (a save in the app clears it).
-        let (via_id, via_name) = (via.map(|v| v.id), via.map(|v| v.name.as_str()));
-        let row: Option<Row> = match (mode, current) {
-            (BriefSave::Unchanged, Some(cur)) => return Ok((cur, mode)),
-            (BriefSave::InPlace, Some(_)) => sqlx::query_as(&format!(
-                "UPDATE project_briefs
-                 SET headline = $2, pitch = $3, points = $4, updated_at = clock_timestamp(),
-                     via_token_id = $5, via_token_name = $6
-                 WHERE node_id = $1
-                 RETURNING {COLUMNS}"
-            ))
-            .bind(node.0)
-            .bind(&fields.headline)
-            .bind(&fields.pitch)
-            .bind(&fields.points)
-            .bind(via_id)
-            .bind(via_name)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(db("update"))?,
-            (BriefSave::Supersede, Some(cur)) => {
-                record_superseded(&mut tx, &cur, actor, false, via.is_some()).await?;
-                sqlx::query_as(&format!(
-                    "UPDATE project_briefs
-                     SET headline = $2, pitch = $3, points = $4, author_id = $5,
-                         stated_at = clock_timestamp(), updated_at = clock_timestamp(),
-                         via_token_id = $6, via_token_name = $7
-                     WHERE node_id = $1
-                     RETURNING {COLUMNS}"
-                ))
-                .bind(node.0)
-                .bind(&fields.headline)
-                .bind(&fields.pitch)
-                .bind(&fields.points)
-                .bind(&actor.subject_id)
-                .bind(via_id)
-                .bind(via_name)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(db("supersede"))?
-            }
-            // No Brief yet. A concurrent first save holds the key: the
-            // loser gets 412 like any other lost race, not a 500.
-            _ => sqlx::query_as(&format!(
-                "INSERT INTO project_briefs
-                     (node_id, headline, pitch, points, author_id, stated_at, updated_at,
-                      via_token_id, via_token_name)
-                 VALUES ($1, $2, $3, $4, $5, clock_timestamp(), clock_timestamp(), $6, $7)
-                 ON CONFLICT (node_id) DO NOTHING
-                 RETURNING {COLUMNS}"
-            ))
-            .bind(node.0)
-            .bind(&fields.headline)
-            .bind(&fields.pitch)
-            .bind(&fields.points)
-            .bind(&actor.subject_id)
-            .bind(via_id)
-            .bind(via_name)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| match &e {
-                // The node was deleted meanwhile.
-                sqlx::Error::Database(d) if d.is_foreign_key_violation() => {
-                    EmberTroveError::NotFound("node not found".to_string())
-                }
-                _ => db("insert")(e),
-            })?,
-        };
-        let brief: ProjectBrief = row.ok_or_else(stale)?.into();
-        let make = common::brief::mentions_to_make(&old_text, &new_text, &unreal);
-        super::mention::sync_brief_on(&mut tx, node, &mentioned, &make, &actor.subject_id).await?;
+        let (brief, mode) = save_on(
+            &mut tx, node, fields, expected, actor, via, &mentioned, &unreal,
+        )
+        .await?;
         tx.commit().await.map_err(db("commit"))?;
         Ok((brief, mode))
     }
