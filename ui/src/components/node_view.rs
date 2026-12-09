@@ -424,6 +424,25 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                                                     // Section outline — every size (#131; it replaces
                                                     // #123's Jump to tasks / notes buttons).
                                                     <crate::components::node_section::SectionOutline />
+                                                    // The prep sheet (#449): a Project on one page,
+                                                    // to read before a call. Any reader may open it.
+                                                    // On a phone it is in the overflow menu: a
+                                                    // long title needs the width.
+                                                    {has_plan.then(|| view! {
+                                                        <a
+                                                            href=format!("/nodes/{id}/prep")
+                                                            class="hidden md:inline-flex p-1.5 rounded-lg text-stone-400 hover:text-stone-600
+                                                                dark:hover:text-stone-300 hover:bg-stone-100
+                                                                dark:hover:bg-stone-800 transition-colors"
+                                                            title="Prep sheet"
+                                                            aria-label="Prep sheet"
+                                                            data-testid="open-prep-sheet"
+                                                        >
+                                                            <span aria-hidden="true" class="material-symbols-outlined">
+                                                                {crate::components::prep_sheet::PREP_ICON}
+                                                            </span>
+                                                        </a>
+                                                    })}
                                                     // Desktop cluster — all four actions visible
                                                     <div class="hidden md:flex items-center gap-1">
                                                         <a
@@ -526,6 +545,22 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                                                                     <span class="material-symbols-outlined" style="font-size:18px;">"download"</span>
                                                                     "Export as Markdown"
                                                                 </a>
+                                                                {has_plan.then(|| view! {
+                                                                    <a
+                                                                        href=format!("/nodes/{id}/prep")
+                                                                        class="flex items-center gap-2 px-3 py-2 text-sm
+                                                                            text-stone-700 dark:text-stone-200
+                                                                            hover:bg-stone-100 dark:hover:bg-stone-800"
+                                                                        role="menuitem"
+                                                                        data-testid="open-prep-sheet-menu"
+                                                                        on:click=move |_| menu_open.set(false)
+                                                                    >
+                                                                        <span class="material-symbols-outlined" style="font-size:18px;">
+                                                                            {crate::components::prep_sheet::PREP_ICON}
+                                                                        </span>
+                                                                        "Prep sheet"
+                                                                    </a>
+                                                                })}
                                                                 <button
                                                                     type="button"
                                                                     class="flex items-center gap-2 w-full text-left px-3 py-2 text-sm

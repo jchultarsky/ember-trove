@@ -690,6 +690,21 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     name is text. It opens on double-click, Enter or a tap, as a node
     does.
   - The tag filter and the orphans lens hide the new kinds.
+- **The prep sheet is a view over reads that exist** (#449;
+  `prep_sheet.rs`, rules in `common::prep`): the node, its Brief, tasks,
+  events (`NodeEvents`), People, the reader's own company links, notes
+  and History changes. Don't add a route that answers them at once:
+  each keeps its own rights and redaction (History's precedent).
+  - Whose move, the next events and "since when" are `common::prep`
+    (`whose_move`, `next_events`, `start`, `changes_since`). A task's
+    age is `changed_words` of its `updated_at`: never call it "waiting
+    since", nothing stores that.
+  - Companies are shown only beside a person who is the reader's own
+    (`MembershipView::person` is set): a sharee sees names and roles.
+  - Each part fails on its own; the change list says which read failed
+    and still shows the others.
+  - Printing hides `.app-chrome` (the sidebar and the phone's top bar)
+    in `input.css`; a control on a printable page is `print:hidden`.
 - **The Calendar is a view over three reads** (S11b, #383;
   `calendar_view.rs`): the tasks due on the caller's nodes and those shared
   with them (`/calendar`, per month; the events' rule since 2026-12-05),

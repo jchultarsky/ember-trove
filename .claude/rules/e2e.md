@@ -363,6 +363,15 @@ CI job is too slow a feedback loop for selector work.
   a `<title>`. Tasks are hidden until the legend's "Tasks" button is
   pressed. Drag one with in-page touch events, as for nodes, and read
   `vertex_positions` from `GET /api/graph`. Fixtures hold `e2e gx`.
+- **The prep sheet** (#449, prep_sheet.spec.ts): `prep-sheet`, with
+  `prep-brief`, `prep-moves` (`prep-we-owe`, `prep-they-owe`; a row is
+  `prep-task` with `data-prep-task`, its age `prep-changed`),
+  `prep-next` (`prep-event`), `prep-people` (`prep-person`,
+  `prep-person-companies`) and `prep-changes` (`prep-since`,
+  `prep-change-list`, `prep-change` with `data-kind`). The header's
+  button is `open-prep-sheet`. Check print with
+  `page.emulateMedia({ media: 'print' })`. Everything the spec makes has
+  `e2e prep` in it.
 - **The Calendar** (S11b, calendar.spec.ts): a day is
   `[data-date="YYYY-MM-DD"]`; its chips are `calendar-birthday`,
   `calendar-event` (links) and `calendar-task` (a button). A chip's
