@@ -803,6 +803,16 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   The capture editors (`ResizableEditor`, the card and Quick capture)
   pass `mentions=` with `no_vault`; the template's body textarea wires
   its own `MentionPicker` as the Brief's fields do.
+- **Links in a task title** (#445): `render_markdown_inline` gathers the
+  parser's words outside links and code, and makes a link of each
+  `[label](url)` left in them (escaped on the way in; every production
+  link title was) and each bare web address
+  (`common::node_link::written_links`, `bare_web_urls`: linear, http and
+  https only). The stored text is never rewritten and gives every link
+  `target="_blank"` through its own sanitizer setting. The sanitizer is
+  still the last thing that touches the HTML. A row that navigates on a
+  click stands down on a link (`task_row_scaffold::on_a_link`). Links
+  look like links through `.task-title` (`TITLE_CLASS`, `input.css`).
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.

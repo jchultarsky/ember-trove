@@ -541,31 +541,105 @@ pub fn render_capture_named(source: &str, people: &[MentionName]) -> String {
 /// lists, blockquotes, tables) and line breaks into spaces so the result stays
 /// on a single line. Used for task titles, which display as one-line truncated
 /// labels in rows; full block rendering would break that layout.
+///
+/// A link that reached the title as words is a link too (#445): one
+/// written `[label](url)` but escaped on the way in (pasted from a tool
+/// that writes `\[label\](url)`), and a web address written bare
+/// (`common::node_link::written_links`, `bare_web_urls`). Only outside a
+/// link the text already has, and never in code. Every link opens in a
+/// new tab: a title's link leads away from the app, and the row around
+/// it is the app's.
 pub fn render_markdown_inline(source: &str) -> String {
-    let events = Parser::new_ext(source, MD_OPTIONS).filter_map(|ev| match ev {
-        Event::Start(tag) => Some(match tag {
-            Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } => {
-                Event::Start(tag)
-            }
-            // Any block wrapper (or image) → a space at the boundary.
-            _ => Event::Text(" ".into()),
-        }),
-        Event::End(end) => Some(match end {
-            TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link => {
-                Event::End(end)
-            }
-            _ => Event::Text(" ".into()),
-        }),
-        // Keep inline text/code/html as-is.
-        e @ (Event::Text(_) | Event::Code(_) | Event::InlineHtml(_)) => Some(e),
-        // Collapse breaks/rules to a single space (stay one line).
-        Event::SoftBreak | Event::HardBreak | Event::Rule => Some(Event::Text(" ".into())),
-        // Drop block HTML, footnote refs, task-list checkboxes, etc.
-        _ => None,
-    });
+    let mut in_link = 0usize;
+    let mut events: Vec<Event<'_>> = Vec::new();
+    // Words outside a link, gathered until something else comes: the
+    // parser splits them at each escape, and a link may span the pieces.
+    let mut words = String::new();
+    for ev in Parser::new_ext(source, MD_OPTIONS) {
+        if let Event::Text(text) = &ev
+            && in_link == 0
+        {
+            words.push_str(text);
+            continue;
+        }
+        push_words(&mut events, &mut words);
+        match ev {
+            Event::Start(tag) => match tag {
+                Tag::Link { .. } => {
+                    in_link += 1;
+                    events.push(Event::Start(tag));
+                }
+                Tag::Emphasis | Tag::Strong | Tag::Strikethrough => events.push(Event::Start(tag)),
+                // Any block wrapper (or image) → a space at the boundary.
+                _ => words.push(' '),
+            },
+            Event::End(end) => match end {
+                TagEnd::Link => {
+                    in_link = in_link.saturating_sub(1);
+                    events.push(Event::End(end));
+                }
+                TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => {
+                    events.push(Event::End(end));
+                }
+                _ => words.push(' '),
+            },
+            // Inside a link, code and inline HTML: as they are.
+            e @ (Event::Text(_) | Event::Code(_) | Event::InlineHtml(_)) => events.push(e),
+            // Collapse breaks/rules to a single space (stay one line).
+            Event::SoftBreak | Event::HardBreak | Event::Rule => words.push(' '),
+            // Drop block HTML, footnote refs, task-list checkboxes, etc.
+            _ => {}
+        }
+    }
+    push_words(&mut events, &mut words);
     let mut html_out = String::new();
-    cmark_html::push_html(&mut html_out, events);
-    sanitizer().clean(html_out.trim()).to_string()
+    cmark_html::push_html(&mut html_out, events.into_iter());
+    let mut clean = sanitizer();
+    clean.set_tag_attribute_value("a", "target", "_blank");
+    clean.clean(html_out.trim()).to_string()
+}
+
+/// The gathered `words` as events, with each link written in them a
+/// link (#445), and `words` emptied.
+fn push_words(events: &mut Vec<Event<'_>>, words: &mut String) {
+    if words.is_empty() {
+        return;
+    }
+    let text = std::mem::take(words);
+    let mut at = 0;
+    for link in common::node_link::written_links(&text) {
+        push_with_bare_links(events, &text[at..link.range.start]);
+        push_link(events, &text[link.url.clone()], &text[link.label.clone()]);
+        at = link.range.end;
+    }
+    push_with_bare_links(events, &text[at..]);
+}
+
+fn push_link(events: &mut Vec<Event<'_>>, url: &str, label: &str) {
+    events.push(Event::Start(Tag::Link {
+        link_type: pulldown_cmark::LinkType::Inline,
+        dest_url: url.to_string().into(),
+        title: "".into(),
+        id: "".into(),
+    }));
+    events.push(Event::Text(label.to_string().into()));
+    events.push(Event::End(TagEnd::Link));
+}
+
+/// `text` as events, with each bare web address in it a link (#445). The
+/// address is the link's text as written.
+fn push_with_bare_links(events: &mut Vec<Event<'_>>, text: &str) {
+    let mut at = 0;
+    for range in common::node_link::bare_web_urls(text) {
+        if range.start > at {
+            events.push(Event::Text(text[at..range.start].to_string().into()));
+        }
+        push_link(events, &text[range.clone()], &text[range.clone()]);
+        at = range.end;
+    }
+    if at < text.len() {
+        events.push(Event::Text(text[at..].to_string().into()));
+    }
 }
 
 /// The **visible text** of an inline-Markdown string, as the row shows it:
@@ -764,6 +838,71 @@ pub fn render_excerpt(source: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── Links in a task title (#445) ─────────────────────────────────────
+
+    #[test]
+    fn a_bare_address_in_a_title_is_a_link_that_opens_in_a_new_tab() {
+        let html = render_markdown_inline("Book the call via https://example.com/b/abc123.");
+        assert_eq!(
+            html,
+            "Book the call via <a href=\"https://example.com/b/abc123\" target=\"_blank\" \
+             rel=\"noopener noreferrer\">https://example.com/b/abc123</a>."
+        );
+        // Written links open in a new tab too, and are not linked twice.
+        for written in ["[the link](https://a.b/c)", "<https://a.b/c>"] {
+            let html = render_markdown_inline(written);
+            assert_eq!(html.matches("<a ").count(), 1, "{html}");
+            assert!(html.contains("target=\"_blank\""), "{html}");
+        }
+        // A link escaped on its way in (pasted from a tool that writes
+        // Markdown that way) is still the link that was meant.
+        let html = render_markdown_inline("Reschedule via \\[the page\\](https://a.b/x) now");
+        assert_eq!(
+            html,
+            "Reschedule via <a href=\"https://a.b/x\" target=\"_blank\" \
+             rel=\"noopener noreferrer\">the page</a> now"
+        );
+        // Code stays code.
+        assert_eq!(
+            render_markdown_inline("run `curl https://a.b`"),
+            "run <code>curl https://a.b</code>"
+        );
+    }
+
+    #[test]
+    fn a_title_link_carries_nothing_a_writer_chose_but_the_address() {
+        // Another scheme is never made a link from bare text, and a
+        // written one keeps the sanitizer's rules.
+        for title in [
+            "javascript:alert(1)",
+            "[x](javascript:alert(1))",
+            "see https://a.b/\"onmouseover=alert(1)",
+            "<a href=\"https://a.b\" onclick=\"x()\" target=\"_self\">a</a>",
+        ] {
+            let html = render_markdown_inline(title);
+            // Every link leads to a web address, and the only attributes
+            // on it are the ones the renderer writes.
+            for link in html.split("<a ").skip(1) {
+                let attrs = &link[..link.find('>').unwrap_or(link.len())];
+                // No address at all (the sanitizer dropped one), or a web one.
+                assert!(
+                    !attrs.contains("href") || attrs.starts_with("href=\"http"),
+                    "{title} -> {html}"
+                );
+                assert!(
+                    !attrs.contains("onclick") && !attrs.contains("onmouse"),
+                    "{html}"
+                );
+                assert!(
+                    attrs.ends_with("target=\"_blank\" rel=\"noopener noreferrer\""),
+                    "{html}"
+                );
+            }
+            assert!(!html.contains("href=\"javascript"), "{title} -> {html}");
+            assert!(!html.contains("_self"), "{html}");
+        }
+    }
 
     // ── Task title → clipboard text (#269) ────────────────────────────────
 
