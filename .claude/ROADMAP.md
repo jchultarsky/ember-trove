@@ -12,6 +12,12 @@ Keep it current as part of each change (see `POLICY.md` §10).
   `task_waiting::set_on`). Owner decisions of 2026-12-09: one save for
   everything; "they owe" waits since the call's day; the Brief block is
   optional and closed.
+- **The weekly review, slice 2** (#460; migration 079, backup 27).
+  `node_notes.debrief_of` (set by the debrief route), `review_marks`
+  (per reader, screen state), `ListedEvent.debriefed` /
+  `no_debrief_needed` on every event answer, and the Review page's
+  "Calls not debriefed" (`common::review::calls_to_debrief`). Slice 3
+  (the Friday nudge) is left.
 - **The weekly review, slice 1** (#460; no migration, no route). A page
   over reads that exist (`/tasks/all`, `/events`, `/dashboard/quiet`);
   rules in `common::review`. Owner decisions of 2026-12-09 (D1 to D7)

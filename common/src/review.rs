@@ -21,6 +21,43 @@ pub const WAIT_AFTER_DAYS: i64 = 7;
 /// How many days "the week ahead" holds: tomorrow and the six after.
 pub const WEEK_AHEAD_DAYS: i64 = 7;
 
+/// How far back the review looks for calls not debriefed (D7).
+pub const CALLS_BACK_DAYS: i64 = 14;
+
+/// The days of the calls read: the last [`CALLS_BACK_DAYS`] and today.
+#[must_use]
+pub fn calls_window(today: Date) -> (Date, Date) {
+    (today - Duration::days(CALLS_BACK_DAYS), today)
+}
+
+/// Section 2: the calls that ask for a debrief (D3a, D4, D7), oldest
+/// first. A call is one the page would offer a debrief for
+/// (`debrief::offered` with the reader's own clock, and `may_edit`), in
+/// [`calls_window`], not a milestone, with no live debrief note and not
+/// marked "No debrief needed" by this reader.
+#[must_use]
+pub fn calls_to_debrief(
+    events: &[ListedEvent],
+    today: Date,
+    now: Option<crate::when::TimeOfDay>,
+) -> Vec<ListedEvent> {
+    let (from, _) = calls_window(today);
+    let mut out: Vec<ListedEvent> = events
+        .iter()
+        .filter(|e| {
+            e.may_edit
+                && e.event.on_day >= from
+                && !is_milestone(e.event.label.as_deref())
+                && !e.debriefed
+                && !e.no_debrief_needed
+                && crate::debrief::offered(e, today, now)
+        })
+        .cloned()
+        .collect();
+    out.sort_by_key(|e| (e.event.on_day, e.event.at_time, e.event.id));
+    out
+}
+
 /// One party, and what they owe that has waited long enough to chase.
 #[derive(Debug, Clone)]
 pub struct PartyOwes {
@@ -306,6 +343,8 @@ mod tests {
             node_kind: Some(NodeType::Project),
             may_edit: true,
             people: vec![],
+            debriefed: false,
+            no_debrief_needed: false,
         }
     }
 
@@ -392,5 +431,38 @@ mod tests {
             .collect();
         assert_eq!(words, ["m:Launch", "e:Early", "e:Late", "t:task 1"]);
         assert_eq!(preps(&days).len(), 1, "one Project, once");
+    }
+
+    #[test]
+    fn calls_to_debrief_are_the_offered_ones_of_two_weeks_oldest_first() {
+        use crate::when::TimeOfDay;
+        let today = day(20);
+        let now = TimeOfDay::from_hms(12, 0, 0);
+        let mut done = event("Debriefed", day(15), None, None);
+        done.debriefed = true;
+        let mut skipped = event("Marked", day(15), None, None);
+        skipped.no_debrief_needed = true;
+        let mut viewed = event("Viewer", day(15), None, None);
+        viewed.may_edit = false;
+        let mut private = event("Private", day(15), None, None);
+        private.node_kind = None;
+        let events = [
+            event("Later today", day(20), None, Some(16)),
+            event("This morning", day(20), None, Some(9)),
+            event("Too old", day(5), None, None),
+            event("Edge", day(6), None, None),
+            event("Launch", day(10), Some("Milestone"), None),
+            done,
+            skipped,
+            viewed,
+            private,
+            event("Tue", day(15), None, None),
+        ];
+        let titles: Vec<String> = calls_to_debrief(&events, today, now)
+            .into_iter()
+            .map(|e| e.event.title)
+            .collect();
+        assert_eq!(titles, ["Edge", "Tue", "This morning"]);
+        assert_eq!(calls_window(today), (day(6), day(20)));
     }
 }

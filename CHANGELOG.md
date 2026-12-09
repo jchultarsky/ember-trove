@@ -6,6 +6,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.69.0] - 2026-12-09
+
+### Added
+
+- **The weekly review, slice 2: calls not debriefed** (#460; migration
+  079, backup format 27). The Review page lists the calls of the last two
+  weeks on your Projects that have no debrief yet, oldest first, each
+  with Debrief and "No debrief needed" (with Undo). Milestones are left
+  out. A debrief now records which call it was about, so a call it
+  covers leaves the list; one put in the trash brings it back. The mark
+  is yours alone (`PUT`/`DELETE /api/events/{id}/no-debrief-needed`).
+
+### Security
+
+- "No debrief needed" is reached like its event: a call the caller can't
+  see is the same 404 as a missing one, and nothing is written. The mark
+  is per account, told to nobody else, purged with the account and not
+  backed up. Whether a call is debriefed is told to whoever can read the
+  event, who can read the node's notes as well. A restore links a note
+  only to a call on its own node, whatever the archive says.
+
 ## [3.68.0] - 2026-12-09
 
 ### Added

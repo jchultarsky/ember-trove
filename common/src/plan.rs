@@ -309,6 +309,8 @@ mod tests {
             node_kind: None,
             may_edit: true,
             people: Vec::new(),
+            debriefed: false,
+            no_debrief_needed: false,
         }
     }
 
