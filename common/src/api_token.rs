@@ -143,7 +143,8 @@ impl Scope {
             Scope::PeopleRead => {
                 "Look up your People: each one's name, company, position and email addresses, \
                  to match a name or an address to the right person. Never a phone number, a \
-                 postal address, a birthday or the notes. Nothing can be changed."
+                 postal address, a birthday or the notes. Also who is on a node you can read, \
+                 by name and role only. Nothing can be changed."
             }
             Scope::TasksWrite => {
                 "Add tasks to Projects you can edit, and change them: title, notes, due \
@@ -215,6 +216,9 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("GET", "/people/directory", Scope::PeopleRead),
     ("POST", "/people/directory/search", Scope::PeopleRead),
     ("GET", "/people/directory/{id}", Scope::PeopleRead),
+    // Who is on a node (#451, owner decision 2026-12-09): name and role
+    // only, always, as a sharee sees them (the route redacts for a token).
+    ("GET", "/nodes/{node_id}/people", Scope::PeopleRead),
     // tasks:write: create and update, under the routes' own rights checks.
     // Never delete, restore, reorder or the dependency routes.
     ("POST", "/nodes/{node_id}/tasks", Scope::TasksWrite),
@@ -310,8 +314,7 @@ pub fn instead(method: &str, path: &str) -> Option<&'static str> {
     let path = path.strip_prefix("/api").unwrap_or(path);
     let path = path.strip_suffix('/').unwrap_or(path);
     let of_people = path == "/people"
-        || (path.starts_with("/people/") && !path.starts_with("/people/directory"))
-        || (path.starts_with("/nodes/") && path.ends_with("/people"));
+        || (path.starts_with("/people/") && !path.starts_with("/people/directory"));
     let reads = method == "GET"
         || (method == "POST" && (path.ends_with("/search") || path.ends_with("/lookup")));
     (of_people && reads).then_some(PEOPLE_DIRECTORY_HINT)
@@ -610,7 +613,6 @@ mod tests {
             ("GET", "/api/people/{id}/companies"),
             ("POST", "/api/people/search"),
             ("POST", "/api/people/lookup"),
-            ("GET", "/api/nodes/{node_id}/people"),
         ] {
             assert_eq!(
                 instead(method, path),
@@ -628,6 +630,7 @@ mod tests {
             ),
             ("POST", "/api/people"),
             ("POST", "/api/nodes/{node_id}/people"),
+            ("GET", "/api/nodes/{node_id}/people"),
             // Not a read, or not about people.
             ("PUT", "/api/people/{id}"),
             ("DELETE", "/api/people/{id}"),
@@ -821,9 +824,12 @@ mod tests {
                         || (*m == "PATCH" && *p == "/tasks/{id}"),
                     "{m} {p}"
                 ),
+                // The directory and a node's members (#451, name and role
+                // only), nothing else of People.
                 Scope::PeopleRead => assert!(
-                    p.starts_with("/people/directory")
-                        && (*m == "GET" || *p == "/people/directory/search"),
+                    (p.starts_with("/people/directory")
+                        && (*m == "GET" || *p == "/people/directory/search"))
+                        || (*m == "GET" && *p == "/nodes/{node_id}/people"),
                     "{m} {p}"
                 ),
             }
