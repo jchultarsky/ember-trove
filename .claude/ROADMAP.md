@@ -5,6 +5,13 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-11-30)
 
+- **Readiness, slice 5: the debrief** (#457; no migration, no backup
+  change). `POST /nodes/{id}/debrief` writes the Brief, a note and the
+  tasks in one transaction through the shared helpers
+  (`brief::save_on`, `note::insert_note`, `task::insert_task`,
+  `task_waiting::set_on`). Owner decisions of 2026-12-09: one save for
+  everything; "they owe" waits since the call's day; the Brief block is
+  optional and closed.
 - **The weekly review, slice 1** (#460; no migration, no route). A page
   over reads that exist (`/tasks/all`, `/events`, `/dashboard/quiet`);
   rules in `common::review`. Owner decisions of 2026-12-09 (D1 to D7)

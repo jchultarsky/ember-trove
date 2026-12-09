@@ -3180,6 +3180,7 @@ fn test_state() -> AppState {
         focus: Arc::new(StubFocusRepo),
         task_dependencies: Arc::new(StubTaskDependencyRepo),
         task_waiting: Arc::new(StubTaskWaitingRepo),
+        debriefs: Arc::new(StubDebriefRepo::default()),
         node_versions: Arc::new(StubNodeVersionRepo),
         templates: Arc::new(StubTemplateRepo),
         search_presets: Arc::new(StubSearchPresetRepo),
@@ -14794,4 +14795,152 @@ async fn each_create_scope_opens_its_routes_and_no_change_or_delete() {
             );
         }
     }
+}
+
+// ── The debrief (#457) ───────────────────────────────────────────────────────
+
+/// Records the plan each debrief reached it with; answers nothing made.
+#[derive(Default)]
+struct StubDebriefRepo {
+    calls: std::sync::Mutex<Vec<(NodeId, String, common::debrief::Plan)>>,
+}
+
+#[async_trait]
+impl crate::repo::debrief::DebriefRepo for StubDebriefRepo {
+    async fn record(
+        &self,
+        node: NodeId,
+        actor: &crate::repo::activity::ActivityActor,
+        plan: common::debrief::Plan,
+    ) -> Result<crate::repo::debrief::Recorded, EmberTroveError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((node, actor.subject_id.clone(), plan));
+        Ok(crate::repo::debrief::Recorded::default())
+    }
+}
+
+/// SECURITY: the request alone, then rights, then the kind, then the
+/// event; a hidden event, or one on another node, reads exactly as a
+/// missing one; nothing reaches the repo until every check has passed.
+#[tokio::test]
+async fn a_debrief_is_checked_in_order_and_a_hidden_call_reads_as_missing() {
+    let day = |d: u32| common::when::ymd(2026, 12, d).unwrap();
+    let events = Arc::new(StubEventRepo::default());
+    let debriefs = Arc::new(StubDebriefRepo::default());
+    let seed = |id: u128, node: u128, on: Date| {
+        events.rows.lock().unwrap().push(stored_event(
+            Uuid::from_u128(id),
+            "someone-else",
+            &common::event::EventInput {
+                title: "Check-in call".into(),
+                on_day: on,
+                at_time: None,
+                label: Some("call".into()),
+                body: None,
+                node_id: Some(NodeId(Uuid::from_u128(node))),
+            },
+        ));
+    };
+    seed(0xdeb1, AZ_MY_PROJECT, day(7));
+    seed(0xdeb2, AZ_FOREIGN_NODE, day(7));
+    seed(0xdeb3, AZ_TASKS_PROJECT, day(7));
+    seed(0xdeb4, AZ_MY_PROJECT, day(20));
+    let state = AppState {
+        events: events.clone(),
+        debriefs: debriefs.clone(),
+        ..test_state()
+    };
+    let app = Router::new()
+        .nest(
+            "/nodes/{node_id}/debrief",
+            crate::routes::debrief::node_router(),
+        )
+        .layer(axum::Extension(fake_claims()))
+        .with_state(state);
+    let call = |node: u128, body: serde_json::Value| {
+        let app = app.clone();
+        async move {
+            let resp = app
+                .oneshot(post_json(
+                    &format!("/nodes/{}/debrief", Uuid::from_u128(node)),
+                    body,
+                ))
+                .await
+                .unwrap();
+            let status = resp.status();
+            (status, body_json(resp).await)
+        }
+    };
+    let body = |event: Option<u128>| {
+        serde_json::json!({
+            "event_id": event.map(Uuid::from_u128),
+            "note": "Pilot agreed.",
+            "we_owe": [{ "title": "Send quote" }],
+            "they_owe": [{ "title": "Signed NDA", "on": { "person": Uuid::from_u128(AZ_MY_PARTY) } }],
+            "today": "2026-12-09",
+        })
+    };
+
+    // 1. From the request alone, before the node is looked at.
+    let empty = serde_json::json!({ "today": "2026-12-09" });
+    assert_eq!(
+        call(AZ_FOREIGN_NODE, empty).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    // 2. Rights: a node the caller can't edit.
+    assert_eq!(
+        call(AZ_FOREIGN_NODE, body(None)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(AZ_VIEW_NODE, body(None)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    // 3. The kind: an Article holds no tasks.
+    assert_eq!(
+        call(AZ_MY_ARTICLE, body(None)).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    // 4. The call: hidden, on another node, and missing read alike.
+    let missing = call(AZ_MY_PROJECT, body(Some(AZ_MISSING))).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    for other in [0xdeb2, 0xdeb3] {
+        assert_eq!(
+            call(AZ_MY_PROJECT, body(Some(other))).await,
+            missing,
+            "{other:x}"
+        );
+    }
+    // A call ahead of the caller's today has not happened yet.
+    assert_eq!(
+        call(AZ_MY_PROJECT, body(Some(0xdeb4))).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert!(
+        debriefs.calls.lock().unwrap().is_empty(),
+        "nothing was refused late"
+    );
+
+    // Through: the note is headed by the call, they owe since its day.
+    assert_eq!(
+        call(AZ_MY_PROJECT, body(Some(0xdeb1))).await.0,
+        StatusCode::CREATED
+    );
+    let calls = debriefs.calls.lock().unwrap();
+    let (node, actor, plan) = &calls[0];
+    assert_eq!(*node, NodeId(Uuid::from_u128(AZ_MY_PROJECT)));
+    assert_eq!(actor, "test-sub");
+    assert!(
+        plan.note
+            .as_ref()
+            .unwrap()
+            .body
+            .starts_with("**Debrief: Check-in call, Mon 7 Dec 2026**"),
+        "{:?}",
+        plan.note
+    );
+    assert_eq!(plan.tasks.len(), 2);
+    assert_eq!(plan.tasks[1].waiting.as_ref().map(|w| w.1), Some(day(7)));
 }

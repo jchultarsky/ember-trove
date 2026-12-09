@@ -8,6 +8,7 @@ pub(crate) mod capability;
 pub mod captures;
 pub mod companies;
 pub mod data_health;
+pub mod debrief;
 pub mod edges;
 pub mod editor_prefs;
 pub mod events;
@@ -192,6 +193,7 @@ pub fn build_router(state: AppState) -> anyhow::Result<Router> {
         .nest("/people", people::router())
         .nest("/nodes/{node_id}/people", people::node_router())
         .nest("/nodes/{node_id}/brief", briefs::node_router())
+        .nest("/nodes/{node_id}/debrief", debrief::node_router())
         .nest("/focus", project_focus::router())
         .nest("/templates", templates::router())
         .nest("/search-presets", search_presets::router())
