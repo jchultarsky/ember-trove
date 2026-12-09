@@ -747,6 +747,11 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     calls and the tasks again) and "No debrief needed"
     (`api::mark_no_debrief_needed`, with an Undo toast). A marked row is
     hidden at once by its id, not by a re-read.
+  - **The review day and "Reviewed"** (slice 3) are `ReviewControls` in
+    the header. "Reviewed" is offered only while the bell's own list
+    (`Notifications`) has a `WeeklyReview` item, and is that item's
+    dismiss; both controls reload the bell. Nothing here decides which
+    week it is.
 - **The Calendar is a view over three reads** (S11b, #383;
   `calendar_view.rs`): the tasks due on the caller's nodes and those shared
   with them (`/calendar`, per month; the events' rule since 2026-12-05),

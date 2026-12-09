@@ -8,6 +8,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **The weekly review, slice 3: the weekly nudge** (#460, D6; migration
+  080). From your review day (Friday unless you choose another on the
+  Review page) to the end of the week, the bell says "Your weekly
+  review" and leads to `/review`. "Reviewed" there takes it off the list
+  for that week. `GET`/`PUT /api/notifications/review-day`.
+
 - **The weekly review, slice 2: calls not debriefed** (#460; migration
   079, backup format 27). The Review page lists the calls of the last two
   weeks on your Projects that have no debrief yet, oldest first, each

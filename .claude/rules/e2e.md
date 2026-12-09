@@ -543,6 +543,10 @@ CI job is too slow a feedback loop for selector work.
   `review-calls`, a row `review-call` with `data-event-id`, its buttons
   "Debrief <title>" (`review-debrief`) and "No debrief needed for
   <title>"; make a call on `localISO(-n)` so it has taken place.
+  The review day is `getByTestId('review-day')` (a `<select>`, values 1
+  to 7) and "Reviewed" `review-done`. "Reviewed" lasts the week in the
+  shared database, so a retry may find nothing offered; set the day
+  back to 5 in `afterEach`.
 
 ## Writing new specs
 
