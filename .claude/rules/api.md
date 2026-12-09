@@ -1556,6 +1556,29 @@ cargo check && cargo clippy -- -D warnings
   shared with the dashboard. Its caller must already have checked that
   the reader may view every node passed in.
 
+## Quiet projects (#443, readiness slice 1)
+
+- **The rule is `common::quiet` and has no SQL twin.** The repo
+  (`repo/quiet.rs`) reads all of the owner's active, non-archived
+  Projects with the dates of their last touches; Rust decides
+  (`is_quiet`, `review`). A touch is the node's `updated_at`, a note
+  (`COALESCE(edited_at, created_at)`, not trashed), a task's
+  `updated_at` (not trashed), the Brief, an event, by **anyone**: a
+  co-editor's note keeps the owner's project awake. Don't add a
+  "quiet" filter in SQL.
+- **SECURITY: owner only, no admin bypass.** `QuietRepo` takes the owner
+  as `&str`; the routes pass `&claims.sub`. `nodes.owner_id`, not a
+  grant: a project shared with you is its owner's to review.
+  `PUT /dashboard/quiet/{id}/keep` inserts only for a Project the caller
+  owns (one `INSERT … SELECT … WHERE owner_id = $1`); anything else is
+  the same 404. Not on `api_token::ROUTES`.
+- **`project_review_kept` is screen state** (owner decision 3,
+  2026-12-08): in `SETTINGS` (purged), cascades with its node, **not
+  backed up**, like `recent_nodes` and `notification_marks`. A restore
+  that loses it only shows a kept project in the review again.
+- Parking itself is the ordinary `PUT …/project-state`; the handover is
+  the Brief route, called first by the page. Nothing new writes History.
+
 ## Server commands and automatic backups (2026-11-02)
 
 - `api/src/cli.rs`: `ember-trove-api backup create [--comment TEXT]` runs

@@ -24,6 +24,7 @@ pub(crate) mod own_mentions;
 pub mod people;
 pub mod permissions;
 pub mod project_focus;
+pub mod quiet;
 pub mod recent;
 pub mod search;
 pub mod search_presets;
@@ -174,6 +175,7 @@ pub fn build_router(state: AppState) -> anyhow::Result<Router> {
         .nest("/calendar", tasks::calendar_router())
         .nest("/dashboard/projects", tasks::dashboard_router())
         .nest("/dashboard/activity", tasks::dashboard_activity_router())
+        .nest("/dashboard/quiet", quiet::router())
         .nest("/inbox", inbox::router())
         .nest("/captures", captures::router())
         .nest("/companies", companies::router())

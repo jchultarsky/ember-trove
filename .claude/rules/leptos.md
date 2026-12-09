@@ -144,6 +144,20 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   and says "Project parked" (`quiet_project_badge_view`) on a row whose
   project is not active. `toggle_done` takes the project's state too:
   only a task that was carried into Today is stamped "done today".
+- **Parking asks for a handover note** (#443). `project_state::declare`
+  with Parked opens the app's one park dialog
+  (`modals/park_handover.rs`, mounted in `Layout`): the Brief editor in
+  park mode (`BriefEditor`'s `park_without`). It saves the Brief only
+  when the form changed (`BriefForm::unchanged`: a save would date old
+  words as new), then parks; a park that fails after a saved Brief says
+  the project is not parked. The chip waits for the answer (no
+  optimistic flip for Parked). Data health's label fix uses
+  `declare_without_note`; the quiet review's bulk park calls the API
+  through `paced` after its own confirmation. A new place that parks
+  goes through `declare`.
+- **The quiet review** (`quiet_review.rs`) is a secondary read on the
+  dashboard: loading, failed or empty, it is not there. Its words are
+  `common::quiet::notice`; the order is the server's.
 - **Closing a project goes through `project_state::declare`** (S6b,
   #326), never `api::declare_project_state` from a view. It sends the
   plain request; a 412 means something under the project would close, so

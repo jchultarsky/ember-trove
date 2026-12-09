@@ -5785,6 +5785,16 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
         .await
         .unwrap();
     }
+    // And kept a project active in the quiet review (#443): B's node, so
+    // A's row outlives A's own nodes unless the purge takes it.
+    for owner in [PURGE_A, PURGE_B] {
+        sqlx::query("INSERT INTO project_review_kept (subject_id, node_id) VALUES ($1, $2)")
+            .bind(owner)
+            .bind(b_node)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
 
     let preview = repo.deletion_preview(PURGE_A).await.unwrap();
     let removed = repo.purge(PURGE_A, Some("ann@example.com")).await.unwrap();
@@ -5810,8 +5820,8 @@ async fn purging_an_account_removes_only_its_data(pool: PgPool) {
         events: 2,
         files: 1,
         // The six settings tables, A's two Focus entries, A's API token,
-        // A's vault and A's notification mark.
-        settings: 11,
+        // A's vault, A's notification mark and A's kept project (#443).
+        settings: 12,
     };
     assert_eq!(removed, expected);
     assert_eq!(preview, expected, "the preview predicts the purge");
@@ -11687,6 +11697,96 @@ async fn apply_migrations(pool: &PgPool, wanted: impl Fn(i64) -> bool) {
             assert!(ran.is_ok(), "migration {}: {ran:?}", migration.version);
         }
     }
+}
+
+// ── The review of quiet projects (#443) ─────────────────────────────────────
+
+/// Only the owner's own active projects are candidates, a co-editor's
+/// note on one counts as a touch, a trashed one does not, and a keep is
+/// only ever of the caller's own project.
+#[sqlx::test(migrations = "../migrations")]
+async fn the_quiet_review_is_the_owners_own_and_counts_anyones_touch(pool: PgPool) {
+    use super::quiet::{PgQuietRepo, QuietRepo};
+    use common::{id::NodeId, quiet::review, when::Timestamp};
+    let quiet = PgQuietRepo::new(pool.clone());
+    // Every node from `insert_raw_node` was last written in 2020.
+    let old = insert_raw_node(&pool, "alice", "project", "old", "").await;
+    let noted = insert_raw_node(&pool, "alice", "project", "noted", "").await;
+    let trashed_note = insert_raw_node(&pool, "alice", "project", "trashed note", "").await;
+    let _article = insert_raw_node(&pool, "alice", "article", "an article", "").await;
+    let parked = insert_raw_node(&pool, "alice", "project", "parked", "").await;
+    let archived = insert_raw_node(&pool, "alice", "project", "archived", "").await;
+    let bobs = insert_raw_node(&pool, "bob", "project", "bob's", "").await;
+    sqlx::query(
+        "INSERT INTO permissions (node_id, subject_id, role, granted_by) \
+         VALUES ($1, 'alice', 'editor', 'bob')",
+    )
+    .bind(bobs)
+    .execute(&pool)
+    .await
+    .expect("share");
+    // A co-editor's note now on one; a trashed one on another.
+    sqlx::query("INSERT INTO node_notes (node_id, owner_id, body) VALUES ($1, 'bob', 'news')")
+        .bind(noted)
+        .execute(&pool)
+        .await
+        .expect("note");
+    sqlx::query(
+        "INSERT INTO node_notes (node_id, owner_id, body, deleted_at) \
+         VALUES ($1, 'alice', 'gone', now())",
+    )
+    .bind(trashed_note)
+    .execute(&pool)
+    .await
+    .expect("trashed note");
+    for (id, sql) in [
+        (
+            parked,
+            "UPDATE nodes SET project_state = 'parked' WHERE id = $1",
+        ),
+        (
+            archived,
+            "UPDATE nodes SET status = 'archived' WHERE id = $1",
+        ),
+    ] {
+        sqlx::query(sql)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect("state");
+    }
+
+    let titles =
+        |r: common::quiet::QuietReview| r.projects.into_iter().map(|p| p.title).collect::<Vec<_>>();
+    let mut alices = quiet.candidates("alice").await.expect("alice");
+    alices.sort_by(|a, b| a.title.cmp(&b.title));
+    let listed: Vec<&str> = alices.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(
+        listed,
+        ["noted", "old", "trashed note"],
+        "own and active only"
+    );
+    let now = Timestamp::now();
+    assert_eq!(titles(review(alices, now)), ["old", "trashed note"]);
+
+    // A keep is of the caller's own project only.
+    assert!(!quiet.keep("alice", NodeId(bobs)).await.expect("bob's"));
+    assert!(!quiet.keep("bob", NodeId(old)).await.expect("alice's"));
+    assert!(
+        !quiet
+            .keep("alice", NodeId(uuid::Uuid::new_v4()))
+            .await
+            .expect("missing")
+    );
+    assert!(quiet.keep("alice", NodeId(old)).await.expect("keep"));
+    assert!(quiet.keep("alice", NodeId(old)).await.expect("keep again"));
+    let kept = quiet.candidates("alice").await.expect("alice");
+    assert_eq!(titles(review(kept, Timestamp::now())), ["trashed note"]);
+    assert!(
+        quiet.candidates("bob").await.expect("bob")[0]
+            .kept_at
+            .is_none()
+    );
 }
 
 // ── The Recent list (#422) ───────────────────────────────────────────────────
