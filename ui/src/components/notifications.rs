@@ -107,6 +107,7 @@ fn notification_icon(kind: Kind) -> &'static str {
         Kind::TokenExpiring => "key",
         Kind::DataHealth => "checklist",
         Kind::BackupOverdue => "backup",
+        Kind::WeeklyReview => crate::components::review::REVIEW_ICON,
     }
 }
 

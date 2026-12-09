@@ -1122,6 +1122,20 @@ cargo check && cargo clippy -- -D warnings
   node, each note once), set with `ember.keep_updated_at` on so a note's
   dates stay the archive's.
 
+## The review day (#460, slice 3; migration 080)
+
+- `review_settings(subject_id, weekday)`: **each account's own**,
+  `&claims.sub`, no admin bypass; no row is Friday
+  (`common::review::DEFAULT_WEEKDAY`). In the purge's `SETTINGS`, not
+  in a backup. A number that is no day is a 422 from the request alone;
+  the CHECK holds the same.
+- The bell item is `notification::weekly_review(today, weekday)`: from
+  `review::review_day` to the end of the week, keyed by the week's
+  **Monday**, so a dismiss ("Reviewed") lasts the week even if the day
+  is moved after it. "Reviewed" is the ordinary dismiss: no route of
+  its own. A test of the other bell items takes it out
+  (`without_review` in tests.rs), or it fails from Friday on.
+
 ## Captures (#234)
 
 - A capture is unclassified Inbox input (`captures`, migration 043). Notes

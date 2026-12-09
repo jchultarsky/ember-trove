@@ -12,6 +12,11 @@ Keep it current as part of each change (see `POLICY.md` §10).
   `task_waiting::set_on`). Owner decisions of 2026-12-09: one save for
   everything; "they owe" waits since the call's day; the Brief block is
   optional and closed.
+- **The weekly review, slice 3** (#460, D6; migration 080). The bell's
+  `WeeklyReview` item (`notification::weekly_review`, keyed by the
+  week's Monday so "Reviewed" lasts the week) from the reader's review
+  day (`review_settings`, Friday by default) to Sunday; the Review page
+  chooses the day and dismisses it. #460 is complete.
 - **The weekly review, slice 2** (#460; migration 079, backup 27).
   `node_notes.debrief_of` (set by the debrief route), `review_marks`
   (per reader, screen state), `ListedEvent.debriefed` /

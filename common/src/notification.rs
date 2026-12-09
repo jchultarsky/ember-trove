@@ -61,14 +61,18 @@ pub enum Kind {
     DataHealth,
     /// The admin only: no automatic backup for over a day.
     BackupOverdue,
+    /// The weekly review, from the reader's review day to the end of the
+    /// week, until "Reviewed" (a dismiss) that week (#460, D6).
+    WeeklyReview,
 }
 
 impl Kind {
     /// Every kind, in the order the list shows them within a tier.
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 7] = [
         Kind::TaskDue,
         Kind::Event,
         Kind::BackupOverdue,
+        Kind::WeeklyReview,
         Kind::Birthday,
         Kind::TokenExpiring,
         Kind::DataHealth,
@@ -77,7 +81,7 @@ impl Kind {
     #[must_use]
     pub fn tier(self) -> Tier {
         match self {
-            Kind::TaskDue | Kind::Event | Kind::BackupOverdue => Tier::Act,
+            Kind::TaskDue | Kind::Event | Kind::BackupOverdue | Kind::WeeklyReview => Tier::Act,
             Kind::Birthday | Kind::TokenExpiring | Kind::DataHealth => Tier::Info,
         }
     }
@@ -92,6 +96,7 @@ impl Kind {
             Kind::TokenExpiring => "token",
             Kind::DataHealth => "data_health",
             Kind::BackupOverdue => "backup",
+            Kind::WeeklyReview => "review",
         }
     }
 }
@@ -315,6 +320,35 @@ pub fn backup_overdue(
         )),
         "/admin/backup".to_string(),
     ))
+}
+
+/// The weekly review, when the reader's review day has come this week
+/// (`review::review_day`). The key holds the week's Monday, not the review
+/// day: "Reviewed" (a dismiss) lasts for the week, even when the reader
+/// moves their review day after pressing it.
+#[must_use]
+pub fn weekly_review(today: Date, weekday: crate::when::Weekday) -> Option<Notification> {
+    let day = crate::review::review_day(today, weekday)?;
+    Some(item(
+        Kind::WeeklyReview,
+        weekly_review_key(crate::review::review_day(
+            today,
+            crate::when::Weekday::Monday,
+        )?),
+        "Your weekly review".to_string(),
+        Some(if day == today {
+            "Who owes you, calls to debrief, the week ahead".to_string()
+        } else {
+            format!("Since {}", crate::when::weekday_name(weekday))
+        }),
+        "/review".to_string(),
+    ))
+}
+
+/// The key of the weekly review of the week that starts on `monday`.
+#[must_use]
+pub fn weekly_review_key(monday: Date) -> String {
+    format!("{}:{monday}", Kind::WeeklyReview.word())
 }
 
 /// The list as shown: dismissed items left out, read ones marked, Act
@@ -571,5 +605,20 @@ mod tests {
         assert!(plausible_today(utc.next_day().unwrap(), now));
         assert!(plausible_today(utc.previous_day().unwrap(), now));
         assert!(!plausible_today(utc + Duration::days(2), now));
+    }
+
+    #[test]
+    fn the_weekly_review_is_asked_for_from_its_day_and_keyed_by_it() {
+        use crate::when::Weekday::Friday;
+        let d = |n: u8| {
+            crate::when::Date::from_calendar_date(2026, crate::when::Month::December, n).unwrap()
+        };
+        assert!(weekly_review(d(17), Friday).is_none());
+        let fri = weekly_review(d(18), Friday).unwrap();
+        let sun = weekly_review(d(20), Friday).unwrap();
+        assert_eq!(fri.key, "review:2026-12-14");
+        assert_eq!(fri.key, sun.key, "one item for the week");
+        assert_eq!(sun.detail.as_deref(), Some("Since Friday"));
+        assert_eq!((fri.kind.tier(), fri.link.as_str()), (Tier::Act, "/review"));
     }
 }

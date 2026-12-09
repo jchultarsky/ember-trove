@@ -2981,6 +2981,8 @@ impl crate::repo::quiet::QuietRepo for StubQuietRepo {
 #[derive(Clone, Default)]
 struct StubNotificationRepo {
     rows: Arc<std::sync::Mutex<Vec<(String, common::notification::Mark)>>>,
+    /// Review days (#460), per account.
+    days: Arc<std::sync::Mutex<Vec<(String, common::review::ReviewSettings)>>>,
 }
 
 #[async_trait]
@@ -3011,6 +3013,29 @@ impl crate::repo::notification::NotificationRepo for StubNotificationRepo {
     }
     async fn prune(&self, _: i64) -> Result<u64, EmberTroveError> {
         Ok(0)
+    }
+    async fn review_settings(
+        &self,
+        subject: &str,
+    ) -> Result<common::review::ReviewSettings, EmberTroveError> {
+        Ok(self
+            .days
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(s, _)| s == subject)
+            .map(|(_, d)| *d)
+            .unwrap_or_default())
+    }
+    async fn set_review_settings(
+        &self,
+        subject: &str,
+        settings: common::review::ReviewSettings,
+    ) -> Result<(), EmberTroveError> {
+        let mut days = self.days.lock().unwrap();
+        days.retain(|(s, _)| s != subject);
+        days.push((subject.to_string(), settings));
+        Ok(())
     }
 }
 
@@ -14683,6 +14708,17 @@ fn private_event(owner: &str, on: Date) -> common::event::Event {
     }
 }
 
+/// The bell's list with this week's review item taken out (#460): it is on
+/// the list from Friday on, so a test of the other items is the same on
+/// every day of the week.
+fn without_review(body: &str) -> common::notification::NotificationList {
+    let mut list: common::notification::NotificationList = serde_json::from_str(body).unwrap();
+    list.items
+        .retain(|n| n.kind != common::notification::Kind::WeeklyReview);
+    list.unread = u32::try_from(list.items.iter().filter(|n| !n.read).count()).unwrap();
+    list
+}
+
 fn notifications_app(
     who: common::auth::AuthClaims,
     events: &Arc<StubEventRepo>,
@@ -14717,7 +14753,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
     let (status, body) =
         vault_call(&app, "GET", &format!("/notifications?today={today}"), "").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let list: common::notification::NotificationList = serde_json::from_str(&body).unwrap();
+    let list = without_review(&body);
     let keys: Vec<&str> = list.items.iter().map(|n| n.key.as_str()).collect();
     assert_eq!(keys, vec![key.as_str()]);
     assert_eq!(list.unread, 1);
@@ -14727,7 +14763,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
     let read = serde_json::json!({ "today": today, "keys": [key, "event:made-up:2026-12-07"] });
     let (status, body) = vault_call(&app, "POST", "/notifications/read", &read.to_string()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let list: common::notification::NotificationList = serde_json::from_str(&body).unwrap();
+    let list = without_review(&body);
     assert!(list.items[0].read);
     assert_eq!(list.unread, 0);
     assert_eq!(marks.keys_of("test-sub"), vec![key.clone()]);
@@ -14742,7 +14778,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
         vault_call(&app, "POST", "/notifications/dismiss", &dismiss.to_string()).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, body) = vault_call(&app, "GET", &format!("/notifications?today={today}"), "").await;
-    let list: common::notification::NotificationList = serde_json::from_str(&body).unwrap();
+    let list = without_review(&body);
     assert!(list.items.is_empty());
     assert_eq!(list.unread, 0);
 
@@ -14761,7 +14797,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let list: common::notification::NotificationList = serde_json::from_str(&body).unwrap();
+    let list = without_review(&body);
     assert!(list.items.is_empty(), "{body}");
     assert!(
         events
@@ -14778,6 +14814,63 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+/// #460 (D6): the review day is the caller's own; a number that is no day
+/// is refused; on that day the bell asks for the review until it is
+/// dismissed ("Reviewed"), for the week.
+#[tokio::test]
+async fn the_bell_asks_for_the_review_on_the_callers_own_day() {
+    let today = Timestamp::now().date();
+    let events = Arc::new(StubEventRepo::default());
+    let marks = StubNotificationRepo::default();
+    let app = notifications_app(fake_claims(), &events, &marks);
+    let (status, body) = vault_call(&app, "GET", "/notifications/review-day", "").await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::OK, r#"{"weekday":5}"#)
+    );
+    for bad in [0, 8] {
+        let (status, _) = vault_call(
+            &app,
+            "PUT",
+            "/notifications/review-day",
+            &format!(r#"{{"weekday":{bad}}}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let n = today.weekday().number_from_monday();
+    let (status, _) = vault_call(
+        &app,
+        "PUT",
+        "/notifications/review-day",
+        &format!(r#"{{"weekday":{n}}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // Another account's day is untouched.
+    let other = notifications_app(a_stranger(), &events, &marks);
+    let (_, body) = vault_call(&other, "GET", "/notifications/review-day", "").await;
+    assert_eq!(body, r#"{"weekday":5}"#);
+
+    let list = |app: Router| async move {
+        let (_, body) = vault_call(&app, "GET", &format!("/notifications?today={today}"), "").await;
+        let list: common::notification::NotificationList = serde_json::from_str(&body).unwrap();
+        list.items
+            .into_iter()
+            .filter(|n| n.kind == common::notification::Kind::WeeklyReview)
+            .map(|n| n.key)
+            .collect::<Vec<_>>()
+    };
+    let monday = common::review::review_day(today, common::when::Weekday::Monday).unwrap();
+    let key = format!("review:{monday}");
+    assert_eq!(list(app.clone()).await, vec![key.clone()]);
+    let dismiss = serde_json::json!({ "today": today, "key": key });
+    let (status, _) =
+        vault_call(&app, "POST", "/notifications/dismiss", &dismiss.to_string()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(list(app).await.is_empty(), "reviewed for the week");
+}
+
 #[tokio::test]
 async fn no_token_reaches_the_notifications() {
     use common::api_token::Scope;
@@ -14788,6 +14881,8 @@ async fn no_token_reaches_the_notifications() {
         ("GET", "/notifications?today=2026-12-07"),
         ("POST", "/notifications/read"),
         ("POST", "/notifications/dismiss"),
+        ("GET", "/notifications/review-day"),
+        ("PUT", "/notifications/review-day"),
     ] {
         let (status, answer) = token_call(&repo, method, uri, TOKEN_A).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");

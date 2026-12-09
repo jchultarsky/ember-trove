@@ -6,6 +6,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **The weekly review, slice 3: the weekly nudge** (#460, D6; migration
+  080). From your review day (Friday unless you choose another on the
+  Review page) to the end of the week, the bell says "Your weekly
+  review" and leads to `/review`. "Reviewed" there takes it off the list
+  for that week. `GET`/`PUT /api/notifications/review-day`.
+
 ## [3.69.0] - 2026-12-09
 
 ### Added

@@ -22,6 +22,8 @@ test.beforeEach(async ({ request }) => {
 });
 test.afterEach(async ({ request }) => {
   await wipe(request);
+  // The review day back to its default (#460, slice 3).
+  await request.put('/api/notifications/review-day', { data: { weekday: 5 } });
 });
 
 async function waitingOn(request: APIRequestContext, project: string, title: string, person: string, since: string) {
@@ -157,5 +159,37 @@ test('a call not debriefed is listed until it is debriefed or marked', async ({ 
   await expect(row(`skip ${stamp}`)).toHaveCount(0);
   const ev = await (await request.get(`/api/events/${made[`talked ${stamp}`]}`)).json();
   expect([ev.debriefed, ev.no_debrief_needed]).toEqual([true, false]);
+});
+
+test('the bell asks for the review on the chosen day until Reviewed', async ({ page, request }) => {
+  // The browser's own weekday, 1 (Monday) to 7 (Sunday).
+  await page.goto('/review');
+  await expect(page.locator('main')).toBeVisible();
+  const weekday = await page.evaluate(() => ((new Date().getDay() + 6) % 7) + 1);
+  const day = page.getByTestId('review-day');
+  await expect(day).toBeVisible();
+  await day.selectOption(String(weekday));
+  await expect
+    .poll(async () => (await (await request.get('/api/notifications/review-day')).json()).weekday)
+    .toBe(weekday);
+
+  const reviewItem = async () =>
+    ((await (await request.get(`/api/notifications?today=${localISO(0)}`)).json()).items as {
+      kind: string;
+    }[]).filter((n) => n.kind === 'weekly_review');
+  // "Reviewed" lasts the week in this shared database: a retry may find
+  // it done already, and then nothing is offered.
+  if ((await reviewItem()).length === 0) {
+    await expect(page.getByTestId('review-done')).toHaveCount(0);
+    return;
+  }
+  await page.getByTestId('notification-bell').click();
+  const panel = page.getByTestId('notification-panel');
+  await expect(panel.getByTestId('notification').filter({ hasText: 'Your weekly review' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByTestId('review-done').click();
+  await expect(page.getByTestId('review-done')).toHaveCount(0);
+  expect(await reviewItem()).toEqual([]);
 });
 
