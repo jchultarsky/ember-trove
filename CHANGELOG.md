@@ -6,6 +6,26 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.65.0] - 2026-12-09
+
+### Added
+
+- **A prep sheet for a Project** (#449, readiness slice 3): one page to
+  read before a call, at `/nodes/{id}/prep`. It opens from a button in a
+  Project's header or the palette's "Prep sheet". On it:
+  - the Brief;
+  - whose move: open tasks (we owe, overdue first) and waiting tasks
+    (they owe, with when each last changed);
+  - the next events and milestones;
+  - who is involved, with roles, and for your own people their companies
+    and titles;
+  - what changed since the last event on the Project (or in the last 30
+    days).
+  It is read-only, each part loads and fails on its own, and it prints
+  without the app around it. No new route or migration: it is built from
+  the reads the Project page already makes, each with its own rights, so
+  someone a project is shared with sees names and roles only.
+
 ## [3.64.2] - 2026-12-09
 
 ### Documentation

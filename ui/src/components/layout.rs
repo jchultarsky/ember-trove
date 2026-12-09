@@ -57,6 +57,18 @@ fn NodeViewRoute() -> impl IntoView {
 }
 
 #[component]
+fn PrepSheetRoute() -> impl IntoView {
+    let params = use_params_map();
+    move || {
+        let id = params.with(|p| p.get("id").and_then(|s| s.parse::<NodeId>().ok()));
+        match id {
+            Some(id) => view! { <crate::components::prep_sheet::PrepSheet id=id /> }.into_any(),
+            None => view! { <p class="p-6 text-red-500">"Invalid node ID"</p> }.into_any(),
+        }
+    }
+}
+
+#[component]
 fn NodeEditRoute() -> impl IntoView {
     let params = use_params_map();
     move || {
@@ -417,10 +429,10 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
     view! {
         <AuthGate auth_state=auth_state>
             <crate::components::update_banner::UpdateBanner />
-            <div class="flex flex-col md:flex-row h-screen overflow-hidden bg-stone-50 dark:bg-stone-950">
+            <div id="app-frame" class="flex flex-col md:flex-row h-screen overflow-hidden bg-stone-50 dark:bg-stone-950">
 
                 // ── Mobile top bar ──────────────────────────────────────────────────────
-                <header class="md:hidden flex-shrink-0 flex items-center justify-between
+                <header class="app-chrome md:hidden flex-shrink-0 flex items-center justify-between
                                px-4 py-3 border-b border-stone-200 dark:border-stone-800
                                bg-stone-50 dark:bg-stone-950 z-10">
                     <div class="flex items-center gap-2">
@@ -470,7 +482,7 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                 // ── Sidebar ────────────────────────────────────────────────────────────
                 <aside
                     class=move || {
-                        let base = "flex flex-col border-r border-stone-200 dark:border-stone-800 \
+                        let base = "app-chrome flex flex-col border-r border-stone-200 dark:border-stone-800 \
                                     bg-stone-50 dark:bg-stone-950 transition-all duration-200";
                         let mobile = if mobile_open.get() {
                             "fixed inset-y-0 left-0 z-40 w-72 translate-x-0"
@@ -536,6 +548,7 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                         <Route path=path!("/nodes/new") view=|| view! { <NodeEditor node=None /> } />
                         <Route path=path!("/nodes/:id")      view=NodeViewRoute />
                         <Route path=path!("/nodes/:id/edit") view=NodeEditRoute />
+                        <Route path=path!("/nodes/:id/prep") view=PrepSheetRoute />
                         <Route path=path!("/tags")           view=TagManager />
                         <Route path=path!("/notes")          view=NotesView />
                         <Route path=path!("/people")         view=crate::components::people_view::PeopleView />
