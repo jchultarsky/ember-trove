@@ -664,7 +664,7 @@ of its scopes; every other route answers 403.
 | `people:write` | `POST /api/people`, `POST /api/nodes/{id}/people`: add a person, put one on a node you own. No edit or delete of a person or a membership |
 | `events:read` | `GET /api/events?from=&to=`, `GET /api/events/{id}`, `GET /api/nodes/{id}/events` |
 | `events:write` | `POST /api/events`, `PUT /api/events/{id}/people/{person_id}`. No change or delete |
-| `people:read` | `GET /api/people/directory`, `POST /api/people/directory/search {q}`, `GET /api/people/directory/{id}`: each person's name, company line, position and email addresses, to match a name or an address. Never phones, postal addresses, birthdays or notes; the search never matches a phone. `/api/people` itself stays closed |
+| `people:read` | `GET /api/people/directory`, `POST /api/people/directory/search {q}`, `GET /api/people/directory/{id}`: each person's name, company line, position and email addresses, to match a name or an address. Never phones, postal addresses, birthdays or notes; the search never matches a phone. `/api/people` itself stays closed, and its 403 names these three routes |
 
 **Recording a call** (#453): a call is an event on its Project. With
 `events:write`, `POST /api/events` with `{"node_id": <project>, "title":
