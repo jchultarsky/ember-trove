@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.64.2] - 2026-12-09
+
 ### Documentation
 
 - README: the quiet review's two endpoints, parking with a handover, and
