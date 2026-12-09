@@ -15,7 +15,8 @@
 //! advisory lock, which the trigger takes when the kept person is
 //! written); their `node_people` rows; their links to companies
 //! (`person_companies`, S10b: never a company's row); the events they
-//! are named on (`event_people`, S11a: never an event's row); and their
+//! are named on (`event_people`, S11a: never an event's row), the
+//! Waiting tasks they are the party of (`task_waiting`, #455); and their
 //! `node_mentions` rows.
 //! Nothing here locks a node: the rows that hang on nodes are moved by
 //! changing `person_id` alone.
@@ -482,6 +483,16 @@ async fn merge_once(
     .bind(owner)
     .execute(&mut *tx)
     .await?;
+    // The Waiting tasks they are the party of (#455), held the same way,
+    // and no part of the plan either. No task's row is read or locked.
+    sqlx::query(
+        "SELECT 1 FROM task_waiting WHERE person_id = ANY($1) AND owner_id = $2 \
+         ORDER BY task_id FOR UPDATE",
+    )
+    .bind([kept.0, gone.0])
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
     let (planned, links) = read.planned();
     // What was confirmed must be what is true now, under the locks.
     if read.token() != confirm {
@@ -551,6 +562,14 @@ async fn merge_once(
     .bind(owner)
     .execute(&mut *tx)
     .await?;
+    // A Waiting task's party is the kept person now (#455): one per task,
+    // so nothing joins.
+    sqlx::query("UPDATE task_waiting SET person_id = $1 WHERE person_id = $2 AND owner_id = $3")
+        .bind(kept.0)
+        .bind(gone.0)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
     // Mention rows the same way. Where the kept person is mentioned in
     // the same text already, the other's row is left for the cascade.
     // A body's rows first, a task title's and a Brief's (all held

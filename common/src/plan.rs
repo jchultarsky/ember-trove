@@ -330,6 +330,7 @@ mod tests {
             },
             blocked_by: 0,
             mentions: vec![],
+            waiting: None,
         }
     }
 

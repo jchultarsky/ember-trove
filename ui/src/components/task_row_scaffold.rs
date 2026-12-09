@@ -382,6 +382,25 @@ pub fn state_badge_view(status: &TaskStatus) -> Option<AnyView> {
     )
 }
 
+/// Who a Waiting task waits on and for how long (#455): "on Ada · 12
+/// days", beside the Waiting badge. In the Waiting tone, never warm: it is
+/// information. The name is text; the API sends it only to a reader it
+/// may be told to (`common::task_waiting`).
+pub fn waiting_badge_view(waiting: &common::task_waiting::Waiting, today: Date) -> AnyView {
+    let age = common::task_waiting::age_words(waiting.since, today);
+    let words = match &waiting.on {
+        Some(p) => format!("on {} · {age}", p.name().unwrap_or("someone")),
+        None => age,
+    };
+    view! {
+        <span class=format!("flex-shrink-0 px-1.5 rounded {WAITING_TONE}")
+            data-testid="task-waiting">
+            {words}
+        </span>
+    }
+    .into_any()
+}
+
 /// "Blocked" on a row whose task still waits for another (S5d): by how
 /// many is in its tooltip and its accessible text. Neutral like Cancelled:
 /// it is information, never urgency, and nothing about the task changes
@@ -570,6 +589,11 @@ pub fn TaskEditor(
             // What the task waits for (S5d). Not part of the draft: a
             // change there applies at once.
             <TaskDependenciesSection task_id=task_id node_id=node_id blocked_by=blocked_by />
+            // Who it waits on (#455), for a task saved as Waiting. Applies
+            // at once, like the dependencies.
+            {draft.is_waiting().then(|| view! {
+                <crate::components::task_waiting::TaskWaitingSection task_id=task_id />
+            })}
         </div>
     }
 }

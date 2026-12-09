@@ -67,6 +67,7 @@ pub struct AppState {
     /// Tasks that wait for other tasks (S5d). Keyed by task; routes check
     /// the rights on each task's node.
     pub task_dependencies: Arc<dyn crate::repo::task_dependency::TaskDependencyRepo>,
+    pub task_waiting: Arc<dyn crate::repo::task_waiting::TaskWaitingRepo>,
     pub search: Arc<dyn SearchRepo>,
     pub graph: Arc<dyn GraphRepo>,
     pub backup: Arc<dyn BackupRepo>,

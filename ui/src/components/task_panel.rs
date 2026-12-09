@@ -15,7 +15,7 @@ use crate::components::task_row::{EditSession, EditingTaskId, TaskEditorHeights}
 use crate::components::task_row_scaffold::{
     CopyTaskButton, MyDayButton, TITLE_CLASS, TaskCheckbox, TaskEditor, TaskRowBody,
     action_btn_class, blocked_badge_view, completed_badge_view, due_badge_view, priority_dot_view,
-    state_badge_view,
+    state_badge_view, waiting_badge_view,
 };
 use crate::components::toast::{ToastLevel, ToastState, push_toast};
 use common::ontology::Capability;
@@ -287,6 +287,8 @@ fn TaskRow(
     let blocked_by = RwSignal::new(task.blocked_by);
     // Who the title names, for this reader (#426).
     let names = RwSignal::new(task.mentions);
+    // Who it waits on and since when, for this reader (#455).
+    let waiting = StoredValue::new(task.waiting);
     let task = task.task;
     let task_id = task.id;
     let node_id = task.node_id;
@@ -411,6 +413,10 @@ fn TaskRow(
                         // Waiting or Cancelled, said in words. Reads the
                         // live status: it was read once at setup (S5a).
                         {move || state_badge_view(&status_sig.get())}
+                        // Who it waits on, while it still waits (#455).
+                        {move || (status_sig.get() == common::task::TaskStatus::Waiting)
+                            .then(|| waiting.with_value(|w| w.as_ref().map(|w| waiting_badge_view(w, today))))
+                            .flatten()}
                         // Still waits for another task (S5d). Not on a
                         // finished one.
                         {move || {

@@ -567,7 +567,7 @@ fn KanbanZoneRow(
             } else {
                 view! {
                     <div class="divide-y divide-stone-100 dark:divide-stone-800">
-                        {tasks.into_iter().map(|MyDayTask { task, node_title, project_state, blocked_by, mentions }| {
+                        {tasks.into_iter().map(|MyDayTask { task, node_title, project_state, blocked_by, mentions, waiting }| {
                             view! {
                                 <KanbanTaskRow
                                     task=task
@@ -578,6 +578,7 @@ fn KanbanZoneRow(
                                     zone=zone
                                     refresh=refresh
                                     mentions=mentions
+                                    waiting=waiting
                                 />
                             }
                         }).collect_view()}

@@ -223,6 +223,11 @@ pub struct MyDayTask {
     /// [`Task`]. Empty from an answer of a release before it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<crate::mention::MentionName>,
+    /// Who a Waiting task waits on and since when, as this reader is
+    /// told (#455; `repo::task_waiting::for_tasks`). Per reader, so never
+    /// on [`Task`]. `None` when the task is not Waiting or has no day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<crate::task_waiting::Waiting>,
 }
 
 /// A task in its node's list, for one reader (S5d): the task, and how
@@ -241,6 +246,9 @@ pub struct ListedTask {
     /// See [`MyDayTask::mentions`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<crate::mention::MentionName>,
+    /// See [`MyDayTask::waiting`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<crate::task_waiting::Waiting>,
 }
 
 impl std::ops::Deref for ListedTask {
@@ -468,6 +476,35 @@ pub struct UpdateTaskRequest {
     )]
     #[garde(custom(a_move_not_a_detach))]
     pub node_id: Option<Option<NodeId>>,
+    /// The caller's own today (#455): the day a task that becomes
+    /// Waiting is stamped with. Absent (an older tab), the server's. Read
+    /// leniently: a tab from before S5b sent a `today` of its own, and
+    /// whatever it holds must not refuse the save.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_day"
+    )]
+    #[garde(skip)]
+    pub today: Option<Date>,
+}
+
+/// A day if the value is one, else none: for fields an older client may
+/// fill with something else.
+fn lenient_day<'de, D>(d: D) -> Result<Option<Date>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Lenient {
+        Day(Date),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Option::<Lenient>::deserialize(d)? {
+        Some(Lenient::Day(day)) => Some(day),
+        _ => None,
+    })
 }
 
 /// A done-toggle expressed as PATCHes: the change, and the one that undoes it.
@@ -898,6 +935,7 @@ mod tests {
             project_state: project,
             blocked_by: 0,
             mentions: vec![],
+            waiting: None,
         };
         for project in projects() {
             let t = on(project);
@@ -1160,7 +1198,10 @@ mod tests {
             assert_eq!(update.status, Some(TaskStatus::Done));
             let written = serde_json::to_value(&update).expect("json");
             assert!(written.get("recurrence").is_none(), "{written}");
-            assert!(written.get("today").is_none(), "{written}");
+            // Since #455 `today` is a field again: kept where it is a day
+            // (the stamp of a task that becomes Waiting), dropped otherwise.
+            let kept = (today != "x").then(|| serde_json::json!(today));
+            assert_eq!(written.get("today").cloned(), kept, "{written}");
         }
         // Clearing the rule, as an older editor's save does, is as harmless.
         let cleared: UpdateTaskRequest =
@@ -1293,6 +1334,7 @@ mod tests {
             task: task.clone(),
             blocked_by: 2,
             mentions: vec![],
+            waiting: None,
         })
         .expect("serializes");
         let mut expected = plain.clone();

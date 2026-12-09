@@ -267,6 +267,14 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   never adds an entry; a control whose state failed to load offers a
   retry (`FocusRetry`). The age and its tooltip use the reader's own
   calendar (`local_date`, `local_today`), never UTC.
+- **Who a task waits on** (#455): `TaskWaitingSection`
+  (`task_waiting.rs`), in `TaskEditor` for a task saved as Waiting
+  (`TaskEditDraft::is_waiting`). It applies at once (the dependencies'
+  precedent) and bumps `TaskRefresh` on unmount if it changed
+  something. Its chooser holds the reader's own People and Companies
+  only; a party set by someone else is shown "(not yours)" and can only
+  be replaced. Rows show `waiting_badge_view` beside the Waiting badge.
+  `api::update_task` adds the reader's `today` to any change of state.
 - **Task dependencies live in the shared `TaskEditor`** (S5d, #338):
   `TaskDependenciesSection` (`task_dependencies.rs`) is its third child,
   so My Day and the node page both have it. What it changes **applies at

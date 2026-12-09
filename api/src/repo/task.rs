@@ -342,6 +342,7 @@ fn my_day_row_to_task(r: MyDayRow) -> Result<MyDayTask, EmberTroveError> {
         project_state,
         blocked_by: super::task_dependency::as_count(r.blocked_by),
         mentions: vec![],
+        waiting: None,
     })
 }
 
@@ -499,6 +500,7 @@ impl TaskRepo for PgTaskRepo {
                     blocked_by: super::task_dependency::as_count(r.blocked_by),
                     mentions: vec![],
                     task: r.task.into_task()?,
+                    waiting: None,
                 })
             })
             .collect()
@@ -529,16 +531,21 @@ impl TaskRepo for PgTaskRepo {
         // carries one (#426): what the save adds is told from it. A save
         // without a title leaves the rows alone, as one without a body
         // does for a node.
-        let before = match &req.title {
-            Some(_) => sqlx::query_scalar::<_, String>(
-                "SELECT title FROM node_tasks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
-            )
-            .bind(id.0)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(failed)?,
-            None => None,
-        };
+        // And its status as it was (#455): a task that becomes Waiting is
+        // stamped with a day, and one that leaves Waiting loses its row.
+        // The row is locked here, before the UPDATE would lock it anyway.
+        let held: Option<(String, String)> = sqlx::query_as(
+            "SELECT title, status::text FROM node_tasks \
+             WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(id.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?;
+        let was_waiting = held
+            .as_ref()
+            .is_some_and(|(_, s)| s == TaskStatus::Waiting.as_str());
+        let before = req.title.as_ref().and(held.map(|(title, _)| title));
         let status_s = req.status.as_ref().map(|s| s.as_str().to_string());
         let priority_s = req.priority.as_ref().map(|p| p.as_str().to_string());
         // A move, or nothing. A request to take the task off its node
@@ -577,6 +584,14 @@ impl TaskRepo for PgTaskRepo {
         .ok_or_else(|| EmberTroveError::NotFound(format!("task {id} not found")))?;
 
         let task = row.into_task()?;
+        super::task_waiting::follow_status_on(
+            &mut tx,
+            task.id,
+            was_waiting,
+            task.status == TaskStatus::Waiting,
+            req.today,
+        )
+        .await?;
         if let Some(before) = before {
             let mentioned = common::mention::mentioned_ids(&task.title);
             let added = common::mention::added_mentions(&before, &task.title);

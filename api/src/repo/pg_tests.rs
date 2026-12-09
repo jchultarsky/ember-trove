@@ -24799,3 +24799,380 @@ async fn notification_marks_are_their_owners_and_old_ones_are_pruned(pool: PgPoo
     assert_eq!(left, vec![b]);
     assert_eq!(repo.marks("bob", &both).await.unwrap().len(), 1);
 }
+
+/// #455: who a Waiting task waits on, and since when.
+mod task_waiting_tests {
+    use super::*;
+    use crate::repo::company::{CompanyRepo, PgCompanyRepo};
+    use crate::repo::person::{PersonRepo, PgPersonRepo};
+    use crate::repo::task_waiting::{PgTaskWaitingRepo, TaskWaitingRepo};
+    use common::company::CompanyInput;
+    use common::id::{CompanyId, NodeId, PersonId, TaskId};
+    use common::person::PersonInput;
+    use common::task::{TaskStatus, UpdateTaskRequest};
+    use common::task_waiting::{PartyRef, WaitingParty};
+    use uuid::Uuid;
+
+    #[allow(clippy::expect_used)]
+    fn day(d: u32) -> Date {
+        common::when::ymd(2026, 12, d).expect("a day")
+    }
+
+    async fn project(pool: &PgPool, owner: &str) -> NodeId {
+        let id = NodeId(insert_raw_node(pool, owner, "project", "P", "").await);
+        own(pool, id, owner).await;
+        id
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn person(pool: &PgPool, owner: &str, name: &str) -> PersonId {
+        PgPersonRepo::new(pool.clone())
+            .create(
+                owner,
+                &PersonInput {
+                    display_name: name.into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("person")
+            .id
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn company(pool: &PgPool, owner: &str, name: &str) -> CompanyId {
+        PgCompanyRepo::new(pool.clone())
+            .create(
+                owner,
+                &CompanyInput {
+                    name: name.into(),
+                    ..CompanyInput::default()
+                },
+            )
+            .await
+            .expect("company")
+            .id
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn task(pool: &PgPool, node: NodeId, owner: &str) -> TaskId {
+        PgTaskRepo::new(pool.clone())
+            .create(
+                node,
+                owner,
+                CreateTaskRequest {
+                    node_id: Some(node),
+                    ..task_req("t")
+                },
+            )
+            .await
+            .expect("task")
+            .id
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn status(pool: &PgPool, t: TaskId, s: TaskStatus, today: Option<Date>) {
+        PgTaskRepo::new(pool.clone())
+            .update(
+                t,
+                "x",
+                UpdateTaskRequest {
+                    status: Some(s),
+                    today,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("status");
+    }
+
+    #[allow(clippy::unwrap_used, clippy::type_complexity)]
+    async fn row(
+        pool: &PgPool,
+        t: TaskId,
+    ) -> Option<(Date, Option<String>, Option<Uuid>, Option<Uuid>)> {
+        sqlx::query_as(
+            "SELECT since, owner_id, person_id, company_id FROM task_waiting WHERE task_id = $1",
+        )
+        .bind(t.0)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+    }
+
+    /// The day is stamped, with the caller's today, when a task becomes
+    /// Waiting; a repeat of Waiting keeps it; leaving Waiting drops the
+    /// row; coming back stamps afresh with no party.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn the_day_follows_the_status(pool: PgPool) {
+        let repo = PgTaskWaitingRepo::new(pool.clone());
+        let p = project(&pool, "ann").await;
+        let t = task(&pool, p, "ann").await;
+        let ada = person(&pool, "ann", "Ada").await;
+        assert_eq!(row(&pool, t).await, None);
+
+        status(&pool, t, TaskStatus::Waiting, Some(day(3))).await;
+        assert_eq!(row(&pool, t).await.map(|r| r.0), Some(day(3)));
+        // Read with nobody named: a day and no party (a NULL owner once
+        // made the read a 500).
+        let read = repo.for_tasks(&[t], "ann").await.unwrap();
+        assert_eq!(read[&t].since, day(3));
+        assert_eq!(read[&t].on, None);
+        repo.set(t, Some(PartyRef::Person(ada)), day(1), "ann")
+            .await
+            .unwrap();
+        status(&pool, t, TaskStatus::Waiting, Some(day(5))).await;
+        let kept = row(&pool, t).await.unwrap();
+        assert_eq!(
+            (kept.0, kept.2),
+            (day(1), Some(ada.0)),
+            "a repeat changes nothing"
+        );
+
+        status(&pool, t, TaskStatus::Open, Some(day(6))).await;
+        assert_eq!(row(&pool, t).await, None);
+        status(&pool, t, TaskStatus::Waiting, Some(day(7))).await;
+        assert_eq!(row(&pool, t).await, Some((day(7), None, None, None)));
+        // An older tab sends no day: the server's.
+        status(&pool, t, TaskStatus::Done, None).await;
+        status(&pool, t, TaskStatus::Waiting, None).await;
+        assert!(row(&pool, t).await.is_some());
+    }
+
+    /// SECURITY: a party is the setter's own, found by id AND setter in
+    /// the statement that writes; another account's reads as missing and
+    /// writes nothing. The database's keys hold it for any other writer.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn only_ones_own_party_is_set(pool: PgPool) {
+        let repo = PgTaskWaitingRepo::new(pool.clone());
+        let p = project(&pool, "ann").await;
+        grant(&pool, p, "bob", "editor").await;
+        let t = task(&pool, p, "ann").await;
+        status(&pool, t, TaskStatus::Waiting, Some(day(3))).await;
+        let anns = person(&pool, "ann", "Ada").await;
+        let bobs = company(&pool, "bob", "Acme").await;
+
+        let err = repo
+            .set(t, Some(PartyRef::Person(anns)), day(2), "bob")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, EmberTroveError::NotFound(_)), "{err:?}");
+        assert_eq!(row(&pool, t).await.unwrap().1, None, "nothing written");
+        repo.set(t, Some(PartyRef::Company(bobs)), day(2), "bob")
+            .await
+            .unwrap();
+        assert_eq!(
+            row(&pool, t).await,
+            Some((day(2), Some("bob".into()), None, Some(bobs.0)))
+        );
+        repo.set(t, None, day(1), "bob").await.unwrap();
+        assert_eq!(row(&pool, t).await, Some((day(1), None, None, None)));
+
+        // A raw write of ann's person under bob's name breaks the key.
+        let raw = sqlx::query(
+            "UPDATE task_waiting SET owner_id = 'bob', person_id = $2 WHERE task_id = $1",
+        )
+        .bind(t.0)
+        .bind(anns.0)
+        .execute(&pool)
+        .await;
+        assert!(raw.is_err());
+    }
+
+    /// SECURITY: a party is named to its owner, with its id; to another
+    /// reader only while the party's owner can still open the node, and
+    /// never with the id; otherwise "someone". Only Waiting live tasks.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_party_is_named_by_the_mentions_rule(pool: PgPool) {
+        let repo = PgTaskWaitingRepo::new(pool.clone());
+        let p = project(&pool, "ann").await;
+        grant(&pool, p, "bob", "editor").await;
+        grant(&pool, p, "cy", "viewer").await;
+        let t = task(&pool, p, "ann").await;
+        status(&pool, t, TaskStatus::Waiting, Some(day(3))).await;
+        let acme = company(&pool, "bob", "Acme").await;
+        repo.set(t, Some(PartyRef::Company(acme)), day(2), "bob")
+            .await
+            .unwrap();
+
+        let told = |reader: &'static str| {
+            let repo = &repo;
+            async move {
+                repo.for_tasks(&[t], reader)
+                    .await
+                    .unwrap()
+                    .remove(&t)
+                    .and_then(|w| w.on)
+            }
+        };
+        assert_eq!(
+            told("bob").await,
+            Some(WaitingParty::Company {
+                id: Some(acme),
+                name: "Acme".into()
+            })
+        );
+        assert_eq!(
+            told("ann").await,
+            Some(WaitingParty::Company {
+                id: None,
+                name: "Acme".into()
+            })
+        );
+        assert_eq!(
+            told("cy").await,
+            Some(WaitingParty::Company {
+                id: None,
+                name: "Acme".into()
+            })
+        );
+        // Bob loses the share: his company is no longer named to others.
+        sqlx::query("DELETE FROM permissions WHERE node_id = $1 AND subject_id = 'bob'")
+            .bind(p.0)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(told("ann").await, Some(WaitingParty::Someone));
+        assert_eq!(told("cy").await, Some(WaitingParty::Someone));
+        assert_eq!(
+            told("bob").await,
+            Some(WaitingParty::Company {
+                id: Some(acme),
+                name: "Acme".into()
+            })
+        );
+        assert_eq!(repo.for_tasks(&[t], "ann").await.unwrap()[&t].since, day(2));
+
+        // Not Waiting, or in the trash: nothing.
+        sqlx::query("UPDATE node_tasks SET deleted_at = now() WHERE id = $1")
+            .bind(t.0)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(repo.for_tasks(&[t], "ann").await.unwrap().is_empty());
+    }
+
+    /// A merge of two people (S8c): the Waiting tasks the one who goes
+    /// is the party of wait on the kept person, with their day.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_merge_moves_a_tasks_party_to_the_kept_person(pool: PgPool) {
+        let repo = PgTaskWaitingRepo::new(pool.clone());
+        let people = PgPersonRepo::new(pool.clone());
+        let p = project(&pool, "ann").await;
+        let t = task(&pool, p, "ann").await;
+        status(&pool, t, TaskStatus::Waiting, Some(day(3))).await;
+        let ada = person(&pool, "ann", "Ada").await;
+        let abe = person(&pool, "ann", "Abe").await;
+        repo.set(t, Some(PartyRef::Person(abe)), day(2), "ann")
+            .await
+            .unwrap();
+        let plan = people.merge_plan("ann", ada, abe).await.unwrap();
+        people.merge("ann", ada, abe, &plan.token).await.unwrap();
+        assert_eq!(
+            row(&pool, t).await,
+            Some((day(2), Some("ann".into()), Some(ada.0), None))
+        );
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn snapshot(pool: &PgPool) -> common::backup::BackupData {
+        let mut tx = crate::backup::begin_snapshot(pool).await.expect("begin");
+        let data = crate::backup::read_snapshot(&mut tx).await.expect("read");
+        drop(tx);
+        serde_json::from_str(&serde_json::to_string(&data).expect("write")).expect("read back")
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn restore(pool: &PgPool, data: &common::backup::BackupData) {
+        let mut tx = pool.begin().await.expect("begin");
+        crate::backup::restore_into(&mut tx, data)
+            .await
+            .expect("restore");
+        tx.commit().await.expect("commit");
+    }
+
+    /// Backup format 26: a Waiting task's day and party come back as they
+    /// were; an edited archive can't put one account's person under
+    /// another's name; an older archive keeps the live rows.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_tasks_waiting_on_comes_back_from_a_backup(pool: PgPool) {
+        let repo = PgTaskWaitingRepo::new(pool.clone());
+        let p = project(&pool, "ann").await;
+        let t = task(&pool, p, "ann").await;
+        status(&pool, t, TaskStatus::Waiting, Some(day(3))).await;
+        let ada = person(&pool, "ann", "Ada").await;
+        repo.set(t, Some(PartyRef::Person(ada)), day(2), "ann")
+            .await
+            .unwrap();
+        let archive = snapshot(&pool).await;
+        assert_eq!(archive.task_waiting.as_ref().map(Vec::len), Some(1));
+
+        repo.set(t, None, day(1), "ann").await.unwrap();
+        restore(&pool, &archive).await;
+        let back = (day(2), Some("ann".to_string()), Some(ada.0), None);
+        assert_eq!(row(&pool, t).await, Some(back.clone()));
+
+        // SECURITY: Ada under another account's name: the day only.
+        let mut edited = archive.clone();
+        for r in edited.task_waiting.as_mut().unwrap() {
+            r.owner_id = Some("bob".into());
+        }
+        restore(&pool, &edited).await;
+        assert_eq!(row(&pool, t).await, Some((day(2), None, None, None)));
+
+        // An archive from before format 26: the live row stays.
+        restore(&pool, &archive).await;
+        let mut older = archive.clone();
+        older.task_waiting = None;
+        restore(&pool, &older).await;
+        assert_eq!(row(&pool, t).await, Some(back));
+    }
+
+    /// Migration 078 on the schema before it: a task already Waiting is
+    /// given no day (none is made up, the completed_at rule), and stays
+    /// Waiting.
+    #[sqlx::test(migrations = false)]
+    async fn migration_078_makes_up_no_day(pool: PgPool) {
+        super::apply_migrations(&pool, |v| v < 78).await;
+        let node = insert_raw_node(&pool, "ann", "project", "P", "").await;
+        sqlx::query(
+            "INSERT INTO node_tasks (node_id, owner_id, title, status) \
+             VALUES ($1, 'ann', 'old', 'waiting')",
+        )
+        .bind(node)
+        .execute(&pool)
+        .await
+        .unwrap();
+        super::apply_migrations(&pool, |v| v == 78).await;
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM task_waiting")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0);
+        let waiting: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM node_tasks WHERE status = 'waiting'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(waiting, 1);
+        super::apply_migrations(&pool, |v| v > 78).await;
+    }
+
+    /// A party deleted is cleared with its owner; the day stays.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_deleted_party_is_cleared_and_the_day_kept(pool: PgPool) {
+        let repo = PgTaskWaitingRepo::new(pool.clone());
+        let p = project(&pool, "ann").await;
+        let t = task(&pool, p, "ann").await;
+        status(&pool, t, TaskStatus::Waiting, Some(day(3))).await;
+        let ada = person(&pool, "ann", "Ada").await;
+        repo.set(t, Some(PartyRef::Person(ada)), day(2), "ann")
+            .await
+            .unwrap();
+        PgPersonRepo::new(pool.clone())
+            .delete("ann", ada)
+            .await
+            .unwrap();
+        assert_eq!(row(&pool, t).await, Some((day(2), None, None, None)));
+    }
+}

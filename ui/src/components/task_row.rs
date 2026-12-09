@@ -47,6 +47,7 @@ use crate::components::task_common::status_done;
 use crate::components::task_row_scaffold::{
     CopyTaskButton, TITLE_CLASS, TaskCheckbox, TaskEditor, TaskRowBody, blocked_badge_view,
     due_badge_view, priority_dot_view, quiet_project_badge_view, state_badge_view,
+    waiting_badge_view,
 };
 use crate::components::toast::ToastState;
 
@@ -270,7 +271,11 @@ pub fn KanbanTaskRow(
     /// Who the title names, for this reader (#426).
     #[prop(optional)]
     mentions: Vec<common::mention::MentionName>,
+    /// Who a Waiting task waits on and since when, for this reader (#455).
+    #[prop(optional_no_strip)]
+    waiting: Option<common::task_waiting::Waiting>,
 ) -> impl IntoView {
+    let waiting = StoredValue::new(waiting);
     let names = RwSignal::new(mentions);
     // The row's own count, kept current by the editor's dependencies
     // section; the list's next load brings the server's.
@@ -570,6 +575,10 @@ pub fn KanbanTaskRow(
                         })}
                         // Waiting or Cancelled, said in words (S5a).
                         {move || state_badge_view(&status_sig.get())}
+                        // Who it waits on, while it still waits (#455).
+                        {move || (status_sig.get() == common::task::TaskStatus::Waiting)
+                            .then(|| waiting.with_value(|w| w.as_ref().map(|w| waiting_badge_view(w, today))))
+                            .flatten()}
                         // Still waits for another task (S5d). Not on a
                         // finished one.
                         {move || {
