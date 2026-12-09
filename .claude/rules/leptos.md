@@ -690,6 +690,15 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     name is text. It opens on double-click, Enter or a tap, as a node
     does.
   - The tag filter and the orphans lens hide the new kinds.
+- **The Agenda on My Day** (#453; `agenda.rs`, rules in
+  `common::agenda`) is the calendar's events read over `window(today)`
+  (today plus two working days, the reader's own `local_today`). What it
+  lists and in what order is `agenda`; Prep is `offers_prep`, from the
+  event's `node_kind` as the server answered it. No skeleton and no
+  empty state: loading and nothing are both no strip; a failed read is
+  a `LoadError`. My Day's Enter key leaves a focused link to the
+  browser (`active_element_is_link`): Enter on an Agenda link opened the
+  highlighted task.
 - **The prep sheet is a view over reads that exist** (#449;
   `prep_sheet.rs`, rules in `common::prep`): the node, its Brief, tasks,
   events (`NodeEvents`), People, the reader's own company links, notes

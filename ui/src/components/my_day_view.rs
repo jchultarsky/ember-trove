@@ -189,6 +189,10 @@ pub fn MyDayView() -> impl IntoView {
                 scroll_focused_into_view(id);
             }
             "Enter" => {
+                // A focused link (the Agenda's) is the browser's to follow.
+                if crate::keyboard::active_element_is_link() {
+                    return;
+                }
                 let Some(idx) = cur_idx else {
                     return;
                 };
@@ -354,6 +358,11 @@ pub fn MyDayView() -> impl IntoView {
 
             // ── Two-zone scroll surface ─────────────────────────────────
             <div class="flex-1 overflow-auto p-4 md:p-6 space-y-6">
+
+                // The Agenda (#453): today's and the next two working
+                // days' events, each one click from its prep sheet. Not
+                // there while loading or when there is nothing.
+                <crate::components::agenda::AgendaStrip />
 
                 // Top zone: focus_date == today
                 <Transition fallback=move || view! {
