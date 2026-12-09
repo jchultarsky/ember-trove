@@ -14208,6 +14208,36 @@ async fn no_token_reaches_the_recent_list() {
     }
 }
 
+/// #451: a token that asks for people by a closed route is told where
+/// the directory is, and still refused. Other refusals say nothing of it.
+#[tokio::test]
+async fn a_token_refused_a_read_of_people_is_pointed_to_the_directory() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    let every: Vec<Scope> = Scope::ALL.to_vec();
+    repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, &every);
+    let node = az_node(AZ_VIEW_NODE).0;
+    let person = Uuid::new_v4();
+    for (method, uri) in [
+        ("GET", "/people".to_string()),
+        ("GET", format!("/people/{person}")),
+        ("POST", "/people/search".to_string()),
+        ("POST", "/people/lookup".to_string()),
+        ("GET", format!("/nodes/{node}/people")),
+    ] {
+        let (status, answer) = token_call(&repo, method, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {answer}");
+        assert!(answer.contains("no token may call it"), "{answer}");
+        assert!(
+            answer.contains("GET /api/people/directory"),
+            "{method} {uri}: {answer}"
+        );
+    }
+    let (status, answer) = token_call(&repo, "GET", "/recent", TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!answer.contains("directory"), "{answer}");
+}
+
 // ── The account's own vaults (#417, part B) ──────────────────────────────────
 
 fn vaults_app(who: common::auth::AuthClaims, repo: &StubVaultRepo) -> Router {

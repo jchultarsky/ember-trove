@@ -289,6 +289,34 @@ pub fn scope_for(method: &str, pattern: &str) -> Option<Scope> {
         .map(|(_, _, s)| *s)
 }
 
+/// What a token is told to call instead, when it asks for a person by a
+/// route no token may call (#451). `/people` and a person's routes give
+/// the whole card and stay closed; the directory is how a token finds a
+/// person, under `people:read`. A refusal that said only "no token may
+/// call it" read as "there is no way in".
+pub const PEOPLE_DIRECTORY_HINT: &str = "To find a person, people:read opens \
+     GET /api/people/directory, POST /api/people/directory/search {\"q\": ...} \
+     and GET /api/people/directory/{id}";
+
+/// [`PEOPLE_DIRECTORY_HINT`] for a read of people that no token may make:
+/// a `GET` of `/people`, of a person or of a node's people, or a `POST`
+/// that searches or looks up people. `path` is the path as asked (a
+/// route pattern works too). Never for a route a scope opens.
+#[must_use]
+pub fn instead(method: &str, path: &str) -> Option<&'static str> {
+    if scope_for(method, path).is_some() {
+        return None;
+    }
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let of_people = path == "/people"
+        || (path.starts_with("/people/") && !path.starts_with("/people/directory"))
+        || (path.starts_with("/nodes/") && path.ends_with("/people"));
+    let reads = method == "GET"
+        || (method == "POST" && (path.ends_with("/search") || path.ends_with("/lookup")));
+    (of_people && reads).then_some(PEOPLE_DIRECTORY_HINT)
+}
+
 /// The one route every token may call whatever its scopes: what the
 /// token itself is (`GET /api/tokens/current`). It answers the calling
 /// token's own record and nothing else, so an agent can see its expiry
@@ -572,6 +600,53 @@ pub fn normalize(req: &CreateToken) -> Result<NewToken, TokenError> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_refused_read_of_people_points_to_the_directory() {
+        for (method, path) in [
+            ("GET", "/api/people"),
+            ("GET", "/people/"),
+            ("GET", "/api/people/{id}"),
+            ("GET", "/api/people/{id}/companies"),
+            ("POST", "/api/people/search"),
+            ("POST", "/api/people/lookup"),
+            ("GET", "/api/nodes/{node_id}/people"),
+        ] {
+            assert_eq!(
+                instead(method, path),
+                Some(PEOPLE_DIRECTORY_HINT),
+                "{method} {path}"
+            );
+        }
+        for (method, path) in [
+            // A scope opens these: no hint.
+            ("GET", "/api/people/directory"),
+            ("POST", "/api/people/directory/search"),
+            (
+                "GET",
+                "/api/people/directory/6f1c0d3e-0000-4000-8000-000000000001",
+            ),
+            ("POST", "/api/people"),
+            ("POST", "/api/nodes/{node_id}/people"),
+            // Not a read, or not about people.
+            ("PUT", "/api/people/{id}"),
+            ("DELETE", "/api/people/{id}"),
+            ("GET", "/api/companies"),
+            ("GET", "/api/recent"),
+            ("GET", "/api/peoplex"),
+        ] {
+            assert_eq!(instead(method, path), None, "{method} {path}");
+        }
+        // Every route it names is one people:read opens.
+        for (method, path) in [
+            ("GET", "/people/directory"),
+            ("POST", "/people/directory/search"),
+            ("GET", "/people/directory/{id}"),
+        ] {
+            assert_eq!(scope_for(method, path), Some(Scope::PeopleRead));
+            assert!(PEOPLE_DIRECTORY_HINT.contains(&format!("{method} /api{path}")));
+        }
+    }
     use super::*;
     use crate::when::Duration;
 
