@@ -21,7 +21,8 @@ Ember Trove is a web-based personal knowledge management (PKM) application where
 - **Full-text + fuzzy search** — PostgreSQL `tsvector` full-text search and `pg_trgm` trigram similarity, covering nodes, notes, and tasks. Length-normalised ranking with visual relevance indicator. Save and restore search presets.
 - **Multi-tag filtering** — AND/OR tag filters across node list, search results, and graph view. Tags can be attached directly from the node list without opening the node.
 - **S3 attachments** — bulk drag-and-drop upload; inline preview for images and PDFs. Stored in SeaweedFS (local) or Lightsail Object Storage / AWS S3.
-- **Tasks & My Day** — per-node task lists with create / toggle / edit / delete. Daily planning view aggregates today's tasks across all nodes.
+- **Tasks & My Day** — per-node task lists with create / toggle / edit / delete. Daily planning view aggregates today's tasks across all nodes. A task's title is one line of Markdown: a `[link](https://…)`, also one pasted escaped (`\\[link\\](…)`), and a bare web address show as links that open in a new tab.
+- **Parking with a handover** — parking a project asks "what will you need to know when this wakes up?" and shows its Brief to update first. The dashboard says how many of your own active projects have gone 60 days with nothing touched, and offers a review: park each (with its note), keep it active for another 60 days, or park all shown after a confirmation.
 - **Focus** — put the few projects that hold your attention at the top of the dashboard, in your own order, each with its Brief, how long it has been there and an optional "why now" line. Private to you: nobody else sees what is in your Focus.
 - **Notes feed** — append-only timestamped notes per node, editable after creation, surfaced in a global newest-first feed. On a node page each note collapses to its first line (Markdown stripped, so it doubles as a title), with Collapse all / Expand all; collapse state is saved per account.
 - **History** — every node's page has one chronology of what happened about it: its notes, and between them each change of its status or state, a replaced Brief, what closing a project closed, and when it was published or archived. A note keeps the date it was written; an edited note says so.
@@ -510,6 +511,8 @@ details.
 | GET | `/api/calendar?year=YYYY&month=M` | The tasks due in that month on nodes the caller owns or was given, whoever wrote them (the events' rule) |
 | GET | `/api/dashboard/projects` | The caller's Projects with task counts (open, waiting, done, cancelled), project status, the current Brief and the top tasks still to do (open before waiting). Also `blocked_by` (the Project's own unmet dependencies) and `blocked_tasks` (its tasks still to do that wait for a task not done), both counted from what the caller can see. With `?today=YYYY-MM-DD` (the caller's own day), `next_milestone`: the project's earliest event labelled `milestone` on that day or later (`title`, `on_day`, `at_time`), else `null`; without it, always `null` |
 | GET | `/api/dashboard/activity?since=&limit=` | Recent activity on the caller's nodes (the dashboard recap) |
+| GET | `/api/dashboard/quiet` | The caller's **own** active, non-archived Projects with no touch (an edit, a note, a task, the Brief or an event, by anyone) for `after_days` (60), longest quiet first: `node_id`, `title`, `last_touch`, `brief_updated_at`. No admin bypass; not reachable with an API token |
+| PUT | `/api/dashboard/quiet/{node_id}/keep` | Keep one of the caller's own Projects active: it leaves the review for another 60 days. Answers the review. Someone else's or a missing project is the same **404** |
 
 ### Focus
 
