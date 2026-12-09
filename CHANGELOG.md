@@ -6,6 +6,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **The weekly review, slice 1** (#460; no migration, no new route). A
+  Review page in the sidebar, read once a week:
+  - **They owe, waiting longest:** Waiting tasks on someone for 7 days or
+    more, by person or company, the longest waiting first; younger ones
+    are one line.
+  - **We owe, overdue:** My Day's Overdue rule, in one list.
+  - **Next week:** milestones, events and tasks due over the next seven
+    days, with a Prep link per Project.
+  - **Quiet projects:** the quiet review, also still on the dashboard.
+
+  Each read fails on its own. Calls not debriefed and the weekly nudge
+  follow in later slices.
+
 ## [3.67.0] - 2026-12-09
 
 ### Added

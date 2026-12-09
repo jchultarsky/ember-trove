@@ -82,6 +82,7 @@ pub mod project_state;
 pub mod project_status;
 pub mod quiet;
 pub mod recent;
+pub mod review;
 pub mod save_watch;
 pub mod search;
 pub mod session_retry;

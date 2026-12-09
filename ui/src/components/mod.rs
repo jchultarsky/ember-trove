@@ -58,6 +58,7 @@ pub mod project_state;
 pub mod project_status;
 pub mod quiet_review;
 pub mod resizable_editor;
+pub mod review;
 pub mod search_bar;
 pub mod search_view;
 pub mod sidebar;

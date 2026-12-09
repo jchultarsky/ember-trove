@@ -556,6 +556,7 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                         <Route path=path!("/companies")      view=crate::components::companies_view::CompaniesView />
                         <Route path=path!("/companies/:id")  view=crate::components::companies_view::CompanyRoute />
                         <Route path=path!("/events")         view=crate::components::events::EventsView />
+                        <Route path=path!("/review")         view=crate::components::review::ReviewView />
                         <Route path=path!("/templates")      view=TemplatesView />
                         <Route path=path!("/data-health")    view=DataHealthView />
                         <Route path=path!("/vaults")         view=crate::components::vaults_view::VaultsView />
@@ -740,6 +741,8 @@ fn section_title(path: &str) -> &'static str {
         "Companies"
     } else if path.starts_with("/events") {
         "Events"
+    } else if path.starts_with("/review") {
+        "Review"
     } else if path == "/nodes/new" {
         "New Node"
     } else if path.starts_with("/nodes/") && path.ends_with("/edit") {
