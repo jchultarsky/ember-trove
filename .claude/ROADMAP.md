@@ -5,6 +5,12 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-11-30)
 
+- **Mentions everywhere a person writes** (#426; v3.61.0 task titles, migration 075;
+  v3.62.0 Briefs, migration 076, backup format 25; v3.63.0 captures and templates,
+  no table). Shared texts keep rows under S9's rules (`task_mentions`,
+  `brief_mentions`); owner-only texts are named from the reader's own People on
+  each answer (`own_names`). Template writes became owner-only (no admin bypass).
+  Captures are not in "Mentioned in".
 - **API tokens, stage 1** (v3.49.0 shipped 2026-12-06; #412; migration 068; owner
   decisions of 2026-12-05 in the issue, review comment of 2026-12-06):
   read-only `nodes:read`, the API tokens page, revoke and revoke all.
