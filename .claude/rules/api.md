@@ -1104,6 +1104,24 @@ cargo check && cargo clippy -- -D warnings
 - Not in `api_token::ROUTES`: a debrief is the owner's own act.
 - Each task made is told with `dispatch_task_event(EVENT_TASK_CREATED)`.
 
+## Debriefed and "No debrief needed" (#460; migration 079)
+
+- `node_notes.debrief_of` is set only by the debrief route, for the call
+  it was reached with (on the note's own node). Every event answer
+  carries `debriefed` (a live note links it) through `review_cols` in
+  `repo/event.rs`: a new list or single answer reads it there
+  (`review_of` for one event), never by hand.
+- `review_marks` is **each reader's own**: bound to `claims.sub`, never
+  `subject_scope`, no admin bypass. `PUT`/`DELETE
+  /events/{id}/no-debrief-needed` call `reach` first, so a hidden event
+  is the missing one. Screen state like `notification_marks`: in the
+  purge's `SETTINGS`, not in a backup.
+- Backup format 27: `BackupData.debrief_links`. `None` keeps the live
+  links (read before the deletes); either way only what
+  `debrief::restorable_links` lets through (the event on the note's own
+  node, each note once), set with `ember.keep_updated_at` on so a note's
+  dates stay the archive's.
+
 ## Captures (#234)
 
 - A capture is unclassified Inbox input (`captures`, migration 043). Notes

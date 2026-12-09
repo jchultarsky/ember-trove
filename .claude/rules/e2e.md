@@ -539,7 +539,10 @@ CI job is too slow a feedback loop for selector work.
   `data-milestone`, `review-prep`) and `review-quiet`; a task row is
   `review-task` with `data-task-id`. Other specs' tasks show here too
   (one test user): scope by the stamp or the task id, never count a
-  section. Fixtures hold `e2e rv`.
+  section. Fixtures hold `e2e rv`. Calls not debriefed:
+  `review-calls`, a row `review-call` with `data-event-id`, its buttons
+  "Debrief <title>" (`review-debrief`) and "No debrief needed for
+  <title>"; make a call on `localISO(-n)` so it has taken place.
 
 ## Writing new specs
 

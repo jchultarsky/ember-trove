@@ -107,3 +107,55 @@ test('a failed read of the tasks leaves the week ahead on screen', async ({ page
   await expect(page.getByTestId('review-ahead').getByText(`call ${stamp}`)).toBeVisible();
   await page.unroute(failing, fail);
 });
+
+test('a call not debriefed is listed until it is debriefed or marked', async ({ page, request }) => {
+  const stamp = Date.now();
+  const project = await createProject(request, `${MARK}p ${stamp}`);
+  const made: Record<string, string> = {};
+  for (const [title, day, label] of [
+    [`talked ${stamp}`, localISO(-3), 'call'],
+    [`skip ${stamp}`, localISO(-2), 'call'],
+    [`launch ${stamp}`, localISO(-1), 'milestone'],
+    [`ancient ${stamp}`, localISO(-20), 'call'],
+  ]) {
+    const r = await request.post('/api/events', {
+      data: { title, on_day: day, at_time: null, label, body: null, node_id: project.id },
+    });
+    expect(r.ok()).toBeTruthy();
+    made[title as string] = (await r.json()).id;
+  }
+
+  await page.goto('/review');
+  const calls = page.getByTestId('review-calls');
+  const row = (t: string) => calls.locator(`[data-event-id="${made[t]}"]`);
+  await expect(row(`talked ${stamp}`)).toBeVisible();
+  await expect(row(`skip ${stamp}`)).toBeVisible();
+  // Milestones and calls older than two weeks are not asked about.
+  await expect(row(`launch ${stamp}`)).toHaveCount(0);
+  await expect(row(`ancient ${stamp}`)).toHaveCount(0);
+
+  // "No debrief needed" takes it off, Undo puts it back.
+  await row(`skip ${stamp}`).getByRole('button', { name: `No debrief needed for skip ${stamp}` }).click();
+  await expect(row(`skip ${stamp}`)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(row(`skip ${stamp}`)).toBeVisible();
+  await row(`skip ${stamp}`).getByRole('button', { name: `No debrief needed for skip ${stamp}` }).click();
+  await expect(row(`skip ${stamp}`)).toHaveCount(0);
+
+  // A debrief saved here takes the call off.
+  await row(`talked ${stamp}`).getByRole('button', { name: `Debrief talked ${stamp}` }).click();
+  const dialog = page.getByRole('dialog', { name: 'Debrief' });
+  await dialog.getByRole('textbox', { name: 'What was said' }).fill('All agreed.');
+  await dialog.getByTestId('debrief-save').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row(`talked ${stamp}`)).toHaveCount(0);
+
+  // Both stay off after a reload: the server holds them.
+  await page.reload();
+  await expect(page.getByTestId('review-calls')).toBeVisible();
+  await expect(row(`talked ${stamp}`)).toHaveCount(0);
+  await expect(row(`skip ${stamp}`)).toHaveCount(0);
+  const ev = await (await request.get(`/api/events/${made[`talked ${stamp}`]}`)).json();
+  expect([ev.debriefed, ev.no_debrief_needed]).toEqual([true, false]);
+});
+
