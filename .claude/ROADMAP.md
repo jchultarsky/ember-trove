@@ -5,6 +5,11 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-11-30)
 
+- **Readiness, slice 3: the prep sheet** (#449; no migration, no route).
+  A view over the Project page's own reads; rules in `common::prep`.
+  "Since" is the last occurred event, else 30 days (owner-approved
+  recommendations of 2026-12-09). Slice 2 (whose move with "waiting on"
+  and a real "waiting since") is still to be decided.
 - **Readiness, slice 1: parking with a handover, and the quiet review**
   (#443; migration 077, no backup change). The handover note is the Brief;
   quiet is 60 days with no touch (`common::quiet`, decided in Rust);

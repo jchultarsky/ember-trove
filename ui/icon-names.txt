@@ -11,7 +11,6 @@ attach_file
 attachments
 backup
 block
-body
 bolt
 bookmark_add
 bookmarks
@@ -76,6 +75,7 @@ keyboard_arrow_down
 keyboard_arrow_up
 label
 label_off
+left
 light_mode
 lightbulb
 link
@@ -100,6 +100,7 @@ new_label
 newest
 node
 none
+note
 nothing
 notifications
 oldest
@@ -116,6 +117,7 @@ phone
 picture_as_pdf
 plan
 play_circle
+print
 progress_activity
 public
 push_pin

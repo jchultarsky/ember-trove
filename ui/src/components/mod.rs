@@ -50,6 +50,7 @@ pub mod page_header;
 pub mod people_view;
 pub mod performance_view;
 pub mod permission_dialog;
+pub mod prep_sheet;
 pub mod project_dashboard;
 pub mod project_focus;
 pub mod project_state;

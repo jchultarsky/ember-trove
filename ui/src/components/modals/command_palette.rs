@@ -124,6 +124,8 @@ enum Command {
     OpenHelp,
     EditCurrentNode,
     DuplicateCurrentNode,
+    /// The prep sheet of the Project on screen (#449).
+    PrepCurrentNode,
 }
 
 #[derive(PartialEq, Eq)]
@@ -308,6 +310,13 @@ const NODE_COMMANDS: &[CommandSpec] = &[
         icon: "content_copy",
         keywords: "copy clone",
         hint: "d",
+    },
+    CommandSpec {
+        cmd: Command::PrepCurrentNode,
+        label: "Prep sheet",
+        icon: "fact_check",
+        keywords: "call meeting brief ready prepare print",
+        hint: "",
     },
 ];
 
@@ -662,6 +671,11 @@ pub fn CommandPalette(
                     Command::EditCurrentNode => {
                         if let Some(id) = node_route_id(&location.pathname.get_untracked()) {
                             nav(&format!("/nodes/{id}/edit"), Default::default());
+                        }
+                    }
+                    Command::PrepCurrentNode => {
+                        if let Some(id) = node_route_id(&location.pathname.get_untracked()) {
+                            nav(&format!("/nodes/{id}/prep"), Default::default());
                         }
                     }
                     Command::DuplicateCurrentNode => {
