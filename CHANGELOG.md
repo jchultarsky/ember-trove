@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.66.0] - 2026-12-09
+
 ### Added
 
 - **Readiness, slice 4: the Agenda on My Day** (#453; no migration, no
