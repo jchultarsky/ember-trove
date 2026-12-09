@@ -2378,6 +2378,14 @@ cargo check && cargo clippy -- -D warnings
     `Person` is not told to a token until someone decides it is. Never
     phones, postal addresses, a birthday, the notes, the owner or dates
     (`a_token_is_told_the_matching_fields_and_nothing_else`).
+  - **A node's members** (#451, owner decision 2026-12-09):
+    `GET /nodes/{node_id}/people` is open to `people:read`, after the
+    route's own `require_viewer`. A token is always answered
+    `MembershipView::redacted` (id, person id, name, role), even on its
+    own account's Project where a session gets the card: the handler
+    matches on the `TokenCaller` extension. Adding a member stays
+    `people:write`
+    (`a_people_read_token_reads_a_nodes_members_by_name_and_role_only`).
   - **The search matches those fields only** (`DirectoryEntry::matches`,
     in Rust over the owner's list, at most `DIRECTORY_SEARCHED`), never
     the repo's `q`: that one also matches phones, and a token could learn
