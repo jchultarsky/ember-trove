@@ -94,6 +94,7 @@ pub fn Sidebar(
                 </p>
             })}
             <SidebarLink icon=TASKS_ICON       label="Tasks"     on_click=nav!("/tasks/my-day") collapsed=collapsed />
+            <SidebarLink icon=crate::components::review::REVIEW_ICON label="Review" on_click=nav!("/review") collapsed=collapsed />
             <SidebarLink icon=NOTES_ICON       label="Notes"     on_click=nav!("/notes")     collapsed=collapsed />
             <SidebarLink icon=PEOPLE_ICON      label="People"    on_click=nav!("/people")    collapsed=collapsed />
             <SidebarLink icon=COMPANIES_ICON   label="Companies" on_click=nav!("/companies") collapsed=collapsed />

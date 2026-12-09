@@ -68,6 +68,7 @@ test('no page scrolls sideways at phone width', async ({ page, request }) => {
       '/people',
       '/companies',
       '/events',
+      '/review',
       `/companies/${companyId}`,
       '/search?q=mobile',
       '/tags',
