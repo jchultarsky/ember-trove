@@ -77,7 +77,9 @@ pub fn ReviewView() -> impl IntoView {
 
     view! {
         <div class="flex flex-col h-full" data-testid="review-page">
-            <PageHeader icon=REVIEW_ICON title="Weekly review" />
+            <PageHeader icon=REVIEW_ICON title="Weekly review">
+                <ReviewControls />
+            </PageHeader>
             <div class="flex-1 overflow-y-auto px-4 md:px-6 py-4 space-y-4 max-w-3xl">
                 {move || match tasks.get() {
                     None => view! { <p class=META>"Loading\u{2026}"</p> }.into_any(),
@@ -97,6 +99,101 @@ pub fn ReviewView() -> impl IntoView {
                     <p class=META>"Projects nobody has touched in a while show here, and on the dashboard."</p>
                 </section>
             </div>
+        </div>
+    }
+}
+
+/// The review day and "Reviewed" (#460, slice 3). "Reviewed" dismisses
+/// this week's bell item, and is offered only while the bell has one: the
+/// list is the server's, so nothing here decides the week.
+#[component]
+fn ReviewControls() -> impl IntoView {
+    use common::notification::Kind;
+    let bell = use_context::<crate::components::notifications::Notifications>();
+    let day = LocalResource::new(crate::api::fetch_review_day);
+    let item = move || {
+        bell.and_then(|b| b.list.get())
+            .and_then(|l| l.items.into_iter().find(|n| n.kind == Kind::WeeklyReview))
+    };
+    let busy = RwSignal::new(false);
+    let reviewed = move |key: String| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        leptos::task::spawn_local(async move {
+            match crate::api::dismiss_notification(local_today(), key).await {
+                Ok(()) => {
+                    if let Some(b) = bell {
+                        b.load();
+                    }
+                    crate::components::toast::push_toast(
+                        crate::components::toast::ToastLevel::Success,
+                        "Reviewed for this week.",
+                    );
+                }
+                Err(e) => crate::components::toast::push_toast(
+                    crate::components::toast::ToastLevel::Error,
+                    format!("Couldn\u{2019}t mark it reviewed: {e}"),
+                ),
+            }
+            busy.try_set(false);
+        });
+    };
+    let choose = move |ev: web_sys::Event| {
+        let Ok(n) = event_target_value(&ev).parse::<u8>() else {
+            return;
+        };
+        leptos::task::spawn_local(async move {
+            match crate::api::set_review_day(n).await {
+                Ok(_) => {
+                    if let Some(b) = bell {
+                        b.load();
+                    }
+                }
+                Err(e) => crate::components::toast::push_toast(
+                    crate::components::toast::ToastLevel::Error,
+                    format!("Couldn\u{2019}t change the review day: {e}"),
+                ),
+            }
+        });
+    };
+    const DAYS: [&str; 7] = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    view! {
+        <div class="flex flex-wrap items-center gap-2">
+            {move || day.get().and_then(Result::ok).map(|d| view! {
+                <label class=META for="review-day">"Review on"</label>
+                <select id="review-day" data-testid="review-day"
+                    class="text-xs rounded-md border border-stone-200 dark:border-stone-700 \
+                        bg-white dark:bg-stone-900 px-1.5 py-1"
+                    on:change=choose>
+                    {DAYS.iter().enumerate().map(|(i, name)| {
+                        let n = u8::try_from(i + 1).unwrap_or(5);
+                        view! { <option value=n.to_string() selected=n == d.weekday>{*name}</option> }
+                    }).collect_view()}
+                </select>
+            })}
+            {move || item().map(|n| {
+                let key = n.key.clone();
+                view! {
+                    <button type="button" data-testid="review-done"
+                        class="inline-flex items-center gap-1 rounded-md bg-ember text-white text-xs \
+                            font-medium px-2.5 py-1 hover:opacity-90"
+                        aria-disabled=move || busy.get().to_string()
+                        on:click=move |_| reviewed(key.clone())>
+                        <span aria-hidden="true" class="material-symbols-outlined" style="font-size:16px;">"check"</span>
+                        "Reviewed"
+                    </button>
+                }
+            })}
         </div>
     }
 }

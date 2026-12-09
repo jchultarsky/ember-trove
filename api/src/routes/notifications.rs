@@ -36,6 +36,7 @@ pub fn router() -> Router<AppState> {
         .route("/", get(list))
         .route("/read", post(mark_read))
         .route("/dismiss", post(dismiss))
+        .route("/review-day", get(review_day).put(set_review_day))
 }
 
 fn check_today(today: Date) -> Result<(), ApiError> {
@@ -113,6 +114,15 @@ async fn current(
         .sum();
     items.extend(notification::data_health(findings, today));
 
+    // The weekly review (#460, D6), on the caller's own review day.
+    let weekday = state
+        .notifications
+        .review_settings(me)
+        .await?
+        .weekday()
+        .unwrap_or(common::review::DEFAULT_WEEKDAY);
+    items.extend(notification::weekly_review(today, weekday));
+
     Ok(items)
 }
 
@@ -165,4 +175,34 @@ async fn dismiss(
         state.notifications.dismiss(&claims.sub, key).await?;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /notifications/review-day: the caller's review day (1 Monday to 7
+/// Sunday; Friday when they chose none).
+async fn review_day(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+) -> Result<Json<common::review::ReviewSettings>, ApiError> {
+    Ok(Json(
+        state.notifications.review_settings(&claims.sub).await?,
+    ))
+}
+
+/// PUT /notifications/review-day: sets it, for the caller alone. A number
+/// that is no day is a 422, decided from the request alone.
+async fn set_review_day(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Json(body): Json<common::review::ReviewSettings>,
+) -> Result<Json<common::review::ReviewSettings>, ApiError> {
+    if body.weekday().is_none() {
+        return Err(ApiError::Validation(
+            "weekday must be 1 (Monday) to 7 (Sunday)".to_string(),
+        ));
+    }
+    state
+        .notifications
+        .set_review_settings(&claims.sub, body)
+        .await?;
+    Ok(Json(body))
 }

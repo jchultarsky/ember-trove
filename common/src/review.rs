@@ -21,6 +21,51 @@ pub const WAIT_AFTER_DAYS: i64 = 7;
 /// How many days "the week ahead" holds: tomorrow and the six after.
 pub const WEEK_AHEAD_DAYS: i64 = 7;
 
+/// The day of the week the bell asks for the review when the reader has
+/// chosen none (D6).
+pub const DEFAULT_WEEKDAY: crate::when::Weekday = crate::when::Weekday::Friday;
+
+/// The reader's review day, as stored and sent: 1 is Monday, 7 Sunday.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+)]
+pub struct ReviewSettings {
+    pub weekday: u8,
+}
+
+impl Default for ReviewSettings {
+    fn default() -> Self {
+        Self {
+            weekday: DEFAULT_WEEKDAY.number_from_monday(),
+        }
+    }
+}
+
+impl ReviewSettings {
+    /// The weekday, or `None` for a number that is no day.
+    #[must_use]
+    pub fn weekday(self) -> Option<crate::when::Weekday> {
+        use crate::when::Weekday::{
+            Friday, Monday, Saturday, Sunday, Thursday, Tuesday, Wednesday,
+        };
+        [
+            Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday,
+        ]
+        .get(usize::from(self.weekday).checked_sub(1)?)
+        .copied()
+    }
+}
+
+/// The day of `weekday` in `today`'s week (weeks start on Monday), once
+/// it has come: the bell asks from that day to the end of the week, and
+/// the item's key holds it, so "Reviewed" lasts for that week alone.
+#[must_use]
+pub fn review_day(today: Date, weekday: crate::when::Weekday) -> Option<Date> {
+    let back = i64::from(today.weekday().number_days_from_monday())
+        - i64::from(weekday.number_days_from_monday());
+    (back >= 0).then(|| today - Duration::days(back))
+}
+
 /// How far back the review looks for calls not debriefed (D7).
 pub const CALLS_BACK_DAYS: i64 = 14;
 
@@ -464,5 +509,25 @@ mod tests {
             .collect();
         assert_eq!(titles, ["Edge", "Tue", "This morning"]);
         assert_eq!(calls_window(today), (day(6), day(20)));
+    }
+
+    #[test]
+    fn the_review_day_has_come_from_its_weekday_to_the_end_of_the_week() {
+        use crate::when::Weekday::{Friday, Monday, Sunday};
+        // 2026-12-18 is a Friday.
+        assert_eq!(review_day(day(17), Friday), None, "Thursday: not yet");
+        assert_eq!(review_day(day(18), Friday), Some(day(18)));
+        assert_eq!(
+            review_day(day(20), Friday),
+            Some(day(18)),
+            "Sunday: still asked"
+        );
+        assert_eq!(review_day(day(21), Friday), None, "a new week");
+        assert_eq!(review_day(day(21), Monday), Some(day(21)));
+        assert_eq!(review_day(day(20), Sunday), Some(day(20)));
+        assert_eq!(ReviewSettings::default().weekday(), Some(Friday));
+        assert_eq!(ReviewSettings { weekday: 7 }.weekday(), Some(Sunday));
+        assert_eq!(ReviewSettings { weekday: 0 }.weekday(), None);
+        assert_eq!(ReviewSettings { weekday: 8 }.weekday(), None);
     }
 }

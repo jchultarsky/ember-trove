@@ -6,7 +6,7 @@
 //! made up. A key holds ids and a day, never words.
 
 use async_trait::async_trait;
-use common::{EmberTroveError, notification::Mark};
+use common::{EmberTroveError, notification::Mark, review::ReviewSettings};
 use sqlx::PgPool;
 
 #[async_trait]
@@ -22,6 +22,16 @@ pub trait NotificationRepo: Send + Sync {
 
     /// Deletes every account's marks older than `days`: the daily sweep.
     async fn prune(&self, days: i64) -> Result<u64, EmberTroveError>;
+
+    /// `subject`'s review day (#460, D6); the default when they chose none.
+    async fn review_settings(&self, subject: &str) -> Result<ReviewSettings, EmberTroveError>;
+
+    /// Stores `subject`'s review day. The route checks it is a day.
+    async fn set_review_settings(
+        &self,
+        subject: &str,
+        settings: ReviewSettings,
+    ) -> Result<(), EmberTroveError>;
 }
 
 pub struct PgNotificationRepo {
@@ -49,6 +59,36 @@ struct Row {
 
 #[async_trait]
 impl NotificationRepo for PgNotificationRepo {
+    async fn review_settings(&self, subject: &str) -> Result<ReviewSettings, EmberTroveError> {
+        let day: Option<i16> =
+            sqlx::query_scalar("SELECT weekday FROM review_settings WHERE subject_id = $1")
+                .bind(subject)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(failed("read the review day"))?;
+        Ok(day
+            .and_then(|d| u8::try_from(d).ok())
+            .map(|weekday| ReviewSettings { weekday })
+            .unwrap_or_default())
+    }
+
+    async fn set_review_settings(
+        &self,
+        subject: &str,
+        settings: ReviewSettings,
+    ) -> Result<(), EmberTroveError> {
+        sqlx::query(
+            "INSERT INTO review_settings (subject_id, weekday) VALUES ($1, $2) \
+             ON CONFLICT (subject_id) DO UPDATE SET weekday = $2, updated_at = now()",
+        )
+        .bind(subject)
+        .bind(i16::from(settings.weekday))
+        .execute(&self.pool)
+        .await
+        .map_err(failed("store the review day"))?;
+        Ok(())
+    }
+
     async fn marks(&self, subject: &str, keys: &[String]) -> Result<Vec<Mark>, EmberTroveError> {
         if keys.is_empty() {
             return Ok(vec![]);

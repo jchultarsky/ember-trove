@@ -25487,3 +25487,35 @@ mod debrief_tests {
         assert_eq!(counts(&pool, node).await, (0, 0, 0, 1));
     }
 }
+
+/// #460 (D6): the review day is Friday until chosen, one row per account,
+/// and the database refuses a number that is no day.
+#[sqlx::test(migrations = "../migrations")]
+async fn the_review_day_is_each_accounts_own(pool: PgPool) {
+    use crate::repo::notification::{NotificationRepo, PgNotificationRepo};
+    use common::review::ReviewSettings;
+    let repo = PgNotificationRepo::new(pool.clone());
+    assert_eq!(
+        repo.review_settings("ann").await.unwrap(),
+        ReviewSettings { weekday: 5 }
+    );
+    repo.set_review_settings("ann", ReviewSettings { weekday: 2 })
+        .await
+        .unwrap();
+    repo.set_review_settings("ann", ReviewSettings { weekday: 7 })
+        .await
+        .unwrap();
+    assert_eq!(
+        repo.review_settings("ann").await.unwrap(),
+        ReviewSettings { weekday: 7 }
+    );
+    assert_eq!(
+        repo.review_settings("bob").await.unwrap(),
+        ReviewSettings { weekday: 5 }
+    );
+    assert!(
+        repo.set_review_settings("bob", ReviewSettings { weekday: 9 })
+            .await
+            .is_err()
+    );
+}
