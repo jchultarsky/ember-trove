@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.64.0] - 2026-12-08
+
 ### Added
 
 - **A handover note when you park a project** (#443, readiness slice 1).
