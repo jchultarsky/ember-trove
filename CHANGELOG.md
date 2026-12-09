@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.65.1] - 2026-12-09
+
 ### Fixed
 
 - **A token refused a read of people is told where the directory is**
