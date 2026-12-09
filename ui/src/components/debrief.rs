@@ -28,7 +28,7 @@ use crate::components::resizable_editor::ResizableEditor;
 use crate::components::toast::{ToastLevel, push_toast};
 
 /// The icon of the debrief, beside a call.
-pub const DEBRIEF_ICON: &str = "rate_review";
+pub const DEBRIEF_ICON: &str = "edit_note";
 
 /// The reader's own time of day, for "has the call taken place".
 #[must_use]
