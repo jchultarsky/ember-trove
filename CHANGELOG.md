@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.64.1] - 2026-12-09
+
 ### Fixed
 
 - **Links in task titles work** (#445). A link written `[text](url)` in
