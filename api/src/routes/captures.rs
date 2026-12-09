@@ -3,6 +3,9 @@
 //! Owner-only with no admin bypass: every handler passes `claims.sub` and
 //! the repo matches it, so someone else's capture is a 404 for everyone,
 //! an admin included (owner decision, like People).
+//!
+//! The people a capture mentions (#426, slice 3) ride on each answer, its
+//! owner's own People only (`routes::own_mentions`).
 
 use axum::{
     Extension, Json, Router,
@@ -28,7 +31,7 @@ use crate::{
     auth::permissions::require_editor,
     error::ApiError,
     repo::capture::{Destination, Made},
-    routes::{capability::require_capability, nodes::node_created},
+    routes::{capability::require_capability, nodes::node_created, own_mentions::name_own},
     state::AppState,
     webhook_dispatch::dispatch_task_event,
 };
@@ -46,7 +49,21 @@ async fn list_captures(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
 ) -> Result<Json<Vec<Capture>>, ApiError> {
-    Ok(Json(state.captures.list(&claims.sub).await?))
+    let mut captures = state.captures.list(&claims.sub).await?;
+    named(&state, &claims.sub, &mut captures).await?;
+    Ok(Json(captures))
+}
+
+/// Fill the captures' names, for their owner (the caller).
+async fn named(state: &AppState, reader: &str, captures: &mut [Capture]) -> Result<(), ApiError> {
+    name_own(
+        state,
+        reader,
+        captures,
+        |c| c.body.as_str(),
+        |c, names| c.mentions = names,
+    )
+    .await
 }
 
 /// POST /captures — capture some text.
@@ -57,7 +74,8 @@ async fn create_capture(
 ) -> Result<(StatusCode, Json<Capture>), ApiError> {
     let color = req.color.unwrap_or_default();
     let body = valid_body(req)?;
-    let capture = state.captures.create(&claims.sub, &body, color).await?;
+    let mut capture = state.captures.create(&claims.sub, &body, color).await?;
+    named(&state, &claims.sub, std::slice::from_mut(&mut capture)).await?;
     Ok((StatusCode::CREATED, Json(capture)))
 }
 
@@ -70,12 +88,12 @@ async fn update_capture(
 ) -> Result<Json<Capture>, ApiError> {
     let color = req.color;
     let body = valid_body(req)?;
-    Ok(Json(
-        state
-            .captures
-            .update(CaptureId(id), &claims.sub, &body, color)
-            .await?,
-    ))
+    let mut capture = state
+        .captures
+        .update(CaptureId(id), &claims.sub, &body, color)
+        .await?;
+    named(&state, &claims.sub, std::slice::from_mut(&mut capture)).await?;
+    Ok(Json(capture))
 }
 
 /// DELETE /captures/{id} — a deliberate delete (§9.1), undoable.
@@ -94,9 +112,9 @@ async fn restore_capture(
     Extension(claims): Extension<AuthClaims>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Capture>, ApiError> {
-    Ok(Json(
-        state.captures.restore(CaptureId(id), &claims.sub).await?,
-    ))
+    let mut capture = state.captures.restore(CaptureId(id), &claims.sub).await?;
+    named(&state, &claims.sub, std::slice::from_mut(&mut capture)).await?;
+    Ok(Json(capture))
 }
 
 /// POST /captures/{id}/convert — process a capture into exactly one thing

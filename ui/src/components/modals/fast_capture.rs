@@ -64,6 +64,8 @@ pub fn FastCaptureModal(
     let loading = RwSignal::new(false);
     let error: RwSignal<Option<String>> = RwSignal::new(None);
     let textarea_ref: NodeRef<html::Textarea> = NodeRef::new();
+    // `@` lists the author's own People (#426, slice 3).
+    let picker = crate::components::mention_picker::MentionPicker::new(text, textarea_ref);
 
     // Reset every time the modal opens.
     Effect::new(move |_| {
@@ -174,6 +176,8 @@ pub fn FastCaptureModal(
                     value=text
                     placeholder="What\u{2019}s on your mind? (Cmd/Ctrl+Enter to capture)"
                     node_ref=textarea_ref
+                    mentions=picker
+                    no_vault=true
                     class="w-full bg-transparent text-stone-900 dark:text-stone-100 \
                            placeholder-stone-500 dark:placeholder-stone-400 outline-none \
                            resize-y text-base leading-relaxed min-h-[6rem]"

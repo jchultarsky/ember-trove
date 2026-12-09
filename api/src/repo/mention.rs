@@ -534,6 +534,25 @@ pub trait MentionRepo: Send + Sync {
         reader: &str,
     ) -> Result<HashMap<TaskId, Vec<MentionName>>, EmberTroveError>;
 
+    /// The names of `reader`'s **own** people among `held`, the ids a
+    /// text of theirs holds (#426, slice 3: a capture, a template). Each
+    /// is answered under the id the text holds: their own, or an alias.
+    ///
+    /// SECURITY: for a text only its owner writes and reads (captures and
+    /// templates are owner-only), every token in it was typed by that
+    /// owner, so there is nothing to tell "made real" from "planted", and
+    /// no row is kept. `reader` is bound and compared with `owner_id`: an
+    /// id of another account's person, or of nobody, answers nothing, so
+    /// this tells nobody anything they can't read in their own People.
+    /// Never pass it anyone but the caller (an admin reading someone's
+    /// template is answered their own people only, which the text of
+    /// another account won't hold).
+    async fn own_names(
+        &self,
+        reader: &str,
+        held: &[PersonId],
+    ) -> Result<Vec<MentionName>, EmberTroveError>;
+
     /// "Mentioned in": the nodes that mention `person` in their body, in
     /// a note, in a task's title (neither in the trash) or in their Brief, among those
     /// `reader` can open
@@ -629,6 +648,31 @@ impl MentionRepo for PgMentionRepo {
     ) -> Result<Vec<MentionName>, EmberTroveError> {
         self.named_on_node(Shared::Brief(node), reader, in_text)
             .await
+    }
+
+    async fn own_names(
+        &self,
+        reader: &str,
+        held: &[PersonId],
+    ) -> Result<Vec<MentionName>, EmberTroveError> {
+        let held: Vec<Uuid> = held.iter().map(|p| p.0).collect();
+        if held.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = sqlx::query_as::<_, (Uuid, Uuid, String, bool)>(&format!(
+            "SELECT DISTINCT held.id, p.id, p.display_name, true \
+             FROM unnest($2::uuid[]) AS held(id) \
+             JOIN people p ON {theirs} \
+             WHERE p.owner_id = $1 \
+             ORDER BY p.display_name, p.id, held.id",
+            theirs = HELD_IS_THEIRS,
+        ))
+        .bind(reader)
+        .bind(&held)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db("read own mentions"))?;
+        Ok(rows.into_iter().map(named_as).collect())
     }
 
     async fn for_notes(

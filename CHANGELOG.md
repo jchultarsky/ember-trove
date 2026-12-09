@@ -6,6 +6,26 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Mention people in captures and templates** (#426, third slice). Type
+  `@` when you write or edit a capture, in Quick capture, or in a
+  template's body, to pick someone from your People. A capture's card and
+  a template's preview show their current name, as a link to their card.
+  Converting a capture, or making a node from a template, mentions them
+  in the result as if you had typed it there. A capture is not listed
+  under a person's "Mentioned in".
+
+### Security
+
+- **Templates are written by their owner only** (#426, third slice): an
+  admin can still read every account's templates, but no longer change
+  or delete them (403). An admin could otherwise put a mention of
+  another account's person into that account's template, and the
+  owner's next node made from it would make that mention real and tell
+  the admin the person's name. A capture's or a template's names are
+  read only from the reader's own People: nothing is stored for them.
+
 ## [3.62.0] - 2026-12-08
 
 ### Added

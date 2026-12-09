@@ -347,9 +347,26 @@ fn checked<T>(
 /// One attempt at [`render_markdown`] / [`render_note`]: parse, replace
 /// the mentions among the events, write the HTML, and sanitize it last.
 fn html_of(prepared: &Prepared, people: &[MentionName], raw: RawHtml) -> (String, Resolved) {
+    html_with_breaks(prepared, people, raw, false)
+}
+
+/// [`html_of`], with every single newline kept as a line break when
+/// `hard_breaks` (a capture, [`render_capture_named`]).
+fn html_with_breaks(
+    prepared: &Prepared,
+    people: &[MentionName],
+    raw: RawHtml,
+    hard_breaks: bool,
+) -> (String, Resolved) {
     let (events, resolved) = events_with_mentions(prepared, people, raw);
     let mut html_out = String::new();
-    cmark_html::push_html(&mut html_out, events.into_iter());
+    cmark_html::push_html(
+        &mut html_out,
+        events.into_iter().map(|e| match e {
+            Event::SoftBreak if hard_breaks => Event::HardBreak,
+            e => e,
+        }),
+    );
     let html = sanitizer_naming(&[resolved.mark(), &prepared.vault_mark])
         .clean(&html_out)
         .to_string();
@@ -501,19 +518,22 @@ pub fn render_markdown_plain(source: &str) -> String {
     sanitizer_naming(&[&mark]).clean(&html_out).to_string()
 }
 
-/// Render a capture's text: [`render_markdown_plain`], except that a single
-/// newline stays a line break. A capture is typed line by line in a plain
-/// textarea and was shown that way before it rendered Markdown, and a
-/// shared page arrives as its title and link on two lines
-/// (`common::inbox::coalesce_capture`).
-pub fn render_capture(source: &str) -> String {
-    let events = Parser::new_ext(source, MD_OPTIONS).map(|ev| match ev {
-        Event::SoftBreak => Event::HardBreak,
-        ev => ev,
-    });
-    let mut html_out = String::new();
-    cmark_html::push_html(&mut html_out, events);
-    sanitizer().clean(&html_out).to_string()
+/// Render a capture's text with its mentions of people (#426, slice 3),
+/// through the checked path that [`render_note`] takes. `people` are the
+/// capture owner's own (`Capture::mentions`).
+///
+/// Unlike [`render_markdown_plain`], a single newline stays a line break.
+/// A capture is typed line by line in a plain textarea and was shown that
+/// way before it rendered Markdown, and a shared page arrives as its title
+/// and link on two lines (`common::inbox::coalesce_capture`).
+pub fn render_capture_named(source: &str, people: &[MentionName]) -> String {
+    checked(
+        source,
+        None,
+        people,
+        |prepared, people, raw| html_with_breaks(prepared, people, raw, true),
+        String::as_str,
+    )
 }
 
 /// Render Markdown **inline only** — emphasis, strong, strikethrough, inline
@@ -792,7 +812,7 @@ mod tests {
 
     #[test]
     fn capture_keeps_each_line_and_renders_markup() {
-        let html = render_capture("Call **Ann**\nabout the `deck`\n\n- one\n- [x] two");
+        let html = render_capture_named("Call **Ann**\nabout the `deck`\n\n- one\n- [x] two", &[]);
         assert!(html.contains("<strong>Ann</strong>"), "{html}");
         assert!(html.contains("<code>deck</code>"), "{html}");
         assert!(html.contains("<li>one</li>"), "{html}");
@@ -848,7 +868,7 @@ mod tests {
         let outputs = [
             render_markdown(hostile, &HashMap::new(), &[]),
             render_markdown_plain(hostile),
-            render_capture(hostile),
+            render_capture_named(hostile, &[]),
             render_markdown_inline(hostile),
         ];
         for html in outputs {
@@ -879,10 +899,39 @@ mod tests {
         assert!(html.contains(r#"class="wikilink-unresolved""#), "{html}");
     }
 
+    /// A capture names its owner's own people (#426, slice 3), keeps its
+    /// line breaks, and a token nobody is named for reads "@label".
+    #[test]
+    fn a_capture_names_its_owners_people_and_keeps_its_lines() {
+        let ada = common::id::PersonId(uuid::Uuid::new_v4());
+        let bob = common::id::PersonId(uuid::Uuid::new_v4());
+        let text = format!(
+            "Call @[Ada](person:{})\nthen @[Bob](person:{})",
+            ada.0, bob.0
+        );
+        let names = [MentionName {
+            person_id: ada,
+            display_name: "Ada Lovelace".into(),
+            mine: true,
+            links_to: None,
+        }];
+        let html = render_capture_named(&text, &names);
+        assert!(html.contains("Ada Lovelace</a>"), "{html}");
+        assert!(
+            html.contains(&format!(r#"href="/people/{}""#, ada.0)),
+            "{html}"
+        );
+        assert!(html.contains("<br"), "{html}");
+        assert!(html.contains("mention-unresolved"), "{html}");
+        assert!(html.contains("@Bob"), "{html}");
+        assert!(!html.contains("person:"), "{html}");
+    }
+
     #[test]
     fn capture_is_sanitised() {
-        let html = render_capture(
+        let html = render_capture_named(
             "<script>alert(1)</script><img src=x onerror=alert(2)>\n\n[x](javascript:alert(3))",
+            &[],
         );
         assert!(!html.contains("<script"), "{html}");
         assert!(!html.contains("onerror"), "{html}");

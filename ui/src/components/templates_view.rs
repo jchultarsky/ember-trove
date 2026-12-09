@@ -4,13 +4,14 @@ use common::{
 };
 use leptos::prelude::*;
 
+use crate::components::mention_picker::{Dock, MentionPicker};
 use crate::components::page_header::PageHeader;
 
 use crate::{
     app::TemplatePrefill,
     components::icon_button::{IconButton, IconButtonVariant},
     components::toast::{ToastLevel, push_toast},
-    markdown::render_markdown_plain,
+    markdown::render_note,
 };
 use leptos_router::hooks::use_navigate;
 
@@ -78,6 +79,10 @@ pub fn TemplatesView() -> impl IntoView {
     let form_desc = RwSignal::new(String::new());
     let form_type = RwSignal::new("article".to_string());
     let form_body = RwSignal::new(String::new());
+    // `@` lists the author's own People (#426, slice 3). A template is its
+    // owner's alone, so every token in it is one they typed.
+    let body_ref: NodeRef<leptos::html::Textarea> = NodeRef::new();
+    let body_picker = MentionPicker::new(form_body, body_ref);
 
     // A new template's type comes from context (#111): the gallery's type
     // filter, else the app's node-list type filter, else Article.
@@ -96,6 +101,7 @@ pub fn TemplatesView() -> impl IntoView {
             .unwrap_or_else(|| "article".to_string());
         form_type.set(context_type);
         form_body.set(String::new());
+        body_picker.set_known(Vec::new());
         editing_id.set(Some("new".to_string()));
     };
 
@@ -104,6 +110,7 @@ pub fn TemplatesView() -> impl IntoView {
         form_desc.set(t.description.clone().unwrap_or_default());
         form_type.set(t.node_type.as_str().to_string());
         form_body.set(t.body.clone());
+        body_picker.set_known(t.mentions.clone());
         editing_id.set(Some(t.id.0.to_string()));
     };
 
@@ -306,7 +313,7 @@ pub fn TemplatesView() -> impl IntoView {
                                 }).collect_view()}
                             </select>
                         </div>
-                        <div>
+                        <div class="relative">
                             <label class="block text-xs font-medium text-stone-600 dark:text-stone-400 mb-1" for="template-body-markdown">
                                 "Body (Markdown)"
                             </label>
@@ -316,10 +323,26 @@ pub fn TemplatesView() -> impl IntoView {
                                        text-sm text-stone-900 dark:text-stone-100 font-mono
                                        focus:outline-none focus:ring-2 focus:ring-amber-400
                                        min-h-[200px] resize-y"
-                                placeholder="Template body in Markdown"
+                                placeholder="Template body in Markdown (type @ to mention a person)"
+                                node_ref=body_ref
+                                aria-autocomplete="list"
+                                aria-controls=move || body_picker.controls()
+                                aria-activedescendant=move || body_picker.active_descendant()
                                 prop:value=move || form_body.get()
-                                on:input=move |ev| form_body.set(event_target_value(&ev))
+                                on:input=move |ev| {
+                                    form_body.set(event_target_value(&ev));
+                                    body_picker.after_input(&ev);
+                                }
+                                on:click=move |_| body_picker.after_click()
+                                on:keyup=move |ev: leptos::ev::KeyboardEvent| body_picker.on_keyup(&ev)
+                                on:blur=move |_| body_picker.close()
+                                on:keydown=move |ev: leptos::ev::KeyboardEvent| {
+                                    if body_picker.on_keydown(&ev) {
+                                        ev.stop_propagation();
+                                    }
+                                }
                             />
+                            {body_picker.view(Dock::Below)}
                         </div>
                         <div class="flex items-center gap-1">
                             <IconButton
@@ -385,7 +408,7 @@ pub fn TemplatesView() -> impl IntoView {
                                 let icon_color  = node_type_color(&t.node_type);
                                 let name        = t.name.clone();
                                 let desc        = t.description.clone();
-                                let preview_html = render_markdown_plain(&body_preview(&t.body));
+                                let preview_html = render_note(&body_preview(&t.body), &t.mentions);
 
                                 let star_class = if is_default {
                                     "p-1 rounded text-amber-500 \
@@ -405,7 +428,8 @@ pub fn TemplatesView() -> impl IntoView {
                                 };
 
                                 view! {
-                                    <div class="rounded-xl border border-stone-200 dark:border-stone-700
+                                    <div data-testid="template-card"
+                                         class="rounded-xl border border-stone-200 dark:border-stone-700
                                                 bg-white dark:bg-stone-900
                                                 flex flex-col overflow-hidden
                                                 hover:border-stone-300 dark:hover:border-stone-600
@@ -496,7 +520,8 @@ pub fn TemplatesView() -> impl IntoView {
 
                                         // ── Body preview (rendered markdown) ────────
                                         <div class="px-4 py-3 flex-1 min-h-0">
-                                            <div class="text-xs text-stone-600 dark:text-stone-400 leading-relaxed
+                                            <div data-testid="template-preview"
+                                                 class="text-xs text-stone-600 dark:text-stone-400 leading-relaxed
                                                         line-clamp-4 prose prose-stone dark:prose-invert prose-xs
                                                         max-w-none"
                                                  inner_html=preview_html
