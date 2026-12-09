@@ -160,7 +160,7 @@ jobs:
           tool: cargo-llvm-cov
 
       - name: Coverage summary + floor (api + common; ui is WASM, excluded)
-        run: cargo llvm-cov --workspace --exclude ui --summary-only --fail-under-lines 41
+        run: cargo llvm-cov --workspace --exclude ui --summary-only --fail-under-lines 69
 
   audit:
     name: cargo audit (security)

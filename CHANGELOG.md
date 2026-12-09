@@ -6,6 +6,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.64.2] - 2026-12-09
+
+### Documentation
+
+- README: the quiet review's two endpoints, parking with a handover, and
+  links in task titles.
+
+### Tooling
+
+- Dependencies refreshed to their latest compatible versions (195
+  crates, among them the AWS SDK, ammonia and serde). serde 1.0.229,
+  which the lockfile held, was yanked; it is now 1.0.230.
+- The coverage floor rises from 41% to 69% of lines (measured 71.59% on
+  2026-12-09), so it catches a real regression again.
+
 ## [3.64.1] - 2026-12-09
 
 ### Fixed

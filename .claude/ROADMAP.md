@@ -1457,7 +1457,7 @@ release entries above and in git history.
   `strict-dynamic` (removed `script-src 'unsafe-inline'`), Cognito admin hardening,
   activity-log scoping, backup/restore authz, rate-limiting coverage, full
   sqlx-parameterization sweep.
-- **Toolchain:** Rust pinned to `1.96` (current stable) in `rust-toolchain.toml`;
+- **Toolchain:** Rust pinned to `1.100` (1.100.1, current stable on 2026-12-09) in `rust-toolchain.toml`;
   workspace edition 2024, resolver 2.
 - **Pipeline:** `CI` (check/clippy/fmt/audit/migrations/coverage/docker-build) +
   `Release` (GHCR images, GitHub Release, EC2 deploy) on tag push.
