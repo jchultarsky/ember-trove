@@ -438,10 +438,15 @@ pub fn KanbanTaskRow(
         );
     };
     // ── Row click → focus + navigate to parent ───────────────────────
-    let on_row_click = move |_ev: web_sys::MouseEvent| {
+    let on_row_click = move |ev: web_sys::MouseEvent| {
         // Don't navigate while editing — clicks inside the edit form
         // would otherwise jump the user away mid-typing.
         if editing_id_sig.get_untracked() == Some(task_id) {
+            return;
+        }
+        // A link in the title (an address, a person, #445) is its own
+        // click: the row must not also take the reader to the project.
+        if crate::components::task_row_scaffold::on_a_link(&ev) {
             return;
         }
         // Mouse and keyboard share one focus cursor — clicking a row

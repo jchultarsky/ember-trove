@@ -284,6 +284,13 @@ input[type="checkbox"]:checked::after {
 }
 
 /* ── Wiki-links ───────────────────────────────────────────────────────────── */
+/* A link in a task's title (#445): an address the writer typed. A
+   mention keeps its own look. */
+.task-title a:not(.mention) { color: #d97706; text-decoration: underline; }
+.task-title a:not(.mention):hover { color: #b45309; }
+.dark .task-title a:not(.mention) { color: #fbbf24; }
+.dark .task-title a:not(.mention):hover { color: #fcd34d; }
+
 .wikilink {
   color: #fb923c; /* orange-400 — warm, distinct from amber text */
   text-decoration: underline;
