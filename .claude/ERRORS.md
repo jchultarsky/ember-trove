@@ -537,3 +537,16 @@ Append new entries as you learn them. Format: **Symptom → Cause → Fix → da
   closure that renders the form, and pass the handle in. Do the work
   first and close last. A plain `on:click` handler that closes its own
   view is fine; a stored `Callback` is not.
+
+## Markdown "shows as raw syntax" but the renderer is right (2026-12-09, #445)
+
+- **Symptom:** the owner reports `[text](url)` in a task title showing
+  as raw text. A unit test of the title renderer shows it renders a link.
+- **Cause:** the stored text, not the code. Every production title with
+  a link was `\[text\](url)`: pasted from a tool that escapes Markdown
+  when it copies. Markdown reads an escaped link as words, correctly.
+- **Fix:** look at what is stored (counts of shapes only, e.g.
+  `count(*) FILTER (WHERE title LIKE '%\[%')`, never the text) before
+  changing a renderer. The title renderer now reads a `[label](url)`
+  left in its words as a link (`common::node_link::written_links`)
+  without rewriting what is stored.
