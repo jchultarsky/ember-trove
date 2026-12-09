@@ -37,6 +37,7 @@ pub mod search_presets;
 pub mod tag;
 pub mod task;
 pub mod task_dependency;
+pub mod task_waiting;
 pub mod template;
 pub mod usage;
 pub mod vault;

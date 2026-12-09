@@ -439,6 +439,8 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
         .collect();
     // Each account's own vaults (#417, part B): names and addresses only.
     let vault_providers = repo::vault::list_all_on(&mut *conn).await?;
+    // Who each Waiting task waits on (#455).
+    let task_waiting = repo::task_waiting::list_all_on(&mut *conn).await?;
     // Activity (#208): the History record (ONTOLOGY §10).
     let activity = repo::activity::list_all_on(&mut *conn).await?;
     // Format 5 (#281): what a restore onto an empty database used to lose.
@@ -480,6 +482,7 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
         event_people: Some(event_people),
         graph_vertex_positions: Some(graph_vertex_positions),
         vault_providers: Some(vault_providers),
+        task_waiting: Some(task_waiting),
     })
 }
 
@@ -921,6 +924,13 @@ pub(crate) async fn restore_into(
     let event_people: Cow<'_, [common::event::EventPersonRecord]> = match &data.event_people {
         Some(list) => Cow::Borrowed(list),
         None => Cow::Owned(repo::event::list_all_people_on(&mut *conn).await?),
+    };
+
+    // Who a Waiting task waits on (#455) hangs on the tasks, replaced
+    // below. An older archive never held any: the live rows are read here.
+    let task_waiting: Cow<'_, [common::task_waiting::WaitingRecord]> = match &data.task_waiting {
+        Some(list) => Cow::Borrowed(list),
+        None => Cow::Owned(repo::task_waiting::list_all_on(&mut *conn).await?),
     };
 
     // Kept places in the graph (S13) hang on people, companies and tasks,
@@ -1606,6 +1616,7 @@ pub(crate) async fn restore_into(
     restore_company_links(&mut *conn, &links).await?;
     restore_company_accounts(&mut *conn, &accounts, data.company_accounts.is_some()).await?;
     restore_vaults(&mut *conn, data).await?;
+    restore_task_waiting(&mut *conn, &task_waiting).await?;
 
     // Kept places (S13), last: their people, companies and tasks are all
     // back by now. Each comes back only where its vertex is there and, for
@@ -1758,6 +1769,72 @@ async fn restore_event_people(
             .collect();
     for row in common::event::restorable_people(rows, &events, &people) {
         repo::event::insert_restored_person_on(&mut *conn, &row).await?;
+    }
+    Ok(())
+}
+
+/// Puts back who each Waiting task waits on (#455), after the tasks,
+/// the people and the companies: what `common::task_waiting::restorable`
+/// lets through, read against the database as the restore has left it.
+///
+/// SECURITY: an archive is a file someone can edit. A party of another
+/// account than the row's is dropped here (the day stays), and refused by
+/// migration 078's keys besides.
+async fn restore_task_waiting(
+    conn: &mut sqlx::PgConnection,
+    rows: &[common::task_waiting::WaitingRecord],
+) -> Result<(), ApiError> {
+    use common::id::{CompanyId, PersonId, TaskId};
+    let failed = |what: &'static str| {
+        move |e: sqlx::Error| ApiError::Internal(format!("{what} failed: {e}"))
+    };
+    sqlx::query("DELETE FROM task_waiting")
+        .execute(&mut *conn)
+        .await
+        .map_err(failed("delete task waiting"))?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let tasks: HashSet<TaskId> = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM node_tasks WHERE status = 'waiting' AND deleted_at IS NULL",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(failed("read restored tasks"))?
+    .into_iter()
+    .map(TaskId)
+    .collect();
+    let owned = |sql: &'static str| sqlx::query_as::<_, (Uuid, String)>(sql);
+    let people: std::collections::HashMap<PersonId, String> =
+        owned("SELECT id, owner_id FROM people")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(failed("read restored people"))?
+            .into_iter()
+            .map(|(id, o)| (PersonId(id), o))
+            .collect();
+    let companies: std::collections::HashMap<CompanyId, String> =
+        owned("SELECT id, owner_id FROM companies")
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(failed("read restored companies"))?
+            .into_iter()
+            .map(|(id, o)| (CompanyId(id), o))
+            .collect();
+    for r in common::task_waiting::restorable(rows, &tasks, &people, &companies) {
+        // The error names the statement, never the row.
+        sqlx::query(
+            "INSERT INTO task_waiting (task_id, since, owner_id, person_id, company_id) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(r.task_id.0)
+        .bind(r.since)
+        .bind(&r.owner_id)
+        .bind(r.person_id.map(|p| p.0))
+        .bind(r.company_id.map(|c| c.0))
+        .execute(&mut *conn)
+        .await
+        .map_err(failed("insert task waiting"))?;
     }
     Ok(())
 }

@@ -93,7 +93,18 @@ test('the sheet shows the brief, whose move, what is next, who and what changed'
   );
   const they = sheet.getByTestId('prep-they-owe');
   await expect(they.getByTestId('prep-task')).toHaveCount(1);
-  await expect(they.locator(`[data-prep-task="${theirs.id}"]`).getByTestId('prep-changed')).toHaveText('changed today');
+  // Became Waiting today, nobody named yet (#455).
+  const theirRow = they.locator(`[data-prep-task="${theirs.id}"]`);
+  await expect(theirRow.getByTestId('prep-waiting')).toHaveText('Waiting · since today');
+  await expect(theirRow.getByTestId('prep-changed')).toHaveCount(0);
+  // Named, and dated back: the sheet says who and for how long.
+  await ok(
+    await request.put(`/api/tasks/${theirs.id}/waiting`, {
+      data: { on: { person: ada.id }, since: localISO(-5), today: localISO(0) },
+    }),
+  );
+  await page.reload();
+  await expect(theirRow.getByTestId('prep-waiting')).toHaveText(`Waiting on ${ada.display_name} · 5 days`);
   // Done is nobody's move.
   await expect(sheet).not.toContainText('Kickoff deck');
 

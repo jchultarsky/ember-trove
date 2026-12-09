@@ -6,6 +6,7 @@ use common::{
         ReorderTasksRequest, Task, UpdateTaskRequest,
     },
     task_dependency::{AddDependencyRequest, TaskDependencies, TaskLink},
+    task_waiting::{Waiting, WaitingInput},
 };
 
 use super::{delete_empty, delete_json, get_json, patch_json, post_json, put_empty};
@@ -14,6 +15,22 @@ use crate::error::UiError;
 /// A node's tasks, each with how many tasks it still waits for (S5d).
 pub async fn fetch_tasks(node_id: NodeId) -> Result<Vec<ListedTask>, UiError> {
     get_json(&format!("/nodes/{node_id}/tasks")).await
+}
+
+// ── Who a Waiting task waits on (#455) ──────────────────────────────────
+
+/// Who the task waits on and since when, as this reader may be told.
+pub async fn fetch_task_waiting(task_id: TaskId) -> Result<Option<Waiting>, UiError> {
+    get_json(&format!("/tasks/{task_id}/waiting")).await
+}
+
+/// Set who the task waits on (one of the reader's own, or nobody) and
+/// since when. Answers what the reader is told now.
+pub async fn set_task_waiting(
+    task_id: TaskId,
+    input: &WaitingInput,
+) -> Result<Option<Waiting>, UiError> {
+    super::put_json(&format!("/tasks/{task_id}/waiting"), input).await
 }
 
 // ── Dependencies (S5d) ──────────────────────────────────────────────────
@@ -77,6 +94,13 @@ pub async fn create_task(node_id: NodeId, req: &CreateTaskRequest) -> Result<Tas
 }
 
 pub async fn update_task(task_id: TaskId, req: &UpdateTaskRequest) -> Result<Task, UiError> {
+    // A change of state carries the reader's own day: a task that becomes
+    // Waiting is stamped with it (#455).
+    let mut req = req.clone();
+    if req.status.is_some() && req.today.is_none() {
+        req.today = Some(crate::components::format_helpers::local_today());
+    }
+    let req = &req;
     let saved: Task = patch_json(&format!("/tasks/{task_id}"), req).await?;
     if req.status == Some(common::task::TaskStatus::Done) {
         crate::usage::did(common::usage::Action::TaskDone);

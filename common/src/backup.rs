@@ -169,7 +169,12 @@ pub struct EntityCounts {
 /// 25 (#426, slice 2): a mention row can be a Brief's
 /// (`BackupMention::brief_node_id`), for the same reason. Archives of 3
 /// to 24 still restore: none holds one.
-pub const SCHEMA_VERSION: u32 = 25;
+/// 26 (#455): the archive carries who each Waiting task waits on and
+/// since when (`task_waiting`). An older release would restore without
+/// them and say nothing, so the number moves. Archives of 3 to 25 still
+/// restore: none holds one, and the live ones are kept where their task
+/// is back and still Waiting ([`BackupData::task_waiting`]).
+pub const SCHEMA_VERSION: u32 = 26;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -775,6 +780,15 @@ pub struct BackupData {
     /// format 23) never held any, and the live ones stay.
     #[serde(default)]
     pub vault_providers: Option<Vec<crate::vault::VaultRecord>>,
+    // ── Format 26: who a Waiting task waits on (#455) ─────────────────────
+    /// Each Waiting task's day and party. A row hangs on its task, which
+    /// every restore replaces, so the cascade empties the live ones.
+    /// `Some` replaces them with the archive's; `None` (an archive from
+    /// before format 26) never held any: the live ones are read before
+    /// anything is deleted and put back. Either way only what
+    /// `task_waiting::restorable` lets through comes back.
+    #[serde(default)]
+    pub task_waiting: Option<Vec<crate::task_waiting::WaitingRecord>>,
 }
 
 /// One account's kept place for a vertex of its graph (S13).
@@ -1313,7 +1327,7 @@ mod tests {
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 25);
+        assert_eq!(SCHEMA_VERSION, 26);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )

@@ -1779,6 +1779,46 @@ cargo check && cargo clippy -- -D warnings
   `today`, and the My Day and calendar reads take their day from the
   request.
 
+## Who a Waiting task waits on (#455)
+
+- A row of `task_waiting(task_id, since, owner_id, person_id,
+  company_id)` (migration 078), one per task, its own table so that
+  `Task` and `BackupTask` carry no person. The rules are
+  `common::task_waiting`; the SQL is `repo/task_waiting.rs`.
+- **The day follows the status**, in `TaskRepo::update`'s transaction
+  (`follow_status_on`): becoming Waiting inserts the caller's `today`
+  (the PATCH's, else the server's) with no party; leaving deletes the
+  row; a repeat of Waiting changes nothing. A task created as Waiting,
+  or Waiting before 078, has no row: no day is made up (the
+  `completed_at` rule). `cancel_open_on` leaves a row behind, so every
+  read joins `t.status = 'waiting'`.
+- **SECURITY, who may set a party**: the setter's own person or
+  company, found by id **and** setter in the `INSERT … SELECT` that
+  writes; another account's writes nothing and is the same 404 as a
+  missing one. The foreign keys name the party by `(id, owner_id)`:
+  no writer (a restore) can put one account's person under another's
+  name. Deleting the party sets both columns NULL and keeps the day.
+- **SECURITY, to whom it is named**: the mentions rule. To its owner,
+  with the id; to another reader only while the party's owner can open
+  the node (`owned_or_granted("n", "w.owner_id")`, a column), name only;
+  otherwise `WaitingParty::Someone`. The reader is `&claims.sub`, never
+  an `Option`. It rides on `ListedTask` and `MyDayTask`, never on
+  `Task`.
+- Routes: `GET` after a view check (hidden = missing); `PUT` checks the
+  request (`refusal`), the task, `require_task_editor`, Waiting (422),
+  then the repo. Not in `api_token::ROUTES`. Both are in
+  `a_foreign_thing_reads_exactly_like_a_missing_one`.
+- `UpdateTaskRequest.today` is read leniently: a tab from before S5b
+  sent a `today` of its own, and whatever it holds must not refuse the
+  save.
+- The merge holds the rows after `event_people` and moves them by
+  `UPDATE … SET person_id`. Backup format 26: `task_waiting:
+  Option<Vec<WaitingRecord>>`; `None` puts the live rows back; either
+  way only what `restorable` lets through (task back and Waiting, party
+  of the row's own account, else the day alone). Purge: the
+  `owner_id` column is swept; the rows go with the tasks and the
+  people.
+
 ## Task dependencies (S5d, #338)
 
 - "Task A waits for task B" is a row of `task_dependencies(task_id,
