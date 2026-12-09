@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.65.0] - 2026-12-09
+
 ### Added
 
 - **A prep sheet for a Project** (#449, readiness slice 3): one page to
