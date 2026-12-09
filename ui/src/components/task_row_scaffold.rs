@@ -575,9 +575,20 @@ pub fn TaskEditor(
 }
 
 /// Title classes: wraps below `sm` (phone real estate), truncates at sm+
-/// (list density).
+/// (list density). `task-title` gives a link in it the look of a link
+/// (`input.css`, #445).
 pub const TITLE_CLASS: &str =
-    "text-sm text-stone-800 dark:text-stone-200 min-w-0 break-words sm:truncate";
+    "task-title text-sm text-stone-800 dark:text-stone-200 min-w-0 break-words sm:truncate";
+
+/// Whether a click landed on a link (#445): a row that navigates on a
+/// click leaves this one to the link.
+pub fn on_a_link(ev: &web_sys::MouseEvent) -> bool {
+    use wasm_bindgen::JsCast;
+    ev.target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .and_then(|el| el.closest("a").ok().flatten())
+        .is_some()
+}
 
 /// Compact icon-action button classes; pass the hover colour utilities
 /// (e.g. `"hover:text-red-500 dark:hover:text-red-400"`).

@@ -6,6 +6,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.64.1] - 2026-12-09
+
+### Fixed
+
+- **Links in task titles work** (#445). A link written `[text](url)` in
+  a task's title shows its words as a link, also when it was pasted from
+  a tool that escapes Markdown (`\\[text\\](url)`, which showed as raw
+  syntax: every link title in production was stored that way). The
+  stored title is not rewritten. A web address typed bare is a link too.
+  Links in titles look like links and open in a new tab, and in My Day
+  clicking one (or a person's name) no longer also opens the task's
+  project.
+
 ## [3.64.0] - 2026-12-08
 
 ### Added
