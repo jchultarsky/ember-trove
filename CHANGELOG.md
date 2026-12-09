@@ -6,6 +6,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **API tokens: who is on a Project** (#451; owner decision of
+  2026-12-09). A `people:read` token may read `GET /api/nodes/{id}/people`
+  for any node its account can read. It is answered name and role only
+  (with the person's id, for a mention), never the card, even on the
+  account's own Project. Adding someone stays `people:write`.
+
+### Security
+
+- The members read widens what a `people:read` token can see by name and
+  role only, the shape someone a Project is shared with already sees.
+  The node's own rights check still comes first.
+
 ## [3.67.0] - 2026-12-09
 
 ### Added

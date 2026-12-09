@@ -5,7 +5,9 @@
 //!   bypass. Another owner's person is a 404, the same as a missing one.
 //! - `GET /api/nodes/{id}/people` needs viewer access to the node and is
 //!   redacted per viewer. The person's owner sees the card and the note;
-//!   anyone else (a sharee, the admin) sees name and role only.
+//!   anyone else (a sharee, the admin) sees name and role only. An API
+//!   token (`people:read`, #451) sees name and role only, always, even on
+//!   its own account's node: the owner's decision of 2026-12-09.
 //! - Changing a node's people requires being the node's canonical owner
 //!   (not just an editor, not the admin), and using a person you own. An
 //!   editor can't put their own contacts onto someone else's node, since
@@ -540,6 +542,7 @@ async fn unlink_company(
 async fn node_people(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    token: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path(node_id): Path<Uuid>,
 ) -> Result<Json<Vec<MembershipView>>, ApiError> {
     let node = NodeId(node_id);
@@ -548,7 +551,10 @@ async fn node_people(
     Ok(Json(
         members
             .into_iter()
-            .map(|m| MembershipView::for_viewer(m, &claims.sub))
+            .map(|m| match token {
+                Some(_) => MembershipView::redacted(m),
+                None => MembershipView::for_viewer(m, &claims.sub),
+            })
             .collect(),
     ))
 }
