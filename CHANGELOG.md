@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.68.0] - 2026-12-09
+
 ### Added
 
 - **Readiness, slice 5: the debrief after a call** (#457; no migration,
