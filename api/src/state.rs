@@ -82,6 +82,8 @@ pub struct AppState {
     pub editor_prefs: Arc<dyn EditorPrefRepo>,
     /// The Recent list (#422): owner-only, no token access.
     pub recent: Arc<dyn crate::repo::recent::RecentRepo>,
+    /// The review of quiet projects (#443).
+    pub quiet: Arc<dyn crate::repo::quiet::QuietRepo>,
     /// The account's own vaults (#417, part B): owner-only, no token access.
     pub vaults: Arc<dyn crate::repo::vault::VaultRepo>,
     /// What a person did with their notifications (#433): owner-only, no

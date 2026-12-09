@@ -2935,6 +2935,42 @@ impl crate::repo::recent::RecentRepo for StubRecentRepo {
     }
 }
 
+/// Quiet-project candidates per owner (#443), and the keeps made.
+#[derive(Clone, Default)]
+struct StubQuietRepo {
+    candidates: Arc<std::sync::Mutex<Vec<(String, common::quiet::Candidate)>>>,
+    asked: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl crate::repo::quiet::QuietRepo for StubQuietRepo {
+    async fn candidates(
+        &self,
+        owner: &str,
+    ) -> Result<Vec<common::quiet::Candidate>, EmberTroveError> {
+        self.asked.lock().unwrap().push(owner.to_string());
+        Ok(self
+            .candidates
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(o, _)| o == owner)
+            .map(|(_, c)| c.clone())
+            .collect())
+    }
+    async fn keep(&self, owner: &str, node: NodeId) -> Result<bool, EmberTroveError> {
+        let mut rows = self.candidates.lock().unwrap();
+        let Some((_, c)) = rows
+            .iter_mut()
+            .find(|(o, c)| o == owner && c.node_id == node)
+        else {
+            return Ok(false);
+        };
+        c.kept_at = Some(common::when::Timestamp::now());
+        Ok(true)
+    }
+}
+
 /// What people did with their notifications (#433), in memory, per account.
 #[derive(Clone, Default)]
 struct StubNotificationRepo {
@@ -3144,6 +3180,7 @@ fn test_state() -> AppState {
         webhooks: Arc::new(StubWebhookRepo),
         editor_prefs: Arc::new(StubEditorPrefRepo),
         recent: Arc::new(StubRecentRepo::default()),
+        quiet: Arc::new(StubQuietRepo::default()),
         vaults: Arc::new(StubVaultRepo::default()),
         notifications: Arc::new(StubNotificationRepo::default()),
         usage: Arc::new(StubUsageRepo::default()),
@@ -13976,6 +14013,100 @@ async fn a_refused_request_says_why_in_json() {
     let (status, answer) = token_call_with(state, "GET", "/something/new", TOKEN_A, "").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(answer.is_empty(), "{answer}");
+}
+
+// ── The review of quiet projects (#443) ─────────────────────────────────────
+
+fn quiet_app(who: common::auth::AuthClaims) -> (Router, StubQuietRepo) {
+    let quiet = StubQuietRepo::default();
+    let mut state = test_state();
+    state.quiet = Arc::new(quiet.clone());
+    let app = Router::new()
+        .nest("/dashboard/quiet", crate::routes::quiet::router())
+        .layer(axum::Extension(who))
+        .with_state(state);
+    (app, quiet)
+}
+
+fn quiet_candidate(title: &str) -> common::quiet::Candidate {
+    let long_ago = common::when::Timestamp::from_unix_seconds(1_000_000_000).unwrap();
+    common::quiet::Candidate {
+        node_id: NodeId(Uuid::new_v4()),
+        title: title.into(),
+        touches: common::quiet::Touches {
+            node: long_ago,
+            note: None,
+            task: None,
+            brief: None,
+            event: None,
+        },
+        kept_at: None,
+    }
+}
+
+/// The review is read for the caller alone, an admin included, and a keep
+/// of a project that is not the caller's own is the same 404 as a missing
+/// one, with nothing kept.
+#[tokio::test]
+async fn the_quiet_review_is_the_callers_own_and_an_admin_keeps_nothing_of_anyone_elses() {
+    let (app, quiet) = quiet_app(admin_claims());
+    let admin = admin_claims().sub;
+    let mine = quiet_candidate("mine");
+    let theirs = quiet_candidate("theirs");
+    quiet.candidates.lock().unwrap().extend([
+        (admin.clone(), mine.clone()),
+        ("someone".into(), theirs.clone()),
+    ]);
+
+    let req = Request::builder()
+        .uri("/dashboard/quiet")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let review: common::quiet::QuietReview = serde_json::from_slice(&body).unwrap();
+    let ids: Vec<NodeId> = review.projects.iter().map(|p| p.node_id).collect();
+    assert_eq!(ids, [mine.node_id]);
+    assert_eq!(review.after_days, common::quiet::QUIET_AFTER_DAYS);
+
+    let foreign = format!("/dashboard/quiet/{}/keep", theirs.node_id.0);
+    let missing = format!("/dashboard/quiet/{}/keep", Uuid::new_v4());
+    assert_eq!(
+        send_to(&app, "PUT", &foreign, "").await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send_to(&app, "PUT", &missing, "").await,
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        quiet
+            .candidates
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, c)| c.kept_at.is_none()),
+        "nothing kept"
+    );
+
+    // Keeping one's own takes it out of the review.
+    let own = format!("/dashboard/quiet/{}/keep", mine.node_id.0);
+    let req = Request::builder()
+        .method("PUT")
+        .uri(&own)
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let review: common::quiet::QuietReview = serde_json::from_slice(&body).unwrap();
+    assert!(review.projects.is_empty());
+    assert!(quiet.asked.lock().unwrap().iter().all(|who| *who == admin));
 }
 
 // ── The Recent list (#422) ───────────────────────────────────────────────────

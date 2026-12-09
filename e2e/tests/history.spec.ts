@@ -193,6 +193,8 @@ async function declareInPage(page: Page, state: string) {
   await expect(chip).toHaveAttribute('aria-disabled', 'false');
   await chip.click();
   await page.getByTestId(`project-state-option-${state}`).click();
+  // Parking asks for a handover note first (#443).
+  if (state === 'parked') await page.getByTestId('park-without-note').click();
   await expect(chip).toHaveAttribute('data-state', state);
   await expect(chip).toHaveAttribute('aria-disabled', 'false');
 }

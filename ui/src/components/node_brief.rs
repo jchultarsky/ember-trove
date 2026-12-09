@@ -155,7 +155,7 @@ pub fn BriefBody(brief: ProjectBrief, #[prop(optional)] compact: bool) -> impl I
 /// The editor's state. Signals, so the typed text outlives a re-render of
 /// the section (a reload of the Brief while the editor is open).
 #[derive(Clone, Copy)]
-struct BriefForm {
+pub(crate) struct BriefForm {
     headline: RwSignal<String>,
     pitch: RwSignal<String>,
     points: RwSignal<String>,
@@ -172,10 +172,13 @@ struct BriefForm {
     /// The people the Brief came with, as this reader knows them: the
     /// pickers' known names (#426).
     known: RwSignal<Vec<common::mention::MentionName>>,
+    /// The three fields as `load` put them, so a park can tell whether
+    /// anything was typed (#443): an unchanged Brief is not saved again.
+    loaded: RwSignal<(String, String, String)>,
 }
 
 impl BriefForm {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             headline: RwSignal::new(String::new()),
             pitch: RwSignal::new(String::new()),
@@ -187,11 +190,12 @@ impl BriefForm {
             busy: RwSignal::new(false),
             confirm_remove: RwSignal::new(false),
             known: RwSignal::new(Vec::new()),
+            loaded: RwSignal::new((String::new(), String::new(), String::new())),
         }
     }
 
     /// Start editing `current` (or a first Brief).
-    fn load(&self, current: Option<&ProjectBrief>) {
+    pub(crate) fn load(&self, current: Option<&ProjectBrief>) {
         self.headline
             .set(current.and_then(|b| b.headline.clone()).unwrap_or_default());
         self.pitch
@@ -209,6 +213,21 @@ impl BriefForm {
         self.confirm_remove.set(false);
         self.known
             .set(current.map(|b| b.mentions.clone()).unwrap_or_default());
+        self.loaded.set(self.fields());
+    }
+
+    fn fields(&self) -> (String, String, String) {
+        (
+            self.headline.get_untracked(),
+            self.pitch.get_untracked(),
+            self.points.get_untracked(),
+        )
+    }
+
+    /// Whether the fields hold what `load` put in them.
+    pub(crate) fn unchanged(&self) -> bool {
+        self.loaded
+            .with_untracked(|loaded| *loaded == self.fields())
     }
 
     fn input(&self) -> BriefInput {
@@ -244,7 +263,7 @@ impl BriefForm {
 
 /// How an edit ended, for the section to act on.
 #[derive(Clone, Copy, Default)]
-struct Done {
+pub(crate) struct Done {
     /// The node's body changed too (its Status section moved out).
     body_changed: bool,
 }
@@ -280,7 +299,7 @@ async fn remove_status_section(node_id: NodeId, body: String, version: Timestamp
 }
 
 #[component]
-fn BriefEditor(
+pub(crate) fn BriefEditor(
     node_id: NodeId,
     form: BriefForm,
     /// The body's Status section, if it has one that fits a Brief.
@@ -289,7 +308,13 @@ fn BriefEditor(
     body_version: Timestamp,
     on_done: Callback<Done>,
     on_cancel: Callback<()>,
+    /// The park dialog's editor (#443): its commit is "Park", an unchanged
+    /// Brief is not saved again, no Brief is removed from here, and this
+    /// runs for "Park without changing the Brief".
+    #[prop(optional)]
+    park_without: Option<Callback<()>>,
 ) -> impl IntoView {
+    let parking = park_without.is_some();
     let headline_ref: NodeRef<leptos::html::Input> = NodeRef::new();
     let pitch_ref: NodeRef<leptos::html::Textarea> = NodeRef::new();
     let points_ref: NodeRef<leptos::html::Textarea> = NodeRef::new();
@@ -322,6 +347,12 @@ fn BriefEditor(
         if form.busy.get_untracked() {
             return;
         }
+        // Parking with the Brief as it was: nothing to save (#443). A save
+        // would date the old words as new.
+        if parking && form.unchanged() {
+            on_done.run(Done::default());
+            return;
+        }
         let input = form.input();
         if let Err(e) = normalize(&input) {
             form.error.set(Some(sentence(&e.to_string())));
@@ -337,6 +368,8 @@ fn BriefEditor(
                 Ok(_) => {
                     let body_changed = match moved_body {
                         Some(body) => remove_status_section(node_id, body, body_version).await,
+                        // The park says what happened, once it has.
+                        None if parking => false,
                         None => {
                             push_toast(ToastLevel::Success, "Brief saved");
                             false
@@ -517,7 +550,7 @@ fn BriefEditor(
             {move || form.error.get().map(|message| view! {
                 <p class="text-xs text-heat-max" role="alert" data-testid="brief-error">
                     {message}
-                    {form.outdated.get().then(|| view! {
+                    {(form.outdated.get() && !parking).then(|| view! {
                         " "
                         <button type="button" class=LINK_BUTTON
                             on:click=move |_| { on_done.run(Done::default()); }>
@@ -552,22 +585,34 @@ fn BriefEditor(
                 view! {
                     <div class="flex items-center justify-between gap-2">
                         <div>
-                            {move || form.base.get().is_some().then(|| view! {
+                            {move || (form.base.get().is_some() && !parking).then(|| view! {
                                 <IconButton icon="delete" label="Remove brief"
                                     variant=IconButtonVariant::Danger
                                     on_click=Callback::new(move |()| form.confirm_remove.set(true)) />
                             })}
                         </div>
-                        <div class="flex gap-2">
+                        <div class="flex flex-wrap justify-end gap-2">
                             <button type="button" class=QUIET_BUTTON
                                 on:click=move |_| on_cancel.run(())>
                                 "Cancel"
                             </button>
+                            {park_without.map(|without| view! {
+                                <button type="button" class=QUIET_BUTTON
+                                    data-testid="park-without-note"
+                                    disabled=move || form.busy.get()
+                                    on:click=move |_| without.run(())>
+                                    "Park without changing the Brief"
+                                </button>
+                            })}
                             <button type="submit" class=COMMIT_BUTTON
                                 disabled=move || form.busy.get()>
                                 <span class="material-symbols-outlined" style="font-size: 16px;"
-                                    aria-hidden="true">"check"</span>
-                                {move || if form.busy.get() { "Saving\u{2026}" } else { "Save" }}
+                                    aria-hidden="true">{if parking { "pause_circle" } else { "check" }}</span>
+                                {move || match (form.busy.get(), parking) {
+                                    (true, _) => "Saving\u{2026}",
+                                    (false, true) => "Park",
+                                    (false, false) => "Save",
+                                }}
                             </button>
                         </div>
                     </div>

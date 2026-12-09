@@ -334,6 +334,15 @@ CI job is too slow a feedback loop for selector work.
   named by the title. A fixture titled "e2e exit revert …" made
   `getByRole('button', { name: 'Revert' })` a strict-mode violation.
   Give page controls `exact: true`, or scope them to `main`.
+- **Parking asks first** (#443, park_handover.spec.ts): choosing Parked
+  on the chip, or a card's Park button, opens
+  `getByRole('dialog', { name: 'Park this project' })`. A spec that only
+  wants the state presses `getByTestId('park-without-note')`; "Park" is
+  `getByRole('button', { name: 'Park', exact: true })`. The quiet review
+  is `quiet-review` (`quiet-notice`, `quiet-toggle`, `quiet-list`,
+  `quiet-row`, `quiet-park-all`). Nothing can make a project quiet
+  through the API, so the spec serves `/api/dashboard/quiet` over real
+  projects (`serveQuiet`) and lets Park and Keep reach the real API.
 - **The Project Plan** (S12, plan.spec.ts): a Project's page has
   `node-plan` and no `node-events` (an Area the reverse). Rows are
   `plan-row` with `data-kind` (`milestone`, `event`, `task`); an event

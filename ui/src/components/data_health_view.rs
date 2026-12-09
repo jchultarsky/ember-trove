@@ -775,7 +775,7 @@ fn FixControl(
                     return;
                 }
                 busy.set(true);
-                crate::components::project_state::declare(
+                crate::components::project_state::declare_without_note(
                     node,
                     state,
                     move |_| finish(Ok(done.to_string())),
