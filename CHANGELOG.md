@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.67.0] - 2026-12-09
+
 ### Added
 
 - **Readiness, slice 2: who a Waiting task waits on, and since when**
