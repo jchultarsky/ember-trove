@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Tooling
+
+- Dependencies refreshed to their latest compatible versions (195
+  crates, among them the AWS SDK, ammonia and serde). serde 1.0.229,
+  which the lockfile held, was yanked; it is now 1.0.230.
+
 ## [3.64.1] - 2026-12-09
 
 ### Fixed
