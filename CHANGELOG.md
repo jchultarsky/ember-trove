@@ -6,6 +6,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.65.1] - 2026-12-09
+
+### Fixed
+
+- **A token refused a read of people is told where the directory is**
+  (#451). `GET /api/people`, a person's routes, `POST
+  /api/people/search` and `GET /api/nodes/{id}/people` stay closed to
+  every token (they give the whole card), but the 403 now names the
+  routes `people:read` opens to find a person: `GET
+  /api/people/directory`, `POST /api/people/directory/search` and `GET
+  /api/people/directory/{id}`. It said only "no token may call it", which
+  read as "there is no way in". Access is unchanged.
+
 ## [3.65.0] - 2026-12-09
 
 ### Added
