@@ -22366,6 +22366,42 @@ mod event_tests {
         assert_eq!(listed, ["on alice's", "bob's on alice's"]);
     }
 
+    /// #453: every read of an event says its node's kind beside its
+    /// title (the Agenda offers a Project's prep sheet), and a private
+    /// event has none.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn an_events_node_kind_rides_with_its_title(pool: PgPool) {
+        use common::node::NodeType;
+        let repo = PgEventRepo::new(pool.clone());
+        let p = project(&pool, "alice", "A project").await;
+        let a = NodeId(insert_raw_node(&pool, "alice", "area", "An area", "").await);
+        own(&pool, a, "alice").await;
+        let on_p = make(&repo, "alice", input("on the project", 3, Some(p))).await;
+        make(&repo, "alice", input("on the area", 4, Some(a))).await;
+        make(&repo, "alice", input("private", 5, None)).await;
+
+        let kinds: Vec<(String, Option<NodeType>)> = repo
+            .list("alice", day(1), day(31))
+            .await
+            .unwrap()
+            .events
+            .into_iter()
+            .map(|e| (e.event.title, e.node_kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("on the project".to_string(), Some(NodeType::Project)),
+                ("on the area".to_string(), Some(NodeType::Area)),
+                ("private".to_string(), None),
+            ]
+        );
+        let of_area = repo.list_for_node(a, "alice", false).await.unwrap();
+        assert_eq!(of_area.events[0].node_kind, Some(NodeType::Area));
+        let stored = repo.get(on_p.id).await.unwrap();
+        assert_eq!(stored.node_kind, Some(NodeType::Project));
+    }
+
     /// Order: by day, then events with no time, then by time. A time is
     /// kept as written and an event reads back as it was stored.
     #[sqlx::test(migrations = "../migrations")]

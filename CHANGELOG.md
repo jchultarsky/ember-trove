@@ -6,6 +6,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.66.0] - 2026-12-09
+
+### Added
+
+- **Readiness, slice 4: the Agenda on My Day** (#453; no migration, no
+  route). Above Today, the reader's events for today and the next two
+  working days (so on a Friday, Monday is in view), by day, untimed
+  first, then by time. Each row has its time, title, label, the reader's
+  own People and its node, and **Prep**, a link to the Project's prep
+  sheet. Not there while loading or when the window is empty; a failed
+  read is one line and a retry. The rules are `common::agenda`.
+  An event's answer now carries `node_kind` beside `node_title`, read
+  from the same join and under the same check, so nothing new is
+  revealed. The README says how a token records a call with
+  `events:write`.
+
 ## [3.65.1] - 2026-12-09
 
 ### Fixed

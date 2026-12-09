@@ -363,6 +363,12 @@ CI job is too slow a feedback loop for selector work.
   a `<title>`. Tasks are hidden until the legend's "Tasks" button is
   pressed. Drag one with in-page touch events, as for nodes, and read
   `vertex_positions` from `GET /api/graph`. Fixtures hold `e2e gx`.
+- **The Agenda** (#453, agenda.spec.ts): `agenda`, with `agenda-day`
+  (`data-date`) holding an `h3` of its words and `agenda-event` rows
+  (`agenda-time`, `agenda-label`, `agenda-node`, `agenda-prep`). Other
+  specs' events can be in the window: filter rows by the spec's stamp,
+  and fake `/api/events` (`isEvents`) to test the empty strip. The
+  window's last day is two working days on (`lastOffset`).
 - **The prep sheet** (#449, prep_sheet.spec.ts): `prep-sheet`, with
   `prep-brief`, `prep-moves` (`prep-we-owe`, `prep-they-owe`; a row is
   `prep-task` with `data-prep-task`, its age `prep-changed`),

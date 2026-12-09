@@ -5,6 +5,10 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-11-30)
 
+- **Readiness, slice 4: the Agenda on My Day** (#453; no migration, no
+  route). Every event in today plus two working days (owner-approved
+  recommendations of 2026-12-09), Prep on a Project's. `node_kind` on
+  `ListedEvent`. Calls are recorded by Muse with `events:write`.
 - **Readiness, slice 3: the prep sheet** (#449; no migration, no route).
   A view over the Project page's own reads; rules in `common::prep`.
   "Since" is the last occurred event, else 30 days (owner-approved
