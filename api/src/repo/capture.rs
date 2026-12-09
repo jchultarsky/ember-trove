@@ -122,6 +122,7 @@ impl From<Row> for Capture {
             color: CaptureColor::from_key(&r.color),
             created_at: r.created_at,
             updated_at: r.updated_at,
+            mentions: Vec::new(),
         }
     }
 }

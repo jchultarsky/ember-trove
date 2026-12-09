@@ -288,6 +288,12 @@ CI job is too slow a feedback loop for selector work.
   task row (`a.mention`, `span.mention`, `.mention-unresolved`). Names
   come with `GET /api/nodes/{id}/brief` as `mentions` (absent when
   none). A "Mentioned in" row says `Brief`.
+- **Capture and template mentions** (#426,
+  capture_template_mentions.spec.ts): a capture's names are in
+  `capture-body`; a template card is `template-card`, its preview
+  `template-preview`, its edit button `button[title="Edit"]`, its body
+  `#template-body-markdown`. Names come with `GET /api/captures` and
+  `/api/templates` as `mentions`.
 - **People at a collision** (S8b, people_collision.spec.ts):
   - Test ids: `carry-over`, `carry-review`, `carried-mark`,
     `carry-kept-edit`; on a node `add-here`, `already-here`,

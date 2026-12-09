@@ -19620,6 +19620,37 @@ mod mentions {
         assert_eq!(listed[0].tasks, 2);
     }
 
+    /// SECURITY (#426, slice 3): a capture's or a template's names are its
+    /// reader's own People only. Another account's person, or nobody, is
+    /// answered nothing; an id merged away is answered as the one kept,
+    /// under the id the text holds.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn own_names_tell_only_the_readers_own_people(pool: PgPool) {
+        let ada = someone(&pool, "alice", "Ada").await;
+        let abe = someone(&pool, "alice", "Abe").await;
+        let bea = someone(&pool, "bob", "Bea Secret").await;
+        let repo = PgMentionRepo::new(pool.clone());
+        let nobody = PersonId(Uuid::new_v4());
+        let names = repo
+            .own_names("alice", &[ada.id, bea.id, nobody])
+            .await
+            .expect("names");
+        assert_eq!(told(names), [("Ada".to_string(), true)]);
+        assert!(
+            repo.own_names("bob", &[ada.id])
+                .await
+                .expect("names")
+                .is_empty()
+        );
+
+        merged(&pool, "alice", ada.id, abe.id).await.expect("merge");
+        let names = repo.own_names("alice", &[abe.id]).await.expect("names");
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].person_id, abe.id, "under the id the text holds");
+        assert_eq!(names[0].display_name, "Ada");
+        assert_eq!(names[0].links_to, Some(ada.id));
+    }
+
     // ── Mentions in a Brief (#426, slice 2) ───────────────────────────
 
     /// Save `points` as the node's Brief, by `by`, against the version

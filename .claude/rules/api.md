@@ -491,6 +491,29 @@ cargo check && cargo clippy -- -D warnings
   inserts them after the Briefs.
 - "Mentioned in" counts it as `PersonMention.in_brief`.
 
+## Mentions in captures and templates (#426, slice 3)
+
+- **Owner-only texts keep no rows.** A capture and a template have one
+  writer and one reader, their owner, so every token in them is one the
+  owner typed. Their names are read on each answer with
+  `MentionRepo::own_names(reader, held)`: the reader's **own** people
+  only (`p.owner_id = $1`), through aliases (`HELD_IS_THEIRS`).
+  `routes::own_mentions::name_own` fills `Capture::mentions` and
+  `NodeTemplate::mentions` in every route that answers one. Never read
+  them with `named_to` or for anyone but `claims.sub`.
+- **Template writes are owner only, no admin bypass** (owner decision
+  taken under the standing go-ahead, 2026-12-08): `write_check` in
+  `routes/templates.rs` (403 for an admin, the 404 of `or_missing` for
+  anyone else). An admin still reads them. Without it an admin could
+  plant a token of another account's person in that account's template,
+  and the owner's next node made from it is the owner's own save, which
+  makes the row. `an_admin_reads_another_accounts_template_and_cannot_write_it`
+  holds it; the stub panics on a write.
+- Converting a capture, or making a node from a template, runs that
+  save's own rule: the new text's mentions are added by its saver.
+- A capture is never in "Mentioned in" (owner decision under the same
+  go-ahead): it is not a node.
+
 ## Merging two people (S8c, #363)
 
 - `GET /people/{kept}/merge?from={gone}` answers the plan

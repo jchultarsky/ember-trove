@@ -1130,6 +1130,7 @@ fn stub_capture(id: Uuid, owner: &str, body: &str) -> common::capture::Capture {
         color: STUB_STORED_COLOR,
         created_at: Timestamp::now(),
         updated_at: Timestamp::now(),
+        mentions: Vec::new(),
     }
 }
 
@@ -1940,6 +1941,18 @@ impl crate::repo::mention::MentionRepo for StubMentionRepo {
             vec![Self::ada(reader)]
         })
     }
+    async fn own_names(
+        &self,
+        reader: &str,
+        held: &[common::id::PersonId],
+    ) -> Result<Vec<common::mention::MentionName>, EmberTroveError> {
+        MENTION_READERS.with(|v| v.borrow_mut().push(("own_names", reader.to_string())));
+        Ok(if held.is_empty() {
+            vec![]
+        } else {
+            vec![Self::ada(reader)]
+        })
+    }
     async fn for_notes(
         &self,
         notes: &[(common::id::NoteId, Vec<common::id::PersonId>)],
@@ -2419,6 +2432,7 @@ impl TemplateRepo for StubTemplateRepo {
             created_by: "someone-else".to_string(),
             created_at: Timestamp::now(),
             updated_at: Timestamp::now(),
+            mentions: Vec::new(),
         })
     }
     async fn create(
@@ -2430,13 +2444,13 @@ impl TemplateRepo for StubTemplateRepo {
     }
     async fn update(
         &self,
-        _: TemplateId,
+        id: TemplateId,
         _: UpdateTemplateRequest,
     ) -> Result<NodeTemplate, EmberTroveError> {
-        unimplemented!()
+        panic!("a write reached another account's template {id:?}");
     }
-    async fn delete(&self, _: TemplateId) -> Result<(), EmberTroveError> {
-        unimplemented!()
+    async fn delete(&self, id: TemplateId) -> Result<(), EmberTroveError> {
+        panic!("a delete reached another account's template {id:?}");
     }
     async fn set_default(&self, _: TemplateId, _: &str) -> Result<NodeTemplate, EmberTroveError> {
         // The repo's own rule: not yours and not there are one answer.
@@ -5416,6 +5430,37 @@ async fn a_foreign_thing_reads_exactly_like_a_missing_one() {
     }
 }
 
+/// SECURITY (#426, slice 3): an admin reads someone else's template, but
+/// may not change or delete it. A plain 403 (they can see it), and the
+/// stub panics if a write reaches the repo.
+#[tokio::test]
+async fn an_admin_reads_another_accounts_template_and_cannot_write_it() {
+    use crate::routes::templates;
+    let uri = format!("/templates/{}", Uuid::from_u128(AZ_FOREIGN_TEMPLATE));
+    let body = serde_json::json!({ "name": "t", "node_type": "article", "body": "b" });
+    for (method, want) in [
+        ("GET", StatusCode::OK),
+        ("PUT", StatusCode::FORBIDDEN),
+        ("DELETE", StatusCode::FORBIDDEN),
+    ] {
+        let resp = Router::new()
+            .nest("/templates", templates::router())
+            .layer(axum::Extension(admin_claims()))
+            .with_state(test_state())
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(&uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), want, "{method}");
+    }
+}
+
 /// The other half: someone who can already see the thing is told plainly
 /// that they may not change it, and may read what a viewer may read.
 #[tokio::test]
@@ -6505,6 +6550,36 @@ async fn an_admin_cannot_reach_someone_elses_capture() {
             StatusCode::NOT_FOUND
         );
     }
+}
+
+/// #426, slice 3: a capture's mentions ride on its answer, read for the
+/// caller among their own People; a capture with no token is not asked.
+#[tokio::test]
+async fn a_captures_names_are_read_for_its_owner() {
+    mention_reads();
+    let ada =
+        common::mention::mention_token("Ada", common::id::PersonId(Uuid::from_u128(AZ_PERSON)));
+    let (status, body) = capture_call(
+        fake_claims(),
+        json_req(
+            "POST",
+            "/captures",
+            serde_json::json!({ "body": format!("Call {ada}") }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["mentions"][0]["display_name"], "Ada");
+    assert_eq!(mention_reads(), [("own_names", "test-sub".to_string())]);
+
+    let (status, list) = capture_call(
+        fake_claims(),
+        Request::get("/captures").body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(list[0].get("mentions").is_none(), "{list}");
+    assert_eq!(mention_reads(), []);
 }
 
 #[tokio::test]

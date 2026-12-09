@@ -99,6 +99,12 @@ pub struct Capture {
     pub color: CaptureColor,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// The people its text mentions, as its reader may be told them
+    /// (#426, slice 3): only the **reader's own** People, worked out when
+    /// the route answers (`MentionRepo::own_names`). Never stored, never
+    /// in a backup.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<crate::mention::MentionName>,
 }
 
 /// `POST /captures` and `PATCH /captures/{id}`. The limit counts
@@ -298,6 +304,7 @@ pub fn from_nodeless_note(note: &BackupNote) -> Option<Capture> {
         color: CaptureColor::Default,
         created_at: note.created_at,
         updated_at: note.updated_at,
+        mentions: Vec::new(),
     })
 }
 
@@ -345,6 +352,7 @@ pub fn from_nodeless_task(task: &BackupTask) -> Option<Capture> {
         color: CaptureColor::Default,
         created_at: task.created_at,
         updated_at: task.updated_at,
+        mentions: Vec::new(),
     })
 }
 

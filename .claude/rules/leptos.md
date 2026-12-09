@@ -782,6 +782,13 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   (`for_line` on the headline); a field's keydown stops propagation
   when the picker used the key, so Enter on a highlighted person never
   reaches the form's submit, and Ctrl/⌘+Enter still saves.
+- **A capture's and a template's names** (#426, slice 3): a capture
+  card renders `render_capture_named(body, &names)` (the checked path,
+  line breaks kept), with `names` a `StoredValue` set from the list and
+  then from each save's answer; a template's preview is `render_note`.
+  The capture editors (`ResizableEditor`, the card and Quick capture)
+  pass `mentions=` with `no_vault`; the template's body textarea wires
+  its own `MentionPicker` as the Brief's fields do.
 - **A mention's link is `MentionName::link_target()`**, never
   `person_id`: after a merge the token's id can be an alias, which is
   no page.
