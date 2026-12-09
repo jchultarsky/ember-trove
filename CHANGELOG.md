@@ -6,6 +6,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Documentation
+
+- README: the quiet review's two endpoints, parking with a handover, and
+  links in task titles.
+
 ### Tooling
 
 - Dependencies refreshed to their latest compatible versions (195
