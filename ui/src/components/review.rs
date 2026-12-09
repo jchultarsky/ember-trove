@@ -5,12 +5,19 @@
 //!   (`/tasks/all`: sections "They owe" and "We owe, overdue", and the
 //!   tasks of "Next week"), the week's events (`/events`), and the quiet
 //!   review (its own section, as on the dashboard).
-//! - Nothing here writes; every row is a link to where the thing is
-//!   changed. A title, a name and a label are text.
+//! - Nothing here writes but slice 2's two controls on a call (#460):
+//!   Debrief (the shared `DebriefButton`) and "No debrief needed" (the
+//!   reader's own mark, with Undo). Every other row is a link to where
+//!   the thing is changed. A title, a name and a label are text.
+//! - The calls are a read of their own (`/events` over
+//!   `review::calls_window`); `review::calls_to_debrief` decides which.
 //! - Every day is the reader's own (`local_today`).
 
+use common::event::ListedEvent;
+use common::id::EventId;
 use common::review::{
-    AheadItem, ahead, preps, they_owe, we_owe_overdue, week_ahead, younger_words,
+    AheadItem, ahead, calls_to_debrief, calls_window, preps, they_owe, we_owe_overdue, week_ahead,
+    younger_words,
 };
 use common::task::MyDayTask;
 use common::task_waiting::age_words;
@@ -58,6 +65,15 @@ pub fn ReviewView() -> impl IntoView {
     let (from, to) = week_ahead(today);
     let events = LocalResource::new(move || crate::api::fetch_events(from, to));
     let quiet_refresh = RwSignal::new(0u32);
+    let (calls_from, calls_to) = calls_window(today);
+    let calls = LocalResource::new(move || crate::api::fetch_events(calls_from, calls_to));
+    // A debrief saved here: the call leaves the list, and its tasks show.
+    provide_context(crate::components::debrief::DebriefWritten(Callback::new(
+        move |()| {
+            calls.refetch();
+            tasks.refetch();
+        },
+    )));
 
     view! {
         <div class="flex flex-col h-full" data-testid="review-page">
@@ -68,11 +84,12 @@ pub fn ReviewView() -> impl IntoView {
                     Some(Err(_)) => view! {
                         <LoadError what="your tasks" on_retry=Callback::new(move |()| tasks.refetch()) />
                     }.into_any(),
-                    Some(Ok(list)) => view! {
-                        <TheyOweSection tasks=list.clone() today=today />
-                        <OverdueSection tasks=list today=today />
-                    }.into_any(),
+                    Some(Ok(list)) => view! { <TheyOweSection tasks=list today=today /> }.into_any(),
                 }}
+                <CallsSection calls=calls today=today />
+                {move || tasks.get().and_then(Result::ok).map(|list| view! {
+                    <OverdueSection tasks=list today=today />
+                })}
                 <AheadSection tasks=tasks events=events today=today />
                 <section class=SECTION data-testid="review-quiet" aria-labelledby="review-quiet-h">
                     <h2 id="review-quiet-h" class=H2>"Quiet projects"</h2>
@@ -120,6 +137,121 @@ fn TheyOweSection(tasks: Vec<MyDayTask>, today: Date) -> impl IntoView {
             }).collect_view()}
             {rest.map(|r| view! { <p class=META data-testid="review-they-owe-rest">{r}</p> })}
         </section>
+    }
+}
+
+/// Section 2: calls of the last two weeks with no debrief (D7).
+#[component]
+fn CallsSection(
+    calls: LocalResource<Result<common::event::EventList, crate::error::UiError>>,
+    today: Date,
+) -> impl IntoView {
+    // Calls marked here, gone from the list until Undo or the next read.
+    let hidden: RwSignal<Vec<EventId>> = RwSignal::new(Vec::new());
+    move || {
+        let list = match calls.get() {
+            None => return view! { <section class=SECTION><p class=META>"Loading\u{2026}"</p></section> }.into_any(),
+            Some(Err(_)) => {
+                return view! {
+                    <section class=SECTION data-testid="review-calls">
+                        <LoadError what="your calls" on_retry=Callback::new(move |()| calls.refetch()) />
+                    </section>
+                }
+                .into_any();
+            }
+            Some(Ok(l)) => l.events,
+        };
+        let now = crate::components::debrief::local_time_of_day();
+        let shown = Signal::derive(move || {
+            let hide = hidden.get();
+            calls_to_debrief(&list, today, now)
+                .into_iter()
+                .filter(|e| !hide.contains(&e.event.id))
+                .collect::<Vec<_>>()
+        });
+        view! {
+            <section class=SECTION data-testid="review-calls" aria-labelledby="review-calls-h">
+                <h2 id="review-calls-h" class=H2>"Calls not debriefed"</h2>
+                {move || shown.get().is_empty().then(|| view! {
+                    <p class=META data-testid="review-calls-none">"Every call of the last two weeks is debriefed."</p>
+                })}
+                <ul class="space-y-1">
+                    <For each=move || shown.get() key=|e| e.event.id let:e>
+                        {call_row(e, today, hidden)}
+                    </For>
+                </ul>
+            </section>
+        }
+        .into_any()
+    }
+}
+
+/// One call: when, its title, its Project, Debrief and "No debrief needed".
+fn call_row(e: ListedEvent, today: Date, hidden: RwSignal<Vec<EventId>>) -> impl IntoView {
+    let id = e.event.id;
+    let title = e.event.title.clone();
+    let when = format!(
+        "{}{}",
+        common::plan::day_words(e.event.on_day, today),
+        e.event
+            .at_time
+            .map(|t| format!(" {}", t.strf("%H:%M")))
+            .unwrap_or_default()
+    );
+    let project = e.event.node_id.zip(e.node_title.clone());
+    let node = e.event.node_id;
+    let busy = RwSignal::new(false);
+    let mark = Callback::new(move |()| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        wasm_bindgen_futures::spawn_local(async move {
+            match crate::api::mark_no_debrief_needed(id, true).await {
+                Ok(()) => {
+                    hidden.try_update(|h| h.push(id));
+                    crate::components::toast::push_undo_toast(
+                        "Marked: no debrief needed.",
+                        std::sync::Arc::new(move || {
+                            wasm_bindgen_futures::spawn_local(async move {
+                                match crate::api::mark_no_debrief_needed(id, false).await {
+                                    Ok(()) => {
+                                        hidden.try_update(|h| h.retain(|x| *x != id));
+                                    }
+                                    Err(err) => crate::components::toast::push_toast(
+                                        crate::components::toast::ToastLevel::Error,
+                                        format!("Couldn\u{2019}t undo: {err}"),
+                                    ),
+                                }
+                            });
+                        }),
+                    );
+                }
+                Err(err) => crate::components::toast::push_toast(
+                    crate::components::toast::ToastLevel::Error,
+                    format!("Couldn\u{2019}t mark the call: {err}"),
+                ),
+            }
+            busy.try_set(false);
+        });
+    });
+    view! {
+        <li class="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="review-call"
+            data-event-id=id.to_string()>
+            <span class=format!("{META} tabular-nums")>{when}</span>
+            <span class=format!("{ROW} font-medium")>{title.clone()}</span>
+            {project.map(|(pid, ptitle)| view! {
+                <span class=META>" · "<a class=LINK href=format!("/nodes/{pid}")>{ptitle}</a></span>
+            })}
+            <span class="ml-auto flex items-center gap-1">
+                {node.map(|n| view! {
+                    <crate::components::debrief::DebriefButton node_id=n event=Some(e.clone())
+                        label=format!("Debrief {title}") test_id="review-debrief" />
+                })}
+                <crate::components::icon_button::IconButton icon="check"
+                    label=format!("No debrief needed for {title}") on_click=mark />
+            </span>
+        </li>
     }
 }
 

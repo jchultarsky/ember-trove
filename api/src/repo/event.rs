@@ -194,12 +194,42 @@ pub trait EventRepo: Send + Sync {
         person: PersonId,
         owner: &str,
     ) -> Result<Vec<EventPerson>, EmberTroveError>;
+
+    /// `(debriefed, no_debrief_needed)` of one event for `subject`, as
+    /// the lists read them (`review_cols`). The route reaches it first.
+    async fn review_of(
+        &self,
+        event: EventId,
+        subject: &str,
+    ) -> Result<(bool, bool), EmberTroveError>;
+
+    /// Mark (`on`) or unmark an event "No debrief needed" for `subject`
+    /// alone (#460, D4). Idempotent. The route reaches the event first.
+    async fn set_no_debrief_needed(
+        &self,
+        event: EventId,
+        subject: &str,
+        on: bool,
+    ) -> Result<(), EmberTroveError>;
 }
 
 pub(crate) const PERSON_NOT_FOUND: &str = "person not found";
 
 /// SQL: the bound person's own People on the event aliased `e`, as a
 /// JSON list of [`EventPerson`], by name. `$owner` is always a person.
+/// SQL: what the weekly review needs of a listed event aliased `e`
+/// (#460): whether a live note debriefs it, and whether the reader at
+/// `${reader}` marked it "No debrief needed". Every list reads it.
+fn review_cols(reader: u8) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM node_notes dn \
+                 WHERE dn.debrief_of = e.id AND dn.deleted_at IS NULL) AS debriefed, \
+         EXISTS (SELECT 1 FROM review_marks rm \
+                 WHERE rm.event_id = e.id AND rm.subject_id = ${reader}::text) \
+           AS no_debrief_needed"
+    )
+}
+
 fn people_json(owner: u8) -> String {
     format!(
         "COALESCE((SELECT json_agg(json_build_object(              'person_id', p.id, 'display_name', p.display_name)              ORDER BY p.display_name, p.id)            FROM event_people ep JOIN people p ON p.id = ep.person_id            WHERE ep.event_id = e.id AND ep.owner_id = ${owner}::text), '[]'::json)"
@@ -361,6 +391,8 @@ struct ListedRow {
     node_kind: Option<String>,
     may_edit: bool,
     people: sqlx::types::Json<Vec<EventPerson>>,
+    debriefed: bool,
+    no_debrief_needed: bool,
 }
 
 impl From<ListedRow> for ListedEvent {
@@ -371,6 +403,8 @@ impl From<ListedRow> for ListedEvent {
             node_kind: r.node_kind.as_deref().and_then(NodeType::parse_compat),
             may_edit: r.may_edit,
             people: r.people.0,
+            debriefed: r.debriefed,
+            no_debrief_needed: r.no_debrief_needed,
         }
     }
 }
@@ -519,7 +553,7 @@ impl EventRepo for PgEventRepo {
         let rows: Vec<ListedRow> = sqlx::query_as(&format!(
             "SELECT {cols}, n.title AS node_title, n.node_type::text AS node_kind, \
                     (e.node_id IS NULL OR {edits}) AS may_edit, \
-                    {people} AS people \
+                    {people} AS people, {review} \
              FROM events e LEFT JOIN nodes n ON n.id = e.node_id \
              WHERE e.on_day BETWEEN $2 AND $3 \
                AND ((e.node_id IS NULL AND e.owner_id = $1::text) \
@@ -529,6 +563,7 @@ impl EventRepo for PgEventRepo {
             cols = cols("e"),
             edits = editable_by("e.node_id", 1),
             people = people_json(1),
+            review = review_cols(1),
             sees = owned_or_granted("n", "$1::text"),
             limit = LIST_LIMIT + 1,
         ))
@@ -558,7 +593,7 @@ impl EventRepo for PgEventRepo {
         let rows: Vec<ListedRow> = sqlx::query_as(&format!(
             "SELECT {cols}, n.title AS node_title, n.node_type::text AS node_kind, \
                     ($3 OR {edits}) AS may_edit, \
-                    {people} AS people \
+                    {people} AS people, {review} \
              FROM events e JOIN nodes n ON n.id = e.node_id \
              WHERE e.node_id = $2 \
              ORDER BY e.on_day DESC, e.at_time DESC NULLS LAST, e.id DESC \
@@ -566,6 +601,7 @@ impl EventRepo for PgEventRepo {
             cols = cols("e"),
             edits = editable_by("e.node_id", 1),
             people = people_json(1),
+            review = review_cols(1),
             limit = LIST_LIMIT + 1,
         ))
         .bind(subject)
@@ -618,7 +654,7 @@ impl EventRepo for PgEventRepo {
         let rows: Vec<ListedRow> = sqlx::query_as(&format!(
             "SELECT {cols}, n.title AS node_title, n.node_type::text AS node_kind, \
                     (e.node_id IS NULL OR {edits}) AS may_edit, \
-                    {people} AS people \
+                    {people} AS people, {review} \
              FROM events e LEFT JOIN nodes n ON n.id = e.node_id \
              WHERE EXISTS (SELECT 1 FROM event_people ep \
                            WHERE ep.event_id = e.id AND ep.person_id = $2 \
@@ -630,6 +666,7 @@ impl EventRepo for PgEventRepo {
             cols = cols("e"),
             edits = editable_by("e.node_id", 1),
             people = people_json(1),
+            review = review_cols(1),
             sees = owned_or_granted("n", "$1::text"),
             limit = LIST_LIMIT + 1,
         ))
@@ -852,6 +889,51 @@ impl EventRepo for PgEventRepo {
         let people = people_on(&mut tx, event, owner).await?;
         tx.commit().await.map_err(internal(what))?;
         Ok(people)
+    }
+
+    async fn review_of(
+        &self,
+        event: EventId,
+        subject: &str,
+    ) -> Result<(bool, bool), EmberTroveError> {
+        sqlx::query_as(&format!(
+            "SELECT {} FROM events e WHERE e.id = $2",
+            review_cols(1)
+        ))
+        .bind(subject)
+        .bind(event.0)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal("read an event's review"))?
+        .ok_or_else(missing)
+    }
+
+    async fn set_no_debrief_needed(
+        &self,
+        event: EventId,
+        subject: &str,
+        on: bool,
+    ) -> Result<(), EmberTroveError> {
+        let q = if on {
+            // An event deleted meanwhile fails the key: the same 404 as
+            // the route's.
+            "INSERT INTO review_marks (subject_id, event_id) VALUES ($1, $2) \
+             ON CONFLICT DO NOTHING"
+        } else {
+            "DELETE FROM review_marks WHERE subject_id = $1 AND event_id = $2"
+        };
+        sqlx::query(q)
+            .bind(subject)
+            .bind(event.0)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| match e {
+                sqlx::Error::Database(d) if d.is_foreign_key_violation() => {
+                    EmberTroveError::NotFound("event not found".to_string())
+                }
+                e => internal("mark an event")(e),
+            })?;
+        Ok(())
     }
 
     async fn remove_person(

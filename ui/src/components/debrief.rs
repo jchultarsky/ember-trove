@@ -320,6 +320,7 @@ fn DebriefDialog(
     let mentions = MentionPicker::new(note, note_ref);
     let heading = match &event {
         Some(e) => common::debrief::heading(Some(common::debrief::Call {
+            id: e.event.id,
             title: &e.event.title,
             on_day: e.event.on_day,
         }))

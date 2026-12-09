@@ -113,6 +113,8 @@ pub enum DebriefError {
 /// The call a debrief is about, as the route read it.
 #[derive(Debug, Clone, Copy)]
 pub struct Call<'a> {
+    /// The event, so the note can record which call it debriefs (#460).
+    pub id: crate::id::EventId,
     pub title: &'a str,
     pub on_day: Date,
 }
@@ -132,6 +134,8 @@ pub struct Plan {
     pub brief: Option<(BriefFields, Option<Timestamp>)>,
     pub note: Option<CreateNoteRequest>,
     pub tasks: Vec<TaskToMake>,
+    /// The call the note debriefs (#460, D3a): recorded on the note.
+    pub call: Option<crate::id::EventId>,
 }
 
 /// The note's first line: "Debrief: Check-in call, Tue 9 Dec 2026".
@@ -209,7 +213,12 @@ pub fn plan(req: &DebriefRequest, call: Option<Call<'_>>) -> Result<Plan, Debrie
     if brief.is_none() && note.is_none() && tasks.is_empty() {
         return Err(DebriefError::Empty);
     }
-    Ok(Plan { brief, note, tasks })
+    Ok(Plan {
+        brief,
+        note,
+        tasks,
+        call: call.map(|c| c.id),
+    })
 }
 
 /// Whether a call is offered a debrief: an event on a Project that has
@@ -279,6 +288,35 @@ impl DebriefDraft {
     }
 }
 
+/// One note's call, in an archive (backup format 27, #460).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DebriefLink {
+    pub note_id: NoteId,
+    pub event_id: crate::id::EventId,
+}
+
+/// The links a restore sets: the note and the event are both there, and
+/// the event is on the note's own node (what the debrief route holds to).
+/// Each note once. An archive is a file someone can edit.
+#[must_use]
+pub fn restorable_links(
+    links: &[DebriefLink],
+    notes: &std::collections::HashMap<NoteId, crate::id::NodeId>,
+    events: &std::collections::HashMap<crate::id::EventId, crate::id::NodeId>,
+) -> Vec<DebriefLink> {
+    let mut seen = std::collections::HashSet::new();
+    links
+        .iter()
+        .filter(|l| {
+            notes
+                .get(&l.note_id)
+                .is_some_and(|n| events.get(&l.event_id) == Some(n))
+        })
+        .filter(|l| seen.insert(l.note_id))
+        .copied()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,6 +345,7 @@ mod tests {
     #[test]
     fn a_debrief_writes_the_note_under_the_calls_heading_and_the_tasks_in_order() {
         let call = Call {
+            id: crate::id::EventId(uuid::Uuid::nil()),
             title: " Check-in call ",
             on_day: day(7),
         };
@@ -396,6 +435,7 @@ mod tests {
             ..req()
         };
         let call = Call {
+            id: crate::id::EventId(uuid::Uuid::nil()),
             title: "Later",
             on_day: day(10),
         };
@@ -456,6 +496,8 @@ mod tests {
             node_kind: Some(kind),
             may_edit: true,
             people: vec![],
+            debriefed: false,
+            no_debrief_needed: false,
         }
     }
 
@@ -546,5 +588,30 @@ mod tests {
             brief: false,
         };
         assert_eq!(one.words(), "Saved: 1 task.");
+    }
+
+    #[test]
+    fn only_a_link_to_a_call_on_the_notes_node_is_restored_once() {
+        use crate::id::{EventId, NodeId};
+        use std::collections::HashMap;
+        let id = |n: u128| uuid::Uuid::from_u128(n);
+        let notes = HashMap::from([
+            (NoteId(id(1)), NodeId(id(10))),
+            (NoteId(id(2)), NodeId(id(10))),
+        ]);
+        let events = HashMap::from([
+            (EventId(id(5)), NodeId(id(10))),
+            (EventId(id(6)), NodeId(id(11))),
+        ]);
+        let link = |n, e| DebriefLink {
+            note_id: NoteId(id(n)),
+            event_id: EventId(id(e)),
+        };
+        let kept = restorable_links(
+            &[link(1, 5), link(1, 5), link(2, 6), link(3, 5), link(2, 7)],
+            &notes,
+            &events,
+        );
+        assert_eq!(kept, vec![link(1, 5)]);
     }
 }

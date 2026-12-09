@@ -58,6 +58,17 @@ pub async fn delete_event(id: EventId) -> Result<(), UiError> {
     delete_empty(&format!("/events/{id}")).await
 }
 
+/// Mark a call "No debrief needed" for the caller alone (#460, D4), or
+/// take the mark off (`on` false).
+pub async fn mark_no_debrief_needed(id: EventId, on: bool) -> Result<(), UiError> {
+    let path = format!("/events/{id}/no-debrief-needed");
+    if on {
+        super::put_empty(&path, &()).await
+    } else {
+        delete_empty(&path).await
+    }
+}
+
 // ── The People an event names (S11a) ────────────────────────────────────────
 //
 // Each account's own, shown to it alone. Both calls answer the caller's

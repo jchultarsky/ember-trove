@@ -73,6 +73,7 @@ async fn debrief(
         None => None,
     };
     let call = stored.as_ref().map(|s| Call {
+        id: s.event.id,
         title: &s.event.title,
         on_day: s.event.on_day,
     });

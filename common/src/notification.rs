@@ -425,6 +425,8 @@ mod tests {
             node_kind: None,
             may_edit: true,
             people: vec![],
+            debriefed: false,
+            no_debrief_needed: false,
         }
     }
 

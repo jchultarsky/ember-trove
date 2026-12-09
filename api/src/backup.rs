@@ -441,6 +441,8 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
     let vault_providers = repo::vault::list_all_on(&mut *conn).await?;
     // Who each Waiting task waits on (#455).
     let task_waiting = repo::task_waiting::list_all_on(&mut *conn).await?;
+    // Which note debriefs which call (#460).
+    let debrief_links = repo::note::list_debrief_links_on(&mut *conn).await?;
     // Activity (#208): the History record (ONTOLOGY §10).
     let activity = repo::activity::list_all_on(&mut *conn).await?;
     // Format 5 (#281): what a restore onto an empty database used to lose.
@@ -483,6 +485,7 @@ pub(crate) async fn read_snapshot(conn: &mut sqlx::PgConnection) -> Result<Backu
         graph_vertex_positions: Some(graph_vertex_positions),
         vault_providers: Some(vault_providers),
         task_waiting: Some(task_waiting),
+        debrief_links: Some(debrief_links),
     })
 }
 
@@ -931,6 +934,14 @@ pub(crate) async fn restore_into(
     let task_waiting: Cow<'_, [common::task_waiting::WaitingRecord]> = match &data.task_waiting {
         Some(list) => Cow::Borrowed(list),
         None => Cow::Owned(repo::task_waiting::list_all_on(&mut *conn).await?),
+    };
+
+    // Which note debriefs which call (#460) hangs on the notes and the
+    // events, both replaced below. An older archive never held any: the
+    // live links are read here.
+    let debrief_links: Cow<'_, [common::debrief::DebriefLink]> = match &data.debrief_links {
+        Some(list) => Cow::Borrowed(list),
+        None => Cow::Owned(repo::note::list_debrief_links_on(&mut *conn).await?),
     };
 
     // Kept places in the graph (S13) hang on people, companies and tasks,
@@ -1617,6 +1628,7 @@ pub(crate) async fn restore_into(
     restore_company_accounts(&mut *conn, &accounts, data.company_accounts.is_some()).await?;
     restore_vaults(&mut *conn, data).await?;
     restore_task_waiting(&mut *conn, &task_waiting).await?;
+    restore_debrief_links(&mut *conn, &debrief_links).await?;
 
     // Kept places (S13), last: their people, companies and tasks are all
     // back by now. Each comes back only where its vertex is there and, for
@@ -1770,6 +1782,63 @@ async fn restore_event_people(
     for row in common::event::restorable_people(rows, &events, &people) {
         repo::event::insert_restored_person_on(&mut *conn, &row).await?;
     }
+    Ok(())
+}
+
+/// Sets which note debriefs which call (#460), after the notes and the
+/// events: what `common::debrief::restorable_links` lets through, read
+/// against the database as the restore has left it (the event on the
+/// note's own node).
+async fn restore_debrief_links(
+    conn: &mut sqlx::PgConnection,
+    links: &[common::debrief::DebriefLink],
+) -> Result<(), ApiError> {
+    use common::id::{EventId, NodeId, NoteId};
+    let failed = |what: &'static str| {
+        move |e: sqlx::Error| ApiError::Internal(format!("{what} failed: {e}"))
+    };
+    if links.is_empty() {
+        return Ok(());
+    }
+    let notes: std::collections::HashMap<NoteId, NodeId> = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT id, node_id FROM node_notes WHERE deleted_at IS NULL",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(failed("read restored notes"))?
+    .into_iter()
+    .map(|(n, node)| (NoteId(n), NodeId(node)))
+    .collect();
+    let events: std::collections::HashMap<EventId, NodeId> = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT id, node_id FROM events WHERE node_id IS NOT NULL",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(failed("read restored events"))?
+    .into_iter()
+    .map(|(e, node)| (EventId(e), NodeId(node)))
+    .collect();
+    // The link is no change to the note: its `updated_at` stays the
+    // archive's. On for these statements only, in this transaction.
+    let keep = |on: &'static str| {
+        sqlx::query("SELECT set_config('ember.keep_updated_at', $1, true)").bind(on)
+    };
+    keep("on")
+        .execute(&mut *conn)
+        .await
+        .map_err(failed("keep the notes' dates"))?;
+    for l in common::debrief::restorable_links(links, &notes, &events) {
+        sqlx::query("UPDATE node_notes SET debrief_of = $2 WHERE id = $1")
+            .bind(l.note_id.0)
+            .bind(l.event_id.0)
+            .execute(&mut *conn)
+            .await
+            .map_err(failed("link a restored note to its call"))?;
+    }
+    keep("off")
+        .execute(&mut *conn)
+        .await
+        .map_err(failed("keep the notes' dates"))?;
     Ok(())
 }
 

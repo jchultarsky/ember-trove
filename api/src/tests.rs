@@ -11742,6 +11742,8 @@ struct StubEventRepo {
     named: std::sync::Mutex<Vec<(common::id::EventId, common::id::PersonId, String)>>,
     /// The day each read of the next milestones was asked from.
     milestones_from: std::sync::Mutex<Vec<Date>>,
+    /// Each "No debrief needed" write: (event, subject, on).
+    marks: std::sync::Mutex<Vec<(common::id::EventId, String, bool)>>,
 }
 
 impl StubEventRepo {
@@ -11770,6 +11772,25 @@ impl StubEventRepo {
 
 #[async_trait]
 impl crate::repo::event::EventRepo for StubEventRepo {
+    async fn review_of(
+        &self,
+        _event: common::id::EventId,
+        _subject: &str,
+    ) -> Result<(bool, bool), EmberTroveError> {
+        Ok((false, false))
+    }
+    async fn set_no_debrief_needed(
+        &self,
+        event: common::id::EventId,
+        subject: &str,
+        on: bool,
+    ) -> Result<(), EmberTroveError> {
+        self.marks
+            .lock()
+            .unwrap()
+            .push((event, subject.to_string(), on));
+        Ok(())
+    }
     async fn get(
         &self,
         id: common::id::EventId,
@@ -11830,6 +11851,8 @@ impl crate::repo::event::EventRepo for StubEventRepo {
                 node_kind: None,
                 may_edit: true,
                 people: self.people(e.id, subject),
+                debriefed: false,
+                no_debrief_needed: false,
             })
             .collect();
         Ok(common::event::EventList {
@@ -11861,6 +11884,8 @@ impl crate::repo::event::EventRepo for StubEventRepo {
                 node_kind: None,
                 may_edit: edits,
                 people: self.people(e.id, subject),
+                debriefed: false,
+                no_debrief_needed: false,
             })
             .collect();
         let kind = StubNodeRepo.get(node).await?.node_type;
@@ -11903,6 +11928,8 @@ impl crate::repo::event::EventRepo for StubEventRepo {
                 node_kind: None,
                 may_edit: true,
                 people: self.people(e.id, subject),
+                debriefed: false,
+                no_debrief_needed: false,
             })
             .collect();
         Ok(common::event::EventList {
@@ -12429,6 +12456,50 @@ async fn a_private_event_reads_as_missing_to_everyone_but_its_author_an_admin_to
     let (status, _) = app.call(fake_claims(), event_delete(EV)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(app.stored(EV), None);
+}
+
+/// #460 (D4): "No debrief needed" is reached like the event itself. A
+/// viewer marks it for themself alone; to anyone who can't see the event
+/// it is the same 404 as a missing id, and nothing is written.
+#[tokio::test]
+async fn a_no_debrief_mark_is_reached_like_its_event() {
+    let app = EventsApp::new();
+    app.seed(1, "someone-else", Some(AZ_VIEW_PROJECT));
+    app.seed(2, "someone-else", Some(AZ_FOREIGN_NODE));
+    let mark = |id: u128, on: bool| {
+        let path = format!("{}/no-debrief-needed", event_path(id));
+        let req = if on {
+            Request::put(path)
+        } else {
+            Request::delete(path)
+        };
+        req.body(Body::empty()).unwrap()
+    };
+    let (status, _) = app.call(fake_claims(), mark(1, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = app.call(fake_claims(), mark(1, false)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let gone = app.call(fake_claims(), mark(EV_MISSING, true)).await;
+    assert_eq!(gone.0, StatusCode::NOT_FOUND);
+    assert_eq!(app.call(fake_claims(), mark(2, true)).await, gone);
+    assert_eq!(app.call(a_stranger(), mark(1, true)).await, gone);
+    let marks = app.repo.marks.lock().unwrap().clone();
+    assert_eq!(
+        marks,
+        vec![
+            (
+                common::id::EventId(Uuid::from_u128(1)),
+                "test-sub".to_string(),
+                true
+            ),
+            (
+                common::id::EventId(Uuid::from_u128(1)),
+                "test-sub".to_string(),
+                false
+            ),
+        ],
+        "the caller's own marks, and nothing for a hidden event"
+    );
 }
 
 /// An event on a node follows the node, whoever made it: a viewer reads
