@@ -25233,6 +25233,7 @@ mod debrief_tests {
         }
     }
 
+    #[allow(clippy::unwrap_used)] // a test helper: a failed count fails the test
     async fn counts(pool: &PgPool, node: NodeId) -> (i64, i64, i64, i64) {
         let one = |sql: &'static str| async move {
             sqlx::query_scalar::<_, i64>(sql)
