@@ -14708,13 +14708,14 @@ fn private_event(owner: &str, on: Date) -> common::event::Event {
     }
 }
 
-/// The bell's list with this week's review item taken out (#460): it is on
-/// the list from Friday on, so a test of the other items is the same on
-/// every day of the week.
-fn without_review(body: &str) -> common::notification::NotificationList {
+/// The bell's list with only its events: the stub People repo has a
+/// birthday on a fixed day of the year (`STUB_BORN`), and the weekly review
+/// (#460) is on it from Friday on. A test of the events is then the same
+/// on every day (it failed on 10 December, the stub's birthday).
+fn events_only(body: &str) -> common::notification::NotificationList {
     let mut list: common::notification::NotificationList = serde_json::from_str(body).unwrap();
     list.items
-        .retain(|n| n.kind != common::notification::Kind::WeeklyReview);
+        .retain(|n| n.kind == common::notification::Kind::Event);
     list.unread = u32::try_from(list.items.iter().filter(|n| !n.read).count()).unwrap();
     list
 }
@@ -14753,7 +14754,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
     let (status, body) =
         vault_call(&app, "GET", &format!("/notifications?today={today}"), "").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let list = without_review(&body);
+    let list = events_only(&body);
     let keys: Vec<&str> = list.items.iter().map(|n| n.key.as_str()).collect();
     assert_eq!(keys, vec![key.as_str()]);
     assert_eq!(list.unread, 1);
@@ -14763,7 +14764,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
     let read = serde_json::json!({ "today": today, "keys": [key, "event:made-up:2026-12-07"] });
     let (status, body) = vault_call(&app, "POST", "/notifications/read", &read.to_string()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let list = without_review(&body);
+    let list = events_only(&body);
     assert!(list.items[0].read);
     assert_eq!(list.unread, 0);
     assert_eq!(marks.keys_of("test-sub"), vec![key.clone()]);
@@ -14778,7 +14779,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
         vault_call(&app, "POST", "/notifications/dismiss", &dismiss.to_string()).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, body) = vault_call(&app, "GET", &format!("/notifications?today={today}"), "").await;
-    let list = without_review(&body);
+    let list = events_only(&body);
     assert!(list.items.is_empty());
     assert_eq!(list.unread, 0);
 
@@ -14797,7 +14798,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let list = without_review(&body);
+    let list = events_only(&body);
     assert!(list.items.is_empty(), "{body}");
     assert!(
         events
