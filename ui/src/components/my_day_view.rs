@@ -103,25 +103,33 @@ pub fn MyDayView() -> impl IntoView {
     Effect::new(move |_| {
         let today_raw = today_tasks.get().and_then(|r| r.ok()).unwrap_or_default();
         let all_raw = all_open.get().and_then(|r| r.ok()).unwrap_or_default();
+        // Decisions first (#467): pinned there and in no other zone.
+        let decisions: Vec<MyDayTask> = all_raw
+            .iter()
+            .filter(|t| t.asks_for_decision())
+            .cloned()
+            .collect();
+        let pinned = |t: &MyDayTask| decisions.iter().any(|d| d.task.id == t.task.id);
         // One rule decides both zones (`MyDayTask::in_my_day`): the two
         // feeds are fetched apart, and a zone that trusted its own feed
         // could show a task the other zone shows too, or neither does.
         let today_zone: Vec<MyDayTask> = today_raw
             .into_iter()
-            .filter(|t| t.in_my_day(today))
+            .filter(|t| t.in_my_day(today) && !pinned(t))
             .collect();
         let backlog_zone: Vec<MyDayTask> = all_raw
             .into_iter()
             // Everything still to do that isn't in today's zone. Not "no
             // focus date": a waiting task focused on an earlier day is
             // here, not carried over and not lost (S5a).
-            .filter(|t| !t.in_my_day(today))
+            .filter(|t| !t.in_my_day(today) && !pinned(t))
             .collect();
         // Mirror the display order: today → overdue (only while the section
         // is expanded — j/k must not focus hidden rows) → upcoming.
         let (overdue, upcoming) =
             crate::components::task_common::partition_overdue(backlog_zone, today);
-        let mut flat = today_zone;
+        let mut flat = decisions.clone();
+        flat.extend(today_zone);
         if show_overdue.get() {
             flat.extend(overdue);
         }
@@ -359,10 +367,41 @@ pub fn MyDayView() -> impl IntoView {
             // ── Two-zone scroll surface ─────────────────────────────────
             <div class="flex-1 overflow-auto p-4 md:p-6 space-y-6">
 
-                // The Agenda (#453): today's and the next two working
+                // The Agenda (#453; tasks due, #467): today's and the next two working
                 // days' events, each one click from its prep sheet. Not
                 // there while loading or when there is nothing.
-                <crate::components::agenda::AgendaStrip />
+                <crate::components::agenda::AgendaStrip tasks=all_open />
+
+                // Decisions (#467): Open tasks that ask their person for a
+                // decision, whatever their date, on a Project that asks for
+                // attention. From the backlog's read; not there while it
+                // loads, when it failed (the backlog says so) or when
+                // there are none.
+                {move || {
+                    let decisions: Vec<MyDayTask> = all_open
+                        .get()
+                        .and_then(Result::ok)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(MyDayTask::asks_for_decision)
+                        .collect();
+                    (!decisions.is_empty()).then(|| {
+                        let n = decisions.len();
+                        view! {
+                            <KanbanZoneRow
+                                title="Decisions"
+                                subtitle=format!("{n} waiting on you \u{b7} until you decide or clear the mark")
+                                zone=KanbanZone::Backlog
+                                empty_msg=""
+                                tasks=decisions
+                                today=today
+                                refresh=task_refresh
+                                accent_class="bg-white dark:bg-stone-900 border-stone-300 dark:border-stone-600"
+                                decisions=true
+                            />
+                        }
+                    })
+                }}
 
                 // Top zone: focus_date == today
                 <Transition fallback=move || view! {
@@ -379,8 +418,18 @@ pub fn MyDayView() -> impl IntoView {
                             }.into_any(),
                             other => other.and_then(Result::ok).unwrap_or_default(),
                         };
+                        // A task pinned under Decisions is there alone, once
+                        // the read that pins it has answered (#467).
+                        let pinned: Vec<TaskId> = all_open
+                            .get()
+                            .and_then(Result::ok)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(MyDayTask::asks_for_decision)
+                            .map(|t| t.task.id)
+                            .collect();
                         let scoped: Vec<MyDayTask> = raw.into_iter()
-                            .filter(|t| t.in_my_day(today))
+                            .filter(|t| t.in_my_day(today) && !pinned.contains(&t.task.id))
                             .collect();
                         view! {
                             <KanbanZoneRow
@@ -414,7 +463,7 @@ pub fn MyDayView() -> impl IntoView {
                             other => other.and_then(Result::ok).unwrap_or_default(),
                         };
                         let scoped: Vec<MyDayTask> = raw.into_iter()
-                            .filter(|t| !t.in_my_day(today))
+                            .filter(|t| !t.in_my_day(today) && !t.asks_for_decision())
                             .collect();
                         // Overdue tasks get their own foldable section instead
                         // of mixing into (and topping) the backlog — visible by
@@ -489,6 +538,11 @@ fn KanbanZoneRow(
     today: Date,
     refresh: RwSignal<u32>,
     accent_class: &'static str,
+    /// The Decisions zone (#467): nothing is dropped on it (the flag is
+    /// set in the editor), and each row keeps the swap button of the zone
+    /// it would be in by its focus day.
+    #[prop(optional)]
+    decisions: bool,
 ) -> impl IntoView {
     let drag_over = RwSignal::new(false);
 
@@ -498,6 +552,9 @@ fn KanbanZoneRow(
     let on_drop = move |ev: web_sys::DragEvent| {
         ev.prevent_default();
         drag_over.set(false);
+        if decisions {
+            return;
+        }
         let Some(dt) = ev.data_transfer() else {
             return;
         };
@@ -540,6 +597,9 @@ fn KanbanZoneRow(
                 if drag_over.get() { "ring-2 ring-amber-400 ring-offset-1" } else { "" }
             )
             on:dragover=move |ev| {
+                if decisions {
+                    return;
+                }
                 ev.prevent_default();
                 if let Some(dt) = ev.data_transfer() {
                     dt.set_drop_effect("move");
@@ -568,6 +628,15 @@ fn KanbanZoneRow(
                 view! {
                     <div class="divide-y divide-stone-100 dark:divide-stone-800">
                         {tasks.into_iter().map(|MyDayTask { task, node_title, project_state, blocked_by, mentions, waiting }| {
+                            let zone = if decisions {
+                                if task.in_my_day(today, project_state) {
+                                    KanbanZone::Today
+                                } else {
+                                    KanbanZone::Backlog
+                                }
+                            } else {
+                                zone
+                            };
                             view! {
                                 <KanbanTaskRow
                                     task=task

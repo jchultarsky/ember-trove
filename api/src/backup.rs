@@ -1236,9 +1236,9 @@ pub(crate) async fn restore_into(
             r#"
             INSERT INTO node_tasks
                 (id, node_id, owner_id, title, status, priority, focus_date, due_date,
-                 sort_order, created_at, updated_at, completed_at)
+                 sort_order, created_at, updated_at, completed_at, decision_since)
             VALUES ($1, $2, $3, $4, $5::task_status, $6::task_priority, $7, $8,
-                    $9, $10, $11, $12)
+                    $9, $10, $11, $12, $13)
             ON CONFLICT (id) DO NOTHING
             "#,
         )
@@ -1255,6 +1255,8 @@ pub(crate) async fn restore_into(
         .bind(task.updated_at)
         // Format 9 (S5a). An older archive has none, and none is made up.
         .bind(task.restorable_completed_at())
+        // Format 28 (#467): on an Open task only. An older archive has none.
+        .bind(task.restorable_decision_since())
         .execute(&mut *conn)
         .await
         .map_err(|e| ApiError::Internal(format!("insert task failed: {e}")))?;
@@ -2428,6 +2430,7 @@ mod tests {
             created_at: at,
             updated_at: at,
             completed_at: None,
+            decision_since: None,
         }
     }
 

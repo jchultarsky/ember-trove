@@ -845,6 +845,7 @@ fn stub_task(id: TaskId) -> Task {
         created_at: Timestamp::now(),
         updated_at: Timestamp::now(),
         completed_at: None,
+        decision_since: None,
     }
 }
 
@@ -2941,6 +2942,45 @@ impl crate::repo::recent::RecentRepo for StubRecentRepo {
     }
 }
 
+/// "Keep undated" (#467): each subject's own tasks, and the keeps made.
+#[derive(Clone, Default)]
+struct StubReviewKeptRepo {
+    own: Arc<std::sync::Mutex<Vec<(String, TaskId)>>>,
+    kept: Arc<std::sync::Mutex<Vec<(String, common::review::KeptTask)>>>,
+}
+
+#[async_trait]
+impl crate::repo::review_kept::ReviewKeptRepo for StubReviewKeptRepo {
+    async fn list(&self, subject: &str) -> Result<Vec<common::review::KeptTask>, EmberTroveError> {
+        Ok(self
+            .kept
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(s, _)| s == subject)
+            .map(|(_, k)| k.clone())
+            .collect())
+    }
+    async fn keep(&self, subject: &str, task: TaskId) -> Result<bool, EmberTroveError> {
+        let mine = self
+            .own
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(s, t)| s == subject && *t == task);
+        if mine {
+            self.kept.lock().unwrap().push((
+                subject.to_string(),
+                common::review::KeptTask {
+                    task_id: task,
+                    kept_at: common::when::Timestamp::now(),
+                },
+            ));
+        }
+        Ok(mine)
+    }
+}
+
 /// Quiet-project candidates per owner (#443), and the keeps made.
 #[derive(Clone, Default)]
 struct StubQuietRepo {
@@ -3214,6 +3254,7 @@ fn test_state() -> AppState {
         editor_prefs: Arc::new(StubEditorPrefRepo),
         recent: Arc::new(StubRecentRepo::default()),
         quiet: Arc::new(StubQuietRepo::default()),
+        review_kept: Arc::new(StubReviewKeptRepo::default()),
         vaults: Arc::new(StubVaultRepo::default()),
         notifications: Arc::new(StubNotificationRepo::default()),
         usage: Arc::new(StubUsageRepo::default()),
@@ -4614,6 +4655,57 @@ async fn update_task_cannot_move_a_task_onto_a_view_only_node() {
     let dest = Uuid::from_u128(AZ_VIEW_NODE);
     let status = task_patch(0xa2_0199, serde_json::json!({ "node_id": dest })).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// #467: only an Open task carries the decision flag. A request that
+/// sets it beside another state is refused from the request alone; on a
+/// stored task that isn't Open, only after the rights check, so a viewer
+/// is told 403 whatever the task's state.
+#[tokio::test]
+async fn the_decision_flag_is_for_open_tasks_and_rights_come_first() {
+    let on = serde_json::json!({ "decision": true });
+    assert_eq!(task_patch(0xa2_0199, on.clone()).await, StatusCode::OK);
+    assert_eq!(
+        task_patch(0xa2_0199, serde_json::json!({ "decision": false })).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        task_patch(
+            0xa2_0199,
+            serde_json::json!({ "status": "waiting", "decision": true })
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "refused from the request alone"
+    );
+    assert_eq!(
+        task_patch(
+            0xa2_0199,
+            serde_json::json!({ "status": "waiting", "decision": false })
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        task_patch(AZ_WAITING_TASK, on.clone()).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the stored task is Waiting"
+    );
+    assert_eq!(
+        task_patch(
+            AZ_WAITING_TASK,
+            serde_json::json!({ "status": "open", "decision": true })
+        )
+        .await,
+        StatusCode::OK,
+        "reopened and flagged in one save"
+    );
+    // A viewer: 403, never the 422 that would tell the task's state.
+    assert_eq!(
+        task_patch(AZ_WAITING_VIEW_TASK, on.clone()).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(task_patch(AZ_VIEW_TASK, on).await, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -14327,6 +14419,56 @@ async fn a_refused_request_says_why_in_json() {
     let (status, answer) = token_call_with(state, "GET", "/something/new", TOKEN_A, "").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(answer.is_empty(), "{answer}");
+}
+
+// ── "Keep undated" in the weekly review (#467) ──────────────────────────────
+
+/// A keep is made and read for the caller alone, an admin included: a
+/// task that is not the caller's own is the same 404 as a missing one,
+/// with nothing kept, and the list holds no one else's keeps.
+#[tokio::test]
+async fn a_keep_is_the_callers_own_and_an_admin_keeps_nothing_of_anyone_elses() {
+    let kept = StubReviewKeptRepo::default();
+    let mut state = test_state();
+    state.review_kept = Arc::new(kept.clone());
+    let app = Router::new()
+        .nest("/review/kept-tasks", crate::routes::review_kept::router())
+        .layer(axum::Extension(admin_claims()))
+        .with_state(state);
+    let admin = admin_claims().sub;
+    let mine = TaskId(Uuid::new_v4());
+    let theirs = TaskId(Uuid::new_v4());
+    kept.own
+        .lock()
+        .unwrap()
+        .extend([(admin.clone(), mine), ("someone".into(), theirs)]);
+    kept.kept.lock().unwrap().push((
+        "someone".into(),
+        common::review::KeptTask {
+            task_id: theirs,
+            kept_at: common::when::Timestamp::now(),
+        },
+    ));
+
+    for id in [theirs.0, Uuid::new_v4()] {
+        let path = format!("/review/kept-tasks/{id}");
+        assert_eq!(send_to(&app, "PUT", &path, "").await, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(kept.kept.lock().unwrap().len(), 1, "nothing kept");
+
+    let req = Request::builder()
+        .method("PUT")
+        .uri(format!("/review/kept-tasks/{}", mine.0))
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let list: Vec<common::review::KeptTask> = serde_json::from_slice(&body).unwrap();
+    let ids: Vec<TaskId> = list.into_iter().map(|k| k.task_id).collect();
+    assert_eq!(ids, [mine], "only the caller's own keeps are listed");
 }
 
 // ── The review of quiet projects (#443) ─────────────────────────────────────

@@ -362,6 +362,12 @@ pub struct TaskEditDraft {
     pub due: RwSignal<String>,
     /// The state the picker shows, as its wire string (S5a).
     pub status: RwSignal<String>,
+    /// The "Decision needed" switch (#467). Like the state, the flag also
+    /// changes outside the editor (the Review's sweep, another tab), so it
+    /// is compared with the task's own (`base_decision`), never with what
+    /// Save last sent.
+    pub decision: RwSignal<bool>,
+    base_decision: StoredValue<bool>,
     saved: StoredValue<[String; 3]>,
     /// The task's own state, as the list last showed it. Unlike the three
     /// fields above, the state also changes outside the editor (the
@@ -410,11 +416,14 @@ impl TaskEditDraft {
     pub fn from_task(task: &Task) -> Self {
         let saved = Self::values_of(task);
         let status = task.status.as_str().to_string();
+        let flagged = task.decision_since.is_some();
         Self {
             title: RwSignal::new(saved[0].clone()),
             priority: RwSignal::new(saved[1].clone()),
             due: RwSignal::new(saved[2].clone()),
             status: RwSignal::new(status.clone()),
+            decision: RwSignal::new(flagged),
+            base_decision: StoredValue::new(flagged),
             saved: StoredValue::new(saved),
             base_status: StoredValue::new(status),
             sent_status: StoredValue::new(None),
@@ -430,6 +439,17 @@ impl TaskEditDraft {
     /// saved stays (`common::task::rebased_state`). The session calls this
     /// whenever it hands the draft to an editor.
     pub fn follow(&self, task: &Task) {
+        // The flag: an untouched switch follows the task; a pick still
+        // waiting to be saved stays.
+        let flagged = task.decision_since.is_some();
+        if let Some(base) = self.base_decision.try_get_value()
+            && base != flagged
+        {
+            if self.decision.try_get_untracked() == Some(base) {
+                self.decision.try_set(flagged);
+            }
+            self.base_decision.try_set_value(flagged);
+        }
         let now = task.status.as_str();
         let Some(base) = self.base_status.try_get_value() else {
             return;
@@ -457,6 +477,15 @@ impl TaskEditDraft {
         self.priority.set(p);
         self.due.set(d);
         self.status.set(self.base_status.get_value());
+        self.decision.set(self.base_decision.get_value());
+    }
+
+    /// Whether the editor offers the "Decision needed" switch (#467): only
+    /// while the state the draft would save is Open.
+    pub fn picks_decision(&self) -> bool {
+        self.status
+            .try_get()
+            .is_some_and(|s| s == TaskStatus::Open.as_str())
     }
 
     /// Escape: discard like Cancel, but if anything was changed offer
@@ -470,7 +499,10 @@ impl TaskEditDraft {
             self.due.get_untracked(),
         ];
         let picked = self.status.get_untracked();
-        let dirty = typed != self.saved.get_value() || picked != self.base_status.get_value();
+        let flag = self.decision.get_untracked();
+        let dirty = typed != self.saved.get_value()
+            || picked != self.base_status.get_value()
+            || flag != self.base_decision.get_value();
         self.reset();
         if !dirty {
             return;
@@ -484,6 +516,7 @@ impl TaskEditDraft {
                 self.priority.try_set(p);
                 self.due.try_set(d);
                 self.status.try_set(picked.clone());
+                self.decision.try_set(flag);
                 reopen();
             }),
         );
@@ -509,7 +542,8 @@ impl TaskEditDraft {
             self.pending.try_get_value().unwrap_or(false) && differs(&Self::values_of(task));
         // A state picked and not yet the task's: unsaved, or a failed Save.
         let state_picked = self.status.try_get_untracked() != self.base_status.try_get_value();
-        dirty || unconfirmed || state_picked
+        let flag_picked = self.decision.try_get_untracked() != self.base_decision.try_get_value();
+        dirty || unconfirmed || state_picked || flag_picked
     }
 
     /// Free the draft's signals (`EditSession` replacing it with another).
@@ -518,6 +552,8 @@ impl TaskEditDraft {
         self.priority.dispose();
         self.due.dispose();
         self.status.dispose();
+        self.decision.dispose();
+        self.base_decision.dispose();
         self.saved.dispose();
         self.base_status.dispose();
         self.sent_status.dispose();
@@ -540,7 +576,17 @@ impl TaskEditDraft {
             &self.status.get_untracked(),
             &self.base_status.get_value(),
         );
-        let req = task_edit_request(&vals[0], &vals[1], &vals[2], status)?;
+        // The flag likewise, and never `true` for a state that can't hold
+        // it (`common::task::changed_decision`).
+        let state_after = status.clone().unwrap_or_else(|| {
+            TaskStatus::parse(&self.base_status.get_value()).unwrap_or(TaskStatus::Open)
+        });
+        let decision = common::task::changed_decision(
+            self.decision.get_untracked(),
+            self.base_decision.get_value(),
+            &state_after,
+        );
+        let req = task_edit_request(&vals[0], &vals[1], &vals[2], status, decision)?;
         self.saved.set_value(vals);
         self.sent_status
             .set_value(req.status.as_ref().map(|s| s.as_str().to_string()));

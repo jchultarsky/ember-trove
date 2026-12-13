@@ -168,6 +168,7 @@ struct TaskRow {
     created_at: Timestamp,
     updated_at: Timestamp,
     completed_at: Option<Timestamp>,
+    decision_since: Option<Date>,
 }
 
 fn parse_status(s: &str) -> Result<TaskStatus, EmberTroveError> {
@@ -193,6 +194,7 @@ impl TaskRow {
             created_at: self.created_at,
             updated_at: self.updated_at,
             completed_at: self.completed_at,
+            decision_since: self.decision_since,
         })
     }
 }
@@ -229,7 +231,7 @@ fn feed_cols(viewer: u8) -> String {
         "t.id, t.node_id, t.owner_id, t.title, \
          t.status::text AS status, t.priority::text AS priority, \
          t.focus_date, t.due_date, t.sort_order, \
-         t.created_at, t.updated_at, t.completed_at, \
+         t.created_at, t.updated_at, t.completed_at, t.decision_since, \
          n.title AS node_title, n.project_state AS project_state, \
          {blocked_by} AS blocked_by",
         blocked_by = super::task_dependency::blocked_by_count("t.id", viewer),
@@ -276,7 +278,8 @@ const SELECT_COLS: &str = r#"
     id, node_id, owner_id, title,
     status::text    AS status,
     priority::text  AS priority,
-    focus_date, due_date, sort_order, created_at, updated_at, completed_at
+    focus_date, due_date, sort_order, created_at, updated_at, completed_at,
+    decision_since
 "#;
 
 /// The completion date a status write leaves behind (ONTOLOGY §9.3; S5a,
@@ -296,6 +299,26 @@ const COMPLETED_AT_AFTER: &str = "CASE \
     WHEN status = 'done' THEN completed_at \
     ELSE now() END";
 
+/// The decision flag a task write leaves behind (#467), as the right-hand
+/// side of `decision_since = …` in the `UPDATE` of [`TaskRepo::update`],
+/// with the new status (or NULL) at `$3`, the requested flag (or NULL) at
+/// `$10`, and the setter's own today (or NULL) at `$11`:
+/// - the task is not Open after the write: cleared (Waiting, Done and
+///   Cancelled each end it; migration 081's CHECK);
+/// - no flag in the request: untouched;
+/// - `false`: cleared;
+/// - `true`: the stored day kept, or today stamped.
+///
+/// In the statement that sets the status, so the two can't part. A
+/// request that sets the flag on a task that is not Open is refused by
+/// the route first (`UpdateTaskRequest::decision_refused_on`); this is
+/// what keeps a write that raced it from failing on the CHECK.
+const DECISION_AFTER: &str = "CASE \
+    WHEN COALESCE($3::task_status, status) <> 'open' THEN NULL \
+    WHEN $10::boolean IS NULL THEN decision_since \
+    WHEN NOT $10::boolean THEN NULL \
+    ELSE COALESCE(decision_since, $11::date, CURRENT_DATE) END";
+
 #[derive(sqlx::FromRow)]
 struct MyDayRow {
     id: Uuid,
@@ -310,6 +333,7 @@ struct MyDayRow {
     created_at: Timestamp,
     updated_at: Timestamp,
     completed_at: Option<Timestamp>,
+    decision_since: Option<Date>,
     node_title: Option<String>,
     project_state: Option<String>,
     blocked_by: i32,
@@ -329,6 +353,7 @@ fn my_day_row_to_task(r: MyDayRow) -> Result<MyDayTask, EmberTroveError> {
         created_at: r.created_at,
         updated_at: r.updated_at,
         completed_at: r.completed_at,
+        decision_since: r.decision_since,
     }
     .into_task()?;
     let project_state = r
@@ -371,7 +396,8 @@ pub(crate) fn still_to_do() -> Vec<&'static str> {
 /// the actor may: this checks no rights.
 ///
 /// The status goes through [`COMPLETED_AT_AFTER`] like every status
-/// write, so a cancelled task never has a completion date. The tasks
+/// write, so a cancelled task never has a completion date, and loses its
+/// decision flag (#467: only an Open task carries one). The tasks
 /// trigger moves `updated_at`: it is a change.
 /// Returns how many it cancelled.
 pub(crate) async fn cancel_open_on(
@@ -383,7 +409,8 @@ pub(crate) async fn cancel_open_on(
     }
     let done = sqlx::query(&format!(
         "UPDATE node_tasks \
-         SET status = $3::task_status, completed_at = {COMPLETED_AT_AFTER} \
+         SET status = $3::task_status, completed_at = {COMPLETED_AT_AFTER}, \
+             decision_since = NULL \
          WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL AND status::text = ANY($2::text[])"
     ))
     .bind(ids)
@@ -561,6 +588,7 @@ impl TaskRepo for PgTaskRepo {
                 title      = COALESCE($2, title),
                 status     = COALESCE($3::task_status,   status),
                 completed_at = {COMPLETED_AT_AFTER},
+                decision_since = {DECISION_AFTER},
                 priority   = COALESCE($4::task_priority, priority),
                 focus_date = CASE WHEN $5  THEN $6  ELSE focus_date END,
                 due_date   = CASE WHEN $7  THEN $8  ELSE due_date   END,
@@ -578,6 +606,8 @@ impl TaskRepo for PgTaskRepo {
         .bind(req.due_date.is_some())
         .bind(req.due_date.and_then(|d| d))
         .bind(move_to)
+        .bind(req.decision)
+        .bind(req.today)
         .fetch_optional(&mut *tx)
         .await
         .map_err(failed)?

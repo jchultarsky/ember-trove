@@ -1869,6 +1869,35 @@ cargo check && cargo clippy -- -D warnings
   `owner_id` column is swept; the rows go with the tasks and the
   people.
 
+## Decisions and the undated sweep (#467)
+
+- **"Decision needed" is a column, not a state** (owner decision,
+  2026-12-13): `node_tasks.decision_since` (DATE, migration 081), the
+  day it was marked. `node_tasks_decision_only_open` holds it to Open
+  tasks. Tasks only: a capture never carries it.
+- **Every write of `status` writes it** through `DECISION_AFTER`
+  (repo/task.rs), beside `COMPLETED_AT_AFTER`: leaving Open clears it,
+  `decision: true` stamps the caller's `today` (or keeps the stored
+  day), `false` clears it. `cancel_open_on` (the cascade) clears it too.
+  A new writer of `status` uses both fragments, or the CHECK answers it
+  as a 500.
+- `PATCH /tasks/{id}` refuses `decision: true` beside a status that is
+  not Open from the request alone (422, `A_DECISION_IS_FOR_OPEN_TASKS`),
+  and on a stored status that is not Open only **after**
+  `require_task_editor`: a viewer learns nothing of the task's state.
+- **Pinned is `Task::asks_for_decision(project)`**: flagged and
+  `asks_for_attention`. A flagged task on a parked or closed Project is
+  not pinned; the flag stays (owner decision).
+- Backup format 28: `BackupTask.decision_since`, restored through
+  `restorable_decision_since` (none unless Open).
+- **"Keep undated"** is `review_task_kept(subject_id, task_id, kept_at)`
+  (migration 082): screen state like `project_review_kept`. In the
+  purge's `SETTINGS`, never in a backup. `ReviewKeptRepo::keep` writes
+  a row only for the caller's own live task on a node they see
+  (`owner_id = $1` and `visible_to`); anything else is the same 404.
+  `&claims.sub`, no admin bypass. Which tasks the sweep lists is
+  `common::review::undated`, decided in the page.
+
 ## Task dependencies (S5d, #338)
 
 - "Task A waits for task B" is a row of `task_dependencies(task_id,

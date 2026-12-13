@@ -675,7 +675,8 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                                         <crate::components::task_row::EditorPrefsScope>
                                         <TaskPanel node_id=id allowed=tasks_allowed
                                             can_fix=is_canonical_owner
-                                            project_state=state_now tasks=node_tasks />
+                                            project_state=state_now tasks=node_tasks
+                                            events=node_events />
                                         // History (S6d): the node's notes and the changes to it, in one
                                         // chronology. The owner adds notes; everyone who can read
                                         // the node reads them.
