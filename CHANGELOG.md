@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.71.0] - 2026-12-13
+
 ### Added
 
 - **Decisions on My Day** (#467; migration 081, backup format 28). An
