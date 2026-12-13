@@ -40,6 +40,10 @@ pub fn TaskPanel(
     /// The node's tasks, read by the page on `TaskRefresh`: the Plan
     /// (S12) reads the same answer.
     tasks: crate::components::node_plan::NodeTasks,
+    /// The node's events, when its kind holds them: the add form offers
+    /// the next milestone as a due date (#467).
+    #[prop(default = None)]
+    events: Option<crate::components::events::NodeEvents>,
 ) -> impl IntoView {
     let task_refresh = expect_context::<TaskRefresh>().0;
     // The rows read the state when they are built. A change on the page
@@ -134,6 +138,7 @@ pub fn TaskPanel(
                     <NewTaskForm
                         node_id=node_id
                         refresh=task_refresh
+                        events=events
                         on_added=Callback::new(move |()| show_form.set(false))
                     />
                 </div>

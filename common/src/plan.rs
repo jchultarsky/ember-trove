@@ -278,6 +278,66 @@ pub fn undated_words(n: usize) -> Option<String> {
     }
 }
 
+/// How far ahead a milestone is offered as a new task's due date (#467).
+pub const SUGGEST_MILESTONE_DAYS: i64 = 14;
+/// How far ahead another event is offered, when no milestone is.
+pub const SUGGEST_EVENT_DAYS: i64 = 7;
+
+/// A due date offered to a task being made on a Project (#467): the day,
+/// and what is on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suggestion {
+    pub day: Date,
+    pub title: String,
+    pub milestone: bool,
+}
+
+impl Suggestion {
+    /// The chip's words: "Due Fri 18 · Launch".
+    #[must_use]
+    pub fn words(&self, today: Date) -> String {
+        format!("Due {} \u{b7} {}", day_words(self.day, today), self.title)
+    }
+}
+
+/// The due date to offer a task made on `node` (#467): the soonest
+/// milestone of `node` from `today` to [`SUGGEST_MILESTONE_DAYS`] ahead;
+/// with none, its soonest other event to [`SUGGEST_EVENT_DAYS`] ahead.
+/// Only `node`'s own events: a date from another node is a guess. Never
+/// applied on its own: the form offers it, and a task left alone stays
+/// undated.
+#[must_use]
+pub fn suggested_due(
+    events: &[ListedEvent],
+    node: crate::id::NodeId,
+    today: Date,
+) -> Option<Suggestion> {
+    let soonest = |milestone: bool, days: i64| {
+        let last = today + time::Duration::days(days);
+        events
+            .iter()
+            .filter(|e| {
+                e.event.node_id == Some(node)
+                    && is_milestone(e.event.label.as_deref()) == milestone
+                    && e.event.on_day >= today
+                    && e.event.on_day <= last
+            })
+            .min_by(|a, b| {
+                (a.event.on_day, a.event.at_time, &a.event.title).cmp(&(
+                    b.event.on_day,
+                    b.event.at_time,
+                    &b.event.title,
+                ))
+            })
+            .map(|e| Suggestion {
+                day: e.event.on_day,
+                title: e.event.title.clone(),
+                milestone,
+            })
+    };
+    soonest(true, SUGGEST_MILESTONE_DAYS).or_else(|| soonest(false, SUGGEST_EVENT_DAYS))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,6 +372,50 @@ mod tests {
             debriefed: false,
             no_debrief_needed: false,
         }
+    }
+
+    /// #467: the soonest milestone within two weeks, else the soonest
+    /// other event within one; only the node's own; nothing past.
+    #[test]
+    fn a_new_task_is_offered_the_nodes_next_milestone_else_its_next_event() {
+        let dd = |n: u32| day(2026, 12, n);
+        let today = dd(11);
+        let node = NodeId(Uuid::from_u128(1));
+        let ms = Some("milestone");
+        let mut elsewhere = event("other node's", dd(12), None, ms);
+        elsewhere.event.node_id = Some(NodeId(Uuid::from_u128(2)));
+        let events = vec![
+            event("past", dd(10), None, ms),
+            elsewhere,
+            event("call", dd(12), None, Some("call")),
+            event("launch", dd(20), None, ms),
+            event("beta", dd(25), None, ms),
+        ];
+        let got = suggested_due(&events, node, today).expect("a suggestion");
+        assert_eq!(
+            (got.day, got.title.as_str(), got.milestone),
+            (dd(20), "launch", true),
+            "a milestone first, though the call is sooner"
+        );
+        assert_eq!(got.words(today), "Due Sun 20 \u{b7} launch");
+        // No milestone within 14 days: the soonest other event within 7.
+        let events = vec![
+            event("late call", dd(17), None, Some("call")),
+            event("call", dd(13), Some((9, 0)), Some("call")),
+            event("far milestone", dd(26), None, ms),
+        ];
+        let got = suggested_due(&events, node, today).expect("a suggestion");
+        assert_eq!((got.day, got.milestone), (dd(13), false));
+        // An event today counts; one a week and a day away does not.
+        assert_eq!(
+            suggested_due(&[event("today", today, None, None)], node, today).map(|s| s.day),
+            Some(today)
+        );
+        assert_eq!(
+            suggested_due(&[event("far", dd(19), None, None)], node, today),
+            None
+        );
+        assert_eq!(suggested_due(&[], node, today), None);
     }
 
     fn task(title: &str, due: Option<Date>, status: TaskStatus) -> ListedTask {
