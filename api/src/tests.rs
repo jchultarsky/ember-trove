@@ -845,6 +845,7 @@ fn stub_task(id: TaskId) -> Task {
         created_at: Timestamp::now(),
         updated_at: Timestamp::now(),
         completed_at: None,
+        decision_since: None,
     }
 }
 
@@ -4614,6 +4615,57 @@ async fn update_task_cannot_move_a_task_onto_a_view_only_node() {
     let dest = Uuid::from_u128(AZ_VIEW_NODE);
     let status = task_patch(0xa2_0199, serde_json::json!({ "node_id": dest })).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+/// #467: only an Open task carries the decision flag. A request that
+/// sets it beside another state is refused from the request alone; on a
+/// stored task that isn't Open, only after the rights check, so a viewer
+/// is told 403 whatever the task's state.
+#[tokio::test]
+async fn the_decision_flag_is_for_open_tasks_and_rights_come_first() {
+    let on = serde_json::json!({ "decision": true });
+    assert_eq!(task_patch(0xa2_0199, on.clone()).await, StatusCode::OK);
+    assert_eq!(
+        task_patch(0xa2_0199, serde_json::json!({ "decision": false })).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        task_patch(
+            0xa2_0199,
+            serde_json::json!({ "status": "waiting", "decision": true })
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "refused from the request alone"
+    );
+    assert_eq!(
+        task_patch(
+            0xa2_0199,
+            serde_json::json!({ "status": "waiting", "decision": false })
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        task_patch(AZ_WAITING_TASK, on.clone()).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the stored task is Waiting"
+    );
+    assert_eq!(
+        task_patch(
+            AZ_WAITING_TASK,
+            serde_json::json!({ "status": "open", "decision": true })
+        )
+        .await,
+        StatusCode::OK,
+        "reopened and flagged in one save"
+    );
+    // A viewer: 403, never the 422 that would tell the task's state.
+    assert_eq!(
+        task_patch(AZ_WAITING_VIEW_TASK, on.clone()).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(task_patch(AZ_VIEW_TASK, on).await, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

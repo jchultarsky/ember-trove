@@ -12431,6 +12431,7 @@ async fn migration_054_turns_tasks_with_no_node_into_captures_and_requires_a_nod
             created_at,
             updated_at,
             completed_at: None,
+            decision_since: None,
         };
         let c = common::capture::from_nodeless_task(&task).expect("no node: a capture");
         expected.push((
@@ -12554,6 +12555,7 @@ async fn a_restore_turns_a_task_with_no_node_into_a_capture(pool: PgPool) {
             created_at: at,
             updated_at: at,
             completed_at: None,
+            decision_since: None,
         };
     let on_node = task(1, Some(host.id), TaskStatus::Open, "on its project");
     let loose = task(2, None, TaskStatus::Open, "call the bank");
@@ -25518,4 +25520,228 @@ async fn the_review_day_is_each_accounts_own(pool: PgPool) {
             .await
             .is_err()
     );
+}
+
+/// #467: the decision flag on a task.
+mod decision_tests {
+    use super::*;
+    use common::backup::BackupData;
+    use common::id::{NodeId, TaskId};
+
+    #[allow(clippy::expect_used)]
+    fn day(d: u32) -> Date {
+        common::when::ymd(2026, 12, d).expect("a day")
+    }
+
+    async fn project(pool: &PgPool, owner: &str) -> NodeId {
+        let id = NodeId(insert_raw_node(pool, owner, "project", "P", "").await);
+        own(pool, id, owner).await;
+        id
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn task(pool: &PgPool, node: NodeId) -> TaskId {
+        PgTaskRepo::new(pool.clone())
+            .create(
+                node,
+                "ann",
+                CreateTaskRequest {
+                    node_id: Some(node),
+                    ..task_req("t")
+                },
+            )
+            .await
+            .expect("task")
+            .id
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn patch(pool: &PgPool, t: TaskId, req: UpdateTaskRequest) -> Option<Date> {
+        PgTaskRepo::new(pool.clone())
+            .update(t, "ann", req)
+            .await
+            .expect("update")
+            .decision_since
+    }
+
+    fn flag(on: bool, today: Option<Date>) -> UpdateTaskRequest {
+        UpdateTaskRequest {
+            decision: Some(on),
+            today,
+            ..Default::default()
+        }
+    }
+
+    fn to(s: TaskStatus) -> UpdateTaskRequest {
+        UpdateTaskRequest {
+            status: Some(s),
+            ..Default::default()
+        }
+    }
+
+    #[allow(clippy::unwrap_used)]
+    async fn stored(pool: &PgPool, t: TaskId) -> Option<Date> {
+        sqlx::query_scalar("SELECT decision_since FROM node_tasks WHERE id = $1")
+            .bind(t.0)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// Set with the setter's day, kept on a second set, cleared by
+    /// `false`, untouched by a save that doesn't mention it.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn the_flag_is_stamped_once_kept_and_cleared(pool: PgPool) {
+        let p = project(&pool, "ann").await;
+        let t = task(&pool, p).await;
+        assert_eq!(stored(&pool, t).await, None, "a new task has none");
+        assert_eq!(
+            patch(&pool, t, flag(true, Some(day(3)))).await,
+            Some(day(3))
+        );
+        assert_eq!(
+            patch(&pool, t, flag(true, Some(day(9)))).await,
+            Some(day(3)),
+            "a second set keeps the day it was first asked"
+        );
+        let rename = UpdateTaskRequest {
+            title: Some("renamed".into()),
+            ..Default::default()
+        };
+        assert_eq!(patch(&pool, t, rename).await, Some(day(3)));
+        assert_eq!(patch(&pool, t, flag(false, None)).await, None);
+        // No day sent (an older client): the server's.
+        assert!(patch(&pool, t, flag(true, None)).await.is_some());
+    }
+
+    /// Every way out of Open ends the flag, in the statement that writes
+    /// the status: Waiting, Done, Cancelled, and the cascade's cancel.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn leaving_open_by_any_write_clears_the_flag(pool: PgPool) {
+        let p = project(&pool, "ann").await;
+        for s in [TaskStatus::Waiting, TaskStatus::Done, TaskStatus::Cancelled] {
+            let t = task(&pool, p).await;
+            patch(&pool, t, flag(true, Some(day(3)))).await;
+            assert_eq!(patch(&pool, t, to(s.clone())).await, None, "{s:?}");
+            // Reopened, it stays clear.
+            assert_eq!(patch(&pool, t, to(TaskStatus::Open)).await, None);
+        }
+        let t = task(&pool, p).await;
+        patch(&pool, t, flag(true, Some(day(3)))).await;
+        let mut conn = pool.acquire().await.unwrap();
+        let n = crate::repo::task::cancel_open_on(&mut conn, &[t.0])
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(stored(&pool, t).await, None, "the cascade's cancel");
+        // Reopened and flagged in one save.
+        let both = UpdateTaskRequest {
+            status: Some(TaskStatus::Open),
+            ..flag(true, Some(day(5)))
+        };
+        assert_eq!(patch(&pool, t, both).await, Some(day(5)));
+        // A flag on a stored task that is not Open (a write that raced the
+        // route's check) is not stored, and is not a failed write.
+        patch(&pool, t, to(TaskStatus::Waiting)).await;
+        assert_eq!(patch(&pool, t, flag(true, Some(day(6)))).await, None);
+    }
+
+    #[sqlx::test(migrations = "../migrations")]
+    async fn the_database_refuses_a_flag_on_a_task_that_is_not_open(pool: PgPool) {
+        let p = project(&pool, "ann").await;
+        let t = task(&pool, p).await;
+        let raw = sqlx::query(
+            "UPDATE node_tasks SET status = 'waiting', decision_since = '2026-12-03' \
+             WHERE id = $1",
+        )
+        .bind(t.0)
+        .execute(&pool)
+        .await;
+        assert!(raw.is_err(), "migration 081's CHECK");
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn snapshot(pool: &PgPool) -> BackupData {
+        let mut tx = crate::backup::begin_snapshot(pool).await.expect("begin");
+        let data = crate::backup::read_snapshot(&mut tx).await.expect("read");
+        drop(tx);
+        serde_json::from_str(&serde_json::to_string(&data).expect("write")).expect("read back")
+    }
+
+    #[allow(clippy::expect_used)]
+    async fn restore(pool: &PgPool, data: &BackupData) {
+        let mut tx = pool.begin().await.expect("begin");
+        crate::backup::restore_into(&mut tx, data)
+            .await
+            .expect("restore");
+        tx.commit().await.expect("commit");
+    }
+
+    /// Format 28 carries the flag; an older archive (no field) and a
+    /// hand-edited flag on a task that isn't Open restore with none.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_restore_brings_the_flag_back_on_open_tasks_only(pool: PgPool) {
+        let p = project(&pool, "ann").await;
+        let t = task(&pool, p).await;
+        patch(&pool, t, flag(true, Some(day(3)))).await;
+        let archive = snapshot(&pool).await;
+        patch(&pool, t, flag(false, None)).await;
+        restore(&pool, &archive).await;
+        assert_eq!(stored(&pool, t).await, Some(day(3)));
+
+        let mut older = serde_json::to_value(&archive).unwrap();
+        for task in older["tasks"].as_array_mut().unwrap() {
+            task.as_object_mut().unwrap().remove("decision_since");
+        }
+        let older: BackupData = serde_json::from_value(older).unwrap();
+        restore(&pool, &older).await;
+        assert_eq!(stored(&pool, t).await, None);
+
+        let mut edited = archive.clone();
+        for task in &mut edited.tasks {
+            task.status = TaskStatus::Waiting;
+        }
+        restore(&pool, &edited).await;
+        assert_eq!(stored(&pool, t).await, None, "not a failed restore");
+    }
+
+    /// Migration 081 on the schema before it: every task keeps what it
+    /// had, and none is flagged.
+    #[sqlx::test(migrations = false)]
+    async fn migration_081_flags_no_task(pool: PgPool) {
+        super::apply_migrations(&pool, |v| v < 81).await;
+        let node = insert_raw_node(&pool, "ann", "project", "P", "").await;
+        for s in ["open", "waiting", "done", "cancelled"] {
+            sqlx::query(
+                "INSERT INTO node_tasks (node_id, owner_id, title, status, completed_at) \
+                 VALUES ($1, 'ann', $2, $2::task_status, \
+                         CASE WHEN $2 = 'done' THEN now() END)",
+            )
+            .bind(node)
+            .bind(s)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let before: Vec<(String, String)> =
+            sqlx::query_as("SELECT title, status::text FROM node_tasks ORDER BY title")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        super::apply_migrations(&pool, |v| v == 81).await;
+        let after: Vec<(String, String, Option<Date>)> = sqlx::query_as(
+            "SELECT title, status::text, decision_since FROM node_tasks ORDER BY title",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            after,
+            before
+                .into_iter()
+                .map(|(t, s)| (t, s, None))
+                .collect::<Vec<_>>()
+        );
+        super::apply_migrations(&pool, |v| v > 81).await;
+    }
 }

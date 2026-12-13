@@ -141,6 +141,7 @@ mod tests {
                 created_at: Timestamp::now(),
                 updated_at: Timestamp::now(),
                 completed_at: None,
+                decision_since: None,
             },
             node_title: None,
             project_state: None,

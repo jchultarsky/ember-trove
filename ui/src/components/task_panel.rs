@@ -14,8 +14,8 @@ use crate::components::task_common::{is_in_my_day, sort_tasks_by_order, status_d
 use crate::components::task_row::{EditSession, EditingTaskId, TaskEditorHeights};
 use crate::components::task_row_scaffold::{
     CopyTaskButton, MyDayButton, TITLE_CLASS, TaskCheckbox, TaskEditor, TaskRowBody,
-    action_btn_class, blocked_badge_view, completed_badge_view, due_badge_view, priority_dot_view,
-    state_badge_view, waiting_badge_view,
+    action_btn_class, blocked_badge_view, completed_badge_view, decision_badge_view,
+    due_badge_view, priority_dot_view, state_badge_view, waiting_badge_view,
 };
 use crate::components::toast::{ToastLevel, ToastState, push_toast};
 use common::ontology::Capability;
@@ -296,6 +296,8 @@ fn TaskRow(
     let toast_state = use_context::<ToastState>();
     let prio = task.priority.clone();
     let due = task.due_date;
+    // Asks its person for a decision since then (#467).
+    let decision = task.decision_since;
 
     let today = crate::components::format_helpers::local_today();
     let in_my_day = RwSignal::new(is_in_my_day(&task, today, project_state));
@@ -416,6 +418,10 @@ fn TaskRow(
                         // Who it waits on, while it still waits (#455).
                         {move || (status_sig.get() == common::task::TaskStatus::Waiting)
                             .then(|| waiting.with_value(|w| w.as_ref().map(|w| waiting_badge_view(w, today))))
+                            .flatten()}
+                        // Asks for a decision (#467), while it is Open.
+                        {move || (status_sig.get() == common::task::TaskStatus::Open)
+                            .then(|| decision.map(|d| decision_badge_view(d, today)))
                             .flatten()}
                         // Still waits for another task (S5d). Not on a
                         // finished one.
