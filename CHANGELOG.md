@@ -27,6 +27,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   events, the add-task form offers the next milestone within two weeks
   (else the next event within one) as a one-tap due date.
 
+### Fixed
+
+- **A Waiting day typed right after choosing who** (#455 follow-up): the
+  section dropped a change made while the person's save was on its way,
+  and the first answer then put the day back to today. The latest change
+  is now kept and sent when that save answers.
+
 ### Security
 
 - "Keep undated" marks are yours alone: no admin bypass, a task that is
