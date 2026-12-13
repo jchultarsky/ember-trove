@@ -307,6 +307,59 @@ pub fn preps(days: &[AheadDay]) -> Vec<(crate::id::NodeId, String)> {
     out
 }
 
+/// How long "Keep undated" takes a task out of the sweep (#467; owner
+/// decision 2026-12-13: four weeks).
+pub const KEEP_UNDATED_DAYS: i64 = 28;
+
+/// "Keep undated": one reader's mark on a task, so the sweep stops asking
+/// about it for [`KEEP_UNDATED_DAYS`]. Screen state (`review_task_kept`,
+/// migration 082): the reader's own, never backed up.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct KeptTask {
+    pub task_id: crate::id::TaskId,
+    pub kept_at: crate::when::Timestamp,
+}
+
+/// The last section: the reader's tasks that have no date and no next
+/// step (#467). An Open task on a Project that asks for attention
+/// (`Task::asks_for_attention`), with no due date, not in today's My Day,
+/// not asking for a decision, and not kept within [`KEEP_UNDATED_DAYS`]
+/// of `now`. Oldest first: the longest unplanned.
+#[must_use]
+pub fn undated(
+    tasks: &[MyDayTask],
+    kept: &[KeptTask],
+    today: Date,
+    now: crate::when::Timestamp,
+) -> Vec<MyDayTask> {
+    let still_kept = |t: &MyDayTask| {
+        kept.iter()
+            .any(|k| k.task_id == t.task.id && now - k.kept_at < Duration::days(KEEP_UNDATED_DAYS))
+    };
+    let mut out: Vec<MyDayTask> = tasks
+        .iter()
+        .filter(|t| {
+            t.task.asks_for_attention(t.project_state)
+                && t.task.due_date.is_none()
+                && t.task.decision_since.is_none()
+                && !t.in_my_day(today)
+                && !still_kept(t)
+        })
+        .cloned()
+        .collect();
+    out.sort_by_key(|t| (t.task.created_at, t.task.id));
+    out
+}
+
+/// The heading of the sweep: "3 open tasks have no date".
+#[must_use]
+pub fn undated_words(n: usize) -> String {
+    match n {
+        1 => "1 open task has no date".to_string(),
+        n => format!("{n} open tasks have no date"),
+    }
+}
+
 /// The line under "They owe" for what is not listed by name, if any.
 #[must_use]
 pub fn younger_words(t: &TheyOwe) -> Option<String> {
@@ -356,6 +409,64 @@ mod tests {
             "project_state": ProjectState::Active,
         });
         serde_json::from_value(json).unwrap()
+    }
+
+    /// #467: the sweep keeps an Open task with no date and no next step,
+    /// on an active Project, until it is dated, flagged, put in today's
+    /// list or kept; a keep lasts four weeks.
+    #[test]
+    fn the_sweep_lists_open_undated_tasks_with_no_next_step() {
+        let today = day(13);
+        let now = Timestamp::now();
+        let mut old = task(1, TaskStatus::Open, None);
+        old.task.created_at = Timestamp::UNIX_EPOCH;
+        let mut newer = task(2, TaskStatus::Open, None);
+        newer.task.created_at = now;
+        let dated = task(3, TaskStatus::Open, Some(day(20)));
+        let waiting = task(4, TaskStatus::Waiting, None);
+        let mut flagged = task(5, TaskStatus::Open, None);
+        flagged.task.decision_since = Some(day(1));
+        let mut focused = task(6, TaskStatus::Open, None);
+        focused.task.focus_date = Some(today);
+        let mut parked = task(7, TaskStatus::Open, None);
+        parked.project_state = Some(ProjectState::Parked);
+        let kept_lately = task(8, TaskStatus::Open, None);
+        let mut kept_long_ago = task(9, TaskStatus::Open, None);
+        kept_long_ago.task.created_at = now;
+        let done = task(10, TaskStatus::Done, None);
+        let kept = vec![
+            KeptTask {
+                task_id: kept_lately.task.id,
+                kept_at: now - Duration::days(KEEP_UNDATED_DAYS - 1),
+            },
+            KeptTask {
+                task_id: kept_long_ago.task.id,
+                kept_at: now - Duration::days(KEEP_UNDATED_DAYS),
+            },
+        ];
+        let all = vec![
+            newer.clone(),
+            dated,
+            waiting,
+            flagged,
+            focused,
+            parked,
+            kept_lately,
+            kept_long_ago.clone(),
+            done,
+            old.clone(),
+        ];
+        let listed: Vec<TaskId> = undated(&all, &kept, today, now)
+            .into_iter()
+            .map(|t| t.task.id)
+            .collect();
+        assert_eq!(
+            listed,
+            [old.task.id, newer.task.id, kept_long_ago.task.id],
+            "oldest first; a keep of four weeks is over"
+        );
+        assert_eq!(undated_words(1), "1 open task has no date");
+        assert_eq!(undated_words(3), "3 open tasks have no date");
     }
 
     fn waiting_on(n: u128, who: Option<(u128, &str)>, since: Date) -> MyDayTask {

@@ -25705,6 +25705,57 @@ mod decision_tests {
         assert_eq!(stored(&pool, t).await, None, "not a failed restore");
     }
 
+    /// #467: "Keep undated" writes a row only for the caller's own live
+    /// task on a node they see, and the row goes with the task.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_keep_is_only_of_ones_own_live_task_on_a_node_one_sees(pool: PgPool) {
+        use crate::repo::review_kept::{PgReviewKeptRepo, ReviewKeptRepo};
+        let repo = PgReviewKeptRepo::new(pool.clone());
+        let p = project(&pool, "ann").await;
+        let mine = task(&pool, p).await;
+        assert!(repo.keep("ann", mine).await.unwrap());
+        assert!(
+            repo.keep("ann", mine).await.unwrap(),
+            "a second keep renews it"
+        );
+        assert_eq!(repo.list("ann").await.unwrap().len(), 1);
+        // Someone else, an admin included: nothing.
+        assert!(!repo.keep("bob", mine).await.unwrap());
+        assert!(repo.list("bob").await.unwrap().is_empty());
+        assert!(
+            !repo
+                .keep("ann", TaskId(uuid::Uuid::new_v4()))
+                .await
+                .unwrap()
+        );
+        // Her own task on a node she no longer sees (a revoked share).
+        let theirs = project(&pool, "bob").await;
+        let hidden = PgTaskRepo::new(pool.clone())
+            .create(
+                theirs,
+                "ann",
+                CreateTaskRequest {
+                    node_id: Some(theirs),
+                    ..task_req("on bob's")
+                },
+            )
+            .await
+            .unwrap()
+            .id;
+        assert!(!repo.keep("ann", hidden).await.unwrap());
+        // In the trash: nothing.
+        let trashed = task(&pool, p).await;
+        PgTaskRepo::new(pool.clone()).delete(trashed).await.unwrap();
+        assert!(!repo.keep("ann", trashed).await.unwrap());
+        // Deleted for good: the row goes with it.
+        sqlx::query("DELETE FROM node_tasks WHERE id = $1")
+            .bind(mine.0)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(repo.list("ann").await.unwrap().is_empty());
+    }
+
     /// Migration 081 on the schema before it: every task keeps what it
     /// had, and none is flagged.
     #[sqlx::test(migrations = false)]

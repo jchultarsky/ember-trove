@@ -86,6 +86,9 @@ pub struct AppState {
     pub recent: Arc<dyn crate::repo::recent::RecentRepo>,
     /// The review of quiet projects (#443).
     pub quiet: Arc<dyn crate::repo::quiet::QuietRepo>,
+    /// "Keep undated" in the weekly review (#467): owner-only, no token
+    /// access.
+    pub review_kept: Arc<dyn crate::repo::review_kept::ReviewKeptRepo>,
     /// The account's own vaults (#417, part B): owner-only, no token access.
     pub vaults: Arc<dyn crate::repo::vault::VaultRepo>,
     /// What a person did with their notifications (#433): owner-only, no

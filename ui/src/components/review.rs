@@ -12,12 +12,18 @@
 //! - The calls are a read of their own (`/events` over
 //!   `review::calls_window`); `review::calls_to_debrief` decides which.
 //! - Every day is the reader's own (`local_today`).
+//! - **The undated sweep** (#467) closes the page: the reader's open tasks
+//!   with no date and no next step (`review::undated`), from the tasks
+//!   read and the reader's own keeps (`/review/kept-tasks`, a read of its
+//!   own). Each row offers Date it, Decision and Keep undated; each
+//!   applies at once (`PATCH /tasks/{id}`, or the keep), and the row
+//!   leaves the list.
 
 use common::event::ListedEvent;
 use common::id::EventId;
 use common::review::{
-    AheadItem, ahead, calls_to_debrief, calls_window, preps, they_owe, we_owe_overdue, week_ahead,
-    younger_words,
+    AheadItem, ahead, calls_to_debrief, calls_window, preps, they_owe, undated, undated_words,
+    we_owe_overdue, week_ahead, younger_words,
 };
 use common::task::MyDayTask;
 use common::task_waiting::age_words;
@@ -98,6 +104,7 @@ pub fn ReviewView() -> impl IntoView {
                     <crate::components::quiet_review::QuietReviewSection refresh=quiet_refresh />
                     <p class=META>"Projects nobody has touched in a while show here, and on the dashboard."</p>
                 </section>
+                <UndatedSection tasks=tasks today=today />
             </div>
         </div>
     }
@@ -445,5 +452,145 @@ fn AheadSection(
             </section>
         }
         .into_any()
+    }
+}
+
+/// The last section (#467): open tasks with no date and no next step.
+/// Not there while either read is pending; a failed keeps read says so
+/// (the tasks' own failure is said at the top of the page).
+#[component]
+fn UndatedSection(
+    tasks: LocalResource<Result<Vec<MyDayTask>, crate::error::UiError>>,
+    today: Date,
+) -> impl IntoView {
+    let kept = LocalResource::new(crate::api::fetch_kept_tasks);
+    // Rows dealt with on this page: they leave at once, whatever the
+    // next read says.
+    let done: RwSignal<Vec<common::id::TaskId>> = RwSignal::new(Vec::new());
+    move || {
+        let list = tasks.get().and_then(Result::ok)?;
+        let keeps = match kept.get()? {
+            Ok(k) => k,
+            Err(_) => {
+                return Some(
+                    view! {
+                        <section class=SECTION data-testid="review-undated">
+                            <LoadError what="what you kept undated"
+                                on_retry=Callback::new(move |()| kept.refetch()) />
+                        </section>
+                    }
+                    .into_any(),
+                );
+            }
+        };
+        let gone = done.get();
+        let rows: Vec<MyDayTask> = undated(&list, &keeps, today, common::when::Timestamp::now())
+            .into_iter()
+            .filter(|t| !gone.contains(&t.task.id))
+            .collect();
+        let heading = if rows.is_empty() {
+            "No open task without a date".to_string()
+        } else {
+            undated_words(rows.len())
+        };
+        Some(
+            view! {
+                <section class=SECTION data-testid="review-undated" aria-labelledby="review-undated-h">
+                    <h2 id="review-undated-h" class=H2>{heading}</h2>
+                    <p class=META>
+                        "Date it, mark it as a decision for My Day, or keep it undated for four weeks."
+                    </p>
+                    <ul class="space-y-2">
+                        {rows.into_iter().map(|t| undated_row(t, today, done)).collect_view()}
+                    </ul>
+                </section>
+            }
+            .into_any(),
+        )
+    }
+}
+
+fn undated_row(
+    t: MyDayTask,
+    today: Date,
+    done: RwSignal<Vec<common::id::TaskId>>,
+) -> impl IntoView {
+    use crate::components::icon_button::IconButton;
+    use crate::components::toast::{ToastLevel, push_toast};
+    use common::task::UpdateTaskRequest;
+
+    let id = t.task.id;
+    let title = markdown_inline_plain_text(&t.task.title);
+    let since = t.task.created_at.date().strf("%-d %b").to_string();
+    let busy = RwSignal::new(false);
+    let day = RwSignal::new(String::new());
+    let date_id = format!("undated-day-{id}");
+
+    // One write at a time per row; on success the row leaves.
+    let act = move |what: &'static str, req: Option<UpdateTaskRequest>| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        wasm_bindgen_futures::spawn_local(async move {
+            let res = match req {
+                Some(req) => crate::api::update_task(id, &req).await.map(|_| ()),
+                None => crate::api::keep_task_undated(id).await.map(|_| ()),
+            };
+            match res {
+                Ok(()) => {
+                    done.try_update(|d| d.push(id));
+                }
+                Err(err) => push_toast(ToastLevel::Error, format!("Couldn\u{2019}t {what}: {err}")),
+            }
+            busy.try_set(false);
+        });
+    };
+    let date_it = Callback::new(move |()| {
+        let Some(due) = common::when::parse_date(day.get_untracked().trim()) else {
+            push_toast(ToastLevel::Error, "Choose a day first.".to_string());
+            return;
+        };
+        act(
+            "date the task",
+            Some(UpdateTaskRequest {
+                due_date: Some(Some(due)),
+                ..Default::default()
+            }),
+        );
+    });
+    let decide = Callback::new(move |()| {
+        act(
+            "mark the decision",
+            Some(UpdateTaskRequest {
+                decision: Some(true),
+                today: Some(today),
+                ..Default::default()
+            }),
+        );
+    });
+    let keep = Callback::new(move |()| act("keep the task undated", None));
+
+    view! {
+        <li class="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="review-undated-task"
+            data-undated-task=id.to_string() aria-busy=move || busy.get().to_string()>
+            <a class=format!("{LINK} {ROW}") href=task_href(&t)>{title.clone()}</a>
+            {t.node_title.clone().map(|p| view! { <span class=META>" · "{p}</span> })}
+            <span class=META>{format!(" · since {since}")}</span>
+            <span class="ml-auto flex items-center gap-1">
+                <label class="sr-only" for=date_id.clone()>{format!("Due date for {title}")}</label>
+                <input type="date" id=date_id data-testid="undated-day"
+                    class="text-xs rounded border border-stone-300 dark:border-stone-700
+                           bg-white dark:bg-stone-900 px-1 py-0.5"
+                    prop:value=move || day.get()
+                    on:input=move |ev| day.set(event_target_value(&ev))
+                />
+                <IconButton icon="event" label=format!("Date {title}") on_click=date_it />
+                <IconButton icon=crate::components::task_row_scaffold::DECISION_ICON
+                    label=format!("Mark {title} as a decision") on_click=decide />
+                <IconButton icon="schedule" label=format!("Keep {title} undated for four weeks")
+                    on_click=keep />
+            </span>
+        </li>
     }
 }

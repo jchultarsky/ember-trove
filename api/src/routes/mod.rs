@@ -27,6 +27,7 @@ pub mod permissions;
 pub mod project_focus;
 pub mod quiet;
 pub mod recent;
+pub mod review_kept;
 pub mod search;
 pub mod search_presets;
 pub mod tags;
@@ -177,6 +178,7 @@ pub fn build_router(state: AppState) -> anyhow::Result<Router> {
         .nest("/dashboard/projects", tasks::dashboard_router())
         .nest("/dashboard/activity", tasks::dashboard_activity_router())
         .nest("/dashboard/quiet", quiet::router())
+        .nest("/review/kept-tasks", review_kept::router())
         .nest("/inbox", inbox::router())
         .nest("/captures", captures::router())
         .nest("/companies", companies::router())
