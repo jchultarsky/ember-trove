@@ -367,10 +367,10 @@ pub fn MyDayView() -> impl IntoView {
             // ── Two-zone scroll surface ─────────────────────────────────
             <div class="flex-1 overflow-auto p-4 md:p-6 space-y-6">
 
-                // The Agenda (#453): today's and the next two working
+                // The Agenda (#453; tasks due, #467): today's and the next two working
                 // days' events, each one click from its prep sheet. Not
                 // there while loading or when there is nothing.
-                <crate::components::agenda::AgendaStrip />
+                <crate::components::agenda::AgendaStrip tasks=all_open />
 
                 // Decisions (#467): Open tasks that ask their person for a
                 // decision, whatever their date, on a Project that asks for
