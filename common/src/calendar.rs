@@ -199,6 +199,7 @@ mod tests {
                 due_date: due,
                 sort_order: 0,
                 completed_at: None,
+                decision_since: None,
                 created_at: Timestamp::UNIX_EPOCH,
                 updated_at: Timestamp::UNIX_EPOCH,
             },

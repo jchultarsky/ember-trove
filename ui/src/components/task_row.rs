@@ -46,8 +46,8 @@ use crate::components::task_actions::{
 use crate::components::task_common::status_done;
 use crate::components::task_row_scaffold::{
     CopyTaskButton, TITLE_CLASS, TaskCheckbox, TaskEditor, TaskRowBody, blocked_badge_view,
-    due_badge_view, priority_dot_view, quiet_project_badge_view, state_badge_view,
-    waiting_badge_view,
+    decision_badge_view, due_badge_view, priority_dot_view, quiet_project_badge_view,
+    state_badge_view, waiting_badge_view,
 };
 use crate::components::toast::ToastState;
 
@@ -284,6 +284,8 @@ pub fn KanbanTaskRow(
     let node_id = task.node_id;
     let priority = task.priority.clone();
     let due = task.due_date;
+    // Asks its person for a decision since then (#467).
+    let decision = task.decision_since;
     let focus = task.focus_date;
     // #230: a node the caller can no longer see has no title: say so,
     // rather than show a stale one.
@@ -578,6 +580,10 @@ pub fn KanbanTaskRow(
                         // Who it waits on, while it still waits (#455).
                         {move || (status_sig.get() == common::task::TaskStatus::Waiting)
                             .then(|| waiting.with_value(|w| w.as_ref().map(|w| waiting_badge_view(w, today))))
+                            .flatten()}
+                        // Asks for a decision (#467), while it is Open.
+                        {move || (status_sig.get() == common::task::TaskStatus::Open)
+                            .then(|| decision.map(|d| decision_badge_view(d, today)))
                             .flatten()}
                         // Still waits for another task (S5d). Not on a
                         // finished one.

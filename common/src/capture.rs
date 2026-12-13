@@ -678,6 +678,7 @@ mod tests {
             created_at: at(1),
             updated_at: at(2),
             completed_at: None,
+            decision_since: None,
         }
     }
 

@@ -179,7 +179,10 @@ pub struct EntityCounts {
 /// and the weekly review would ask again about every call, so the number
 /// moves. Archives of 3 to 26 still restore: none holds one, and the live
 /// links are kept where both ends are back ([`BackupData::debrief_links`]).
-pub const SCHEMA_VERSION: u32 = 27;
+/// 28 (#467): a task carries its decision flag (`decision_since`). An
+/// older release would restore it unflagged and say nothing, so the
+/// number moves. Archives of 3 to 27 still restore, with no flag.
+pub const SCHEMA_VERSION: u32 = 28;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -449,6 +452,9 @@ pub struct BackupTask {
     /// Format 9 (S5a). An older archive has none, and none is made up.
     #[serde(default)]
     pub completed_at: Option<Timestamp>,
+    /// Format 28 (#467). An older archive has none.
+    #[serde(default)]
+    pub decision_since: Option<Date>,
 }
 
 impl BackupTask {
@@ -460,6 +466,15 @@ impl BackupTask {
     pub fn restorable_completed_at(&self) -> Option<Timestamp> {
         self.completed_at
             .filter(|_| self.status == TaskStatus::Done)
+    }
+
+    /// The decision flag a restore writes: the archived one, and only for
+    /// an Open task (migration 081's CHECK). A hand-edited archive's flag
+    /// on another state is dropped, not a failed restore.
+    #[must_use]
+    pub fn restorable_decision_since(&self) -> Option<Date> {
+        self.decision_since
+            .filter(|_| self.status == TaskStatus::Open)
     }
 }
 
@@ -478,6 +493,7 @@ impl From<Task> for BackupTask {
             created_at: t.created_at,
             updated_at: t.updated_at,
             completed_at: t.completed_at,
+            decision_since: t.decision_since,
         }
     }
 }
@@ -1340,7 +1356,7 @@ mod tests {
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 27);
+        assert_eq!(SCHEMA_VERSION, 28);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )
@@ -1548,6 +1564,31 @@ mod tests {
             None,
             "a done task from before S5a keeps its empty date"
         );
+    }
+
+    /// #467: an older archive's tasks have no flag, and a restore keeps
+    /// one only on an Open task (migration 081's CHECK).
+    #[test]
+    fn a_restore_keeps_a_decision_flag_on_an_open_task_only() {
+        let day = crate::when::ymd(2026, 12, 13).expect("date");
+        let task = BackupTask::from(live_task());
+        let mut v = serde_json::to_value(&task).expect("json");
+        v.as_object_mut().expect("object").remove("decision_since");
+        let older: BackupTask = serde_json::from_value(v).expect("an older archive's task");
+        assert_eq!(older.decision_since, None);
+        for (status, kept) in [
+            (TaskStatus::Open, Some(day)),
+            (TaskStatus::Waiting, None),
+            (TaskStatus::Done, None),
+            (TaskStatus::Cancelled, None),
+        ] {
+            let t = BackupTask {
+                status,
+                decision_since: Some(day),
+                ..task.clone()
+            };
+            assert_eq!(t.restorable_decision_since(), kept, "{:?}", t.status);
+        }
     }
 
     #[test]

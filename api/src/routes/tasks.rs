@@ -383,6 +383,13 @@ async fn update_task(
     // The request's own shape first: it says nothing about any task.
     req.validate()
         .map_err(|e| ApiError::Validation(e.to_string()))?;
+    // #467: a decision flag beside a state that can't carry it, from the
+    // request alone.
+    if req.decision_refused() {
+        return Err(ApiError::Validation(
+            common::task::A_DECISION_IS_FOR_OPEN_TASKS.to_string(),
+        ));
+    }
     // Fetch the task to verify ownership / node permission.
     let existing = state
         .tasks
@@ -390,6 +397,13 @@ async fn update_task(
         .await
         .map_err(or_missing_row(TASK))?;
     require_task_editor(&state, &claims, &existing).await?;
+    // #467: and on the stored task, only after the rights check, so a
+    // viewer or a stranger learns nothing about the task's state.
+    if req.decision_refused_on(&existing.status) {
+        return Err(ApiError::Validation(
+            common::task::A_DECISION_IS_FOR_OPEN_TASKS.to_string(),
+        ));
+    }
 
     // SECURITY: moving a task onto a node (node_id: Some(Some(_))) requires
     // editor access to the DESTINATION — the check above only covers the

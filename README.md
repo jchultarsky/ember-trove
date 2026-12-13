@@ -497,7 +497,7 @@ details.
 |--------|------|-------------|
 | GET | `/api/nodes/{id}/tasks` | List tasks for a node. Each carries `blocked_by`: how many tasks it still waits for, among those the caller can see |
 | POST | `/api/nodes/{id}/tasks` | Create task (the node must be a Project, else **422**) |
-| PATCH | `/api/tasks/{id}` | Update task: only the fields sent change (toggle, rename, set focus date). `status` is `open`, `waiting`, `done` or `cancelled`. `completed_at` is set only while a task is done; a task completed before v3.20 is done with none. `node_id` moves the task to another Project (edit rights on both; to a Project of another account, only the owner of the Project it leaves, else **403**); `node_id: null` (taking it off its Project) is **422**. A bad title is **422** |
+| PATCH | `/api/tasks/{id}` | Update task: only the fields sent change (toggle, rename, set focus date). `status` is `open`, `waiting`, `done` or `cancelled`. `completed_at` is set only while a task is done; a task completed before v3.20 is done with none. `node_id` moves the task to another Project (edit rights on both; to a Project of another account, only the owner of the Project it leaves, else **403**); `node_id: null` (taking it off its Project) is **422**. `decision: true` marks an Open task "Decision needed" (`decision_since`, the caller's `today`; with `today` sent), `false` clears it; leaving Open clears it, and `true` on a task that is not Open is **422**. A bad title is **422** |
 | DELETE | `/api/tasks/{id}` | Delete task (soft delete — restorable for 30 days) |
 | POST | `/api/tasks/{id}/restore` | Un-delete a task (backs the UI's undo toast) |
 | GET | `/api/tasks/{id}/waiting` | Who a Waiting task waits on and since when, as the caller may be told: `null` for a task that is not Waiting or has no day; `{since, on?}`, where `on` is `{kind: "person"|"company", name, id?}` (the id only to the party's owner) or `{kind: "someone"}` when its owner can no longer open the Project. A task the caller can't view is **404** |
@@ -517,6 +517,8 @@ details.
 | GET | `/api/dashboard/activity?since=&limit=` | Recent activity on the caller's nodes (the dashboard recap) |
 | GET | `/api/dashboard/quiet` | The caller's **own** active, non-archived Projects with no touch (an edit, a note, a task, the Brief or an event, by anyone) for `after_days` (60), longest quiet first: `node_id`, `title`, `last_touch`, `brief_updated_at`. No admin bypass; not reachable with an API token |
 | PUT | `/api/dashboard/quiet/{node_id}/keep` | Keep one of the caller's own Projects active: it leaves the review for another 60 days. Answers the review. Someone else's or a missing project is the same **404** |
+| GET | `/api/review/kept-tasks` | The tasks the caller kept undated in the weekly review's sweep, and when (`task_id`, `kept_at`). Their own only; not reachable with an API token |
+| PUT | `/api/review/kept-tasks/{task_id}` | Keep one of the caller's own tasks out of the sweep for 28 days. Answers the caller's keeps. Someone else's, a hidden, trashed or missing task is the same **404** |
 
 ### Focus
 
