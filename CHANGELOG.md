@@ -6,6 +6,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Favorites: Move to top and Move to bottom** (#473). Each row in the
+  sidebar's Favorites has two more controls beside the one-place arrows,
+  so a new favorite reaches the top of a long list in one click. A move
+  stays inside its group (Web Links or Nodes), the other group keeps its
+  places, and the order is saved through the existing
+  `PATCH /favorites/reorder`, so it persists as before. The rule is
+  `common::favorite::move_favorite`, with unit tests; the one-place moves
+  now use it too, unchanged in behaviour. The new glyphs are in the icon
+  font subset.
+
 ## [3.73.0] - 2026-12-14
 
 ### Added
