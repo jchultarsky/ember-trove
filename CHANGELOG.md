@@ -6,6 +6,24 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.73.0] - 2026-12-14
+
+### Added
+
+- **Admin → Usage counts calls made with API tokens** (#470), so the work
+  done through Muse shows beside the app's own. One count per day for
+  each route in the token scope table (`PUT /nodes/{id}`, never a path)
+  and outcome (ok, refused, failed); a route no scope opens is counted as
+  "closed". Written once a minute from memory: a restart can lose up to a
+  minute of counts.
+
+### Security
+
+- The token counts are as anonymous as the rest of the usage counters: no
+  token, account, id, path or time of day. A browser's `POST /usage`
+  can't write one (`tally` drops `api:` names). A call that doesn't
+  authenticate as a token is not counted.
+
 ## [3.72.0] - 2026-12-13
 
 ### Added

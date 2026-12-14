@@ -1188,7 +1188,9 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   note, a task, a node…), so every place in the app that does it is
   counted once. Counts live in memory only (never localStorage) and a
   failed send is dropped. Never count anything a person typed, and never
-  a path: `visit` takes the pathname and keeps only its route.
+  a path: `visit` takes the pathname and keeps only its route. The Usage
+  page puts `api:` names (token calls, counted by the API, #470) in a
+  table of their own (`usage-api`).
 - **Accessibility basics** (#281):
   - A row or card with `on:click` needs a keyboard way in: make its
     title a real `<button type="button">` (its click bubbles to the row's

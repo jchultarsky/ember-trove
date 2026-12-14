@@ -96,6 +96,9 @@ pub struct AppState {
     pub notifications: Arc<dyn crate::repo::notification::NotificationRepo>,
     /// Anonymous usage counters (`common::usage`): no account in any row.
     pub usage: Arc<dyn crate::repo::usage::UsageRepo>,
+    /// Calls made with API tokens, counted in memory and written to
+    /// `usage` once a minute (#470): routes and outcomes only, no token.
+    pub api_usage: Arc<std::sync::Mutex<common::usage::ApiCounter>>,
     /// Personal API tokens (#412): hashes only, owner-scoped.
     pub api_tokens: Arc<dyn crate::repo::api_token::ApiTokenRepo>,
     pub object_store: Arc<dyn ObjectStore>,
@@ -129,6 +132,31 @@ impl axum::extract::FromRef<AppState> for Key {
 }
 
 impl AppState {
+    /// Count a call made with an API token (#470). Never fails: a poisoned
+    /// lock still holds a counter, and a count is not worth a panic.
+    pub fn count_api_call(&self, route: common::usage::ApiRoute, status: u16) {
+        self.api_usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .count(route, status);
+    }
+
+    /// Write what was counted since the last write. A failed write is
+    /// logged and dropped, as a browser's failed send is.
+    pub async fn flush_api_usage(&self) {
+        let tally = self
+            .api_usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if tally.is_empty() {
+            return;
+        }
+        if let Err(e) = self.usage.record(&tally).await {
+            tracing::warn!(?e, "api usage counts not recorded");
+        }
+    }
+
     /// Delete queued files from storage in the background, now rather
     /// than at the next daily drain (#239). Best effort: what fails stays
     /// queued.
