@@ -39,6 +39,7 @@ delete_sweep
 descending
 description
 download
+due
 edit
 edit_note
 editor
@@ -153,6 +154,8 @@ unfold_more
 updated
 upload
 versions
+vertical_align_bottom
+vertical_align_top
 viewer
 visibility
 visibility_off
