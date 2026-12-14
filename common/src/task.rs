@@ -293,6 +293,37 @@ impl MyDayTask {
     pub fn asks_for_decision(&self) -> bool {
         self.task.asks_for_decision(self.project_state)
     }
+
+    /// Whether My Day sets the task aside (#478): its project is parked or
+    /// closed, so it asks for no attention. The Backlog keeps such tasks in
+    /// a closed fold (owner decision, 2026-12-14), and the Agenda leaves
+    /// them out. The task itself is unchanged and is back in the Backlog as
+    /// soon as its project is active again.
+    #[must_use]
+    pub fn set_aside(&self) -> bool {
+        !lets_tasks_ask(self.project_state)
+    }
+}
+
+/// The Backlog's closed fold of set-aside tasks (#478): "3 tasks on
+/// parked projects", or "… parked or closed projects" when one of them is
+/// on a closed project (an open task survives a close only where its
+/// closer could not edit it).
+#[must_use]
+pub fn set_aside_words(tasks: &[MyDayTask]) -> String {
+    let closed = tasks
+        .iter()
+        .any(|t| t.project_state.is_some_and(|s| s.is_terminal()));
+    let whose = if closed {
+        "parked or closed projects"
+    } else {
+        "parked projects"
+    };
+    match tasks.len() {
+        1 if closed => "1 task on a parked or closed project".to_string(),
+        1 => "1 task on a parked project".to_string(),
+        n => format!("{n} tasks on {whose}"),
+    }
 }
 
 /// Where a feed task (`MyDayTask`) lives, for its parent chip (#230).
@@ -1065,6 +1096,47 @@ mod tests {
             );
             assert!(open_late.is_overdue(today));
         }
+    }
+
+    #[test]
+    fn my_day_sets_aside_the_tasks_of_a_project_that_is_not_active() {
+        let on = |project: Option<ProjectState>| MyDayTask {
+            task: task_in(TaskStatus::Open, None, None),
+            node_title: project.map(|_| "p".to_string()),
+            project_state: project,
+            blocked_by: 0,
+            mentions: vec![],
+            waiting: None,
+        };
+        for project in projects() {
+            let t = on(project);
+            assert_eq!(
+                t.set_aside(),
+                !matches!(project, None | Some(ProjectState::Active)),
+                "{project:?}"
+            );
+            // The same rule that keeps a task out of Today's carry-over.
+            assert_eq!(t.set_aside(), !t.task.asks_for_attention(project));
+        }
+
+        let parked = on(Some(ProjectState::Parked));
+        let closed = on(Some(ProjectState::Cancelled));
+        assert_eq!(
+            set_aside_words(std::slice::from_ref(&parked)),
+            "1 task on a parked project"
+        );
+        assert_eq!(
+            set_aside_words(&[parked.clone(), parked.clone()]),
+            "2 tasks on parked projects"
+        );
+        assert_eq!(
+            set_aside_words(&[parked, closed.clone()]),
+            "2 tasks on parked or closed projects"
+        );
+        assert_eq!(
+            set_aside_words(&[closed]),
+            "1 task on a parked or closed project"
+        );
     }
 
     #[test]

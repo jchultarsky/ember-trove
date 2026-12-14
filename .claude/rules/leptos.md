@@ -144,6 +144,13 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   and says "Project parked" (`quiet_project_badge_view`) on a row whose
   project is not active. `toggle_done` takes the project's state too:
   only a task that was carried into Today is stamped "done today".
+- **A parked or closed project's tasks wait in a closed fold** under the
+  Backlog (#478, owner decision 2026-12-14): `MyDayTask::set_aside`
+  (`!lets_tasks_ask`) splits them off, `set_aside_words` is the fold's
+  line, and `j`/`k` reach them only while it is open. Closed on every
+  load (`show_set_aside`), like the dashboard's `ParkedGroup`. Never
+  hide them outright: the count says they exist. The Agenda leaves them
+  out (`agenda::listed_task`). Search and node pages are not filtered.
 - **Parking asks for a handover note** (#443). `project_state::declare`
   with Parked opens the app's one park dialog
   (`modals/park_handover.rs`, mounted in `Layout`): the Brief editor in
@@ -1092,7 +1099,8 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   A new small picker is a `SegmentedRadio` with its own `Segment`s, like
   `PriorityPicker` and `StatePicker`: don't copy the radio-group markup.
   Waiting is cool (`WAITING_TONE`), never warm. My Day's backlog is
-  "everything still to do that is not `in_my_day`", not "no focus date".
+  "everything still to do that is not `in_my_day`", not "no focus date";
+  of that, a set-aside task (#478) is in the fold below it.
 - **Favorites move by one rule** (#473; `favorites_section.rs`):
   `common::favorite::move_favorite(list, id, FavoriteMove)` (Up, Down,
   Top, Bottom), within the favorite's group; the other group keeps its slots.

@@ -6,6 +6,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **A parked project's tasks wait in a closed fold on My Day** (#478).
+  Under the Backlog, one line ("3 tasks on parked projects") opens them;
+  they are no longer mixed into the Backlog. The fold is closed on every
+  load, like the dashboard's Parked group. The tasks are unchanged, stay
+  on the project's page and in search, and are back in the Backlog as
+  soon as the project is active again. The same goes for an open task
+  left on a closed project.
+
+### Fixed
+
+- The Agenda on My Day no longer lists tasks due soon on a parked or
+  closed project (#478). Today, Overdue, Decisions and the weekly
+  review's undated sweep already left them out.
+
 ### Added
 
 - **Favorites: Move to top and Move to bottom** (#473). Each row in the
