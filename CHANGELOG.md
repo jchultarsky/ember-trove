@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.73.0] - 2026-12-14
+
 ### Added
 
 - **Admin → Usage counts calls made with API tokens** (#470), so the work
