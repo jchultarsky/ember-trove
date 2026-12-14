@@ -672,6 +672,7 @@ of its scopes; every other route answers 403.
 | `events:read` | `GET /api/events?from=&to=`, `GET /api/events/{id}`, `GET /api/nodes/{id}/events` |
 | `events:write` | `POST /api/events`, `PUT /api/events/{id}/people/{person_id}`. No change or delete |
 | `people:read` | `GET /api/people/directory`, `POST /api/people/directory/search {q}`, `GET /api/people/directory/{id}`, and `GET /api/nodes/{id}/people` (who is on a node, by name and role only, for any node the account can read): each person's name, company line, position and email addresses, to match a name or an address. Never phones, postal addresses, birthdays or notes; the search never matches a phone. `/api/people` itself stays closed, and its 403 names these three routes |
+| `favorites:write` | `GET /api/favorites`, `POST /api/favorites {node_id, label}`, `DELETE /api/favorites/{id}`, `PATCH /api/favorites/reorder {ids}`: the account's sidebar Favorites, **node favorites only**. A token's list leaves the web links out, adding a link is 422, removing one is the same 404 as a missing favorite, and a reorder names each node favorite once (the links keep their places). The node-wide pin (`PUT /api/nodes/{id}/pin`) stays closed to every token |
 
 **Recording a call** (#453): a call is an event on its Project. With
 `events:write`, `POST /api/events` with `{"node_id": <project>, "title":

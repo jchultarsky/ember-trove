@@ -2,6 +2,7 @@ import {
   test,
   expect,
   addTask,
+  createNode,
   createProject,
   tasksOf,
   deleteNodesByPrefix,
@@ -541,4 +542,70 @@ test('nodes:write parks a project; closing it needs projects:close and cascades 
       e.action === 'project_state_changed' && e.metadata?.to === 'complete',
   );
   expect(change?.metadata?.via_token).toBe(true);
+});
+
+test('favorites:write manages node favorites and never sees a web link', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const LINK = `e2e tok fav link ${stamp}`;
+  const wipeLinks = async () => {
+    for (const f of await (await request.get('/api/favorites')).json()) {
+      if (f.label.startsWith('e2e tok fav link ')) await request.delete(`/api/favorites/${f.id}`);
+    }
+  };
+  await wipeLinks();
+  try {
+    const one = await createNode(request, `${NOTE_NODES}fav one ${stamp}`);
+    const two = await createNode(request, `${NOTE_NODES}fav two ${stamp}`);
+    const link = await request.post('/api/favorites', {
+      data: { url: `https://example.com/?session=${stamp}`, label: LINK },
+    });
+    expect(link.ok()).toBeTruthy();
+    const linkId = (await link.json()).id;
+
+    const secret = await makeToken(page, 'e2e tok fav', { also: ['favorites:write'] });
+    const as = asToken(secret);
+    const add = (nodeId: string) =>
+      request.post('/api/favorites', { ...as, data: { node_id: nodeId, label: 'x' } });
+    expect((await add(one.id)).status()).toBe(201);
+    expect((await add(two.id)).status()).toBe(201);
+
+    // The token's list holds node favorites only.
+    const listed = await (await request.get('/api/favorites', as)).json();
+    expect(listed.every((f: { url: string | null }) => f.url === null)).toBe(true);
+    expect(JSON.stringify(listed)).not.toContain(LINK);
+
+    // A web link can't be added, and removing one reads as a missing one.
+    const planted = await request.post('/api/favorites', {
+      ...as,
+      data: { url: 'https://example.com/sign-in', label: 'Sign in' },
+    });
+    expect(planted.status()).toBe(422);
+    expect((await request.delete(`/api/favorites/${linkId}`, as)).status()).toBe(404);
+
+    // Reverse the node favorites: the link keeps its place.
+    const full = async () => (await (await request.get('/api/favorites')).json()) as { id: string; url: string | null }[];
+    const linkAt = (await full()).findIndex((f) => f.id === linkId);
+    const reversed = listed.map((f: { id: string }) => f.id).reverse();
+    const reorder = await request.patch('/api/favorites/reorder', {
+      ...as,
+      data: { ids: reversed },
+    });
+    expect(reorder.status()).toBe(200);
+    const after = await full();
+    expect(after.findIndex((f) => f.id === linkId)).toBe(linkAt);
+    expect(after.filter((f) => f.url === null).map((f) => f.id)).toEqual(reversed);
+
+    // A node favorite goes; the node-wide pin stays closed.
+    const mine = (await (await request.get('/api/favorites', as)).json()).find(
+      (f: { node_id: string }) => f.node_id === one.id,
+    );
+    expect((await request.delete(`/api/favorites/${mine.id}`, as)).status()).toBe(204);
+    const pin = await request.put(`/api/nodes/${two.id}/pin`, { ...as, data: { pinned: true } });
+    expect(pin.status()).toBe(403);
+  } finally {
+    await wipeLinks();
+  }
 });
