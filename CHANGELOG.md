@@ -8,15 +8,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **Favorites move to the top or the bottom in one click** (#473). Each
-  sidebar favorite has Move to top and Move to bottom beside Move up and
-  Move down, within its group (Web Links or Nodes). A new favorite lands
-  at the bottom, so a long list no longer costs one click per place.
+- **Favorites: Move to top and Move to bottom** (#473). Each row in the
+  sidebar's Favorites has two more controls beside the one-place arrows,
+  so a new favorite reaches the top of a long list in one click. A move
+  stays inside its group (Web Links or Nodes), the other group keeps its
+  places, and the order is saved through the existing
+  `PATCH /favorites/reorder`, so it persists as before. The rule is
+  `common::favorite::move_favorite`, with unit tests; the one-place moves
+  now use it too, unchanged in behaviour. The new glyphs are in the icon
+  font subset.
 
 ### Fixed
 
 - The favorites' move controls show while the keyboard is in a row, not
-  only on hover, and keep the keyboard on the moved row.
+  only on hover, each is named for its row, and the keyboard stays on the
+  moved row (#473 follow-up).
 - Quick moves of favorites are saved one at a time, the latest last:
   they could land out of order and leave the server with an older order
   than the screen. A failed save reads the list again instead of showing

@@ -42,162 +42,156 @@ pub struct ReorderFavoritesRequest {
     pub ids: Vec<Uuid>,
 }
 
-/// A move of one favorite within the sidebar list (#473).
+/// How a Favorites row moves (#473). Every move stays inside the row's own
+/// group (Web Links or Nodes): the sidebar shows the two apart, so "top"
+/// means the top of the group the person is looking at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Move {
+pub enum FavoriteMove {
     /// One place up.
     Up,
     /// One place down.
     Down,
-    /// To the first place.
+    /// To the top of its group.
     Top,
-    /// To the last place.
+    /// To the bottom of its group.
     Bottom,
 }
 
-impl Favorite {
-    /// The sidebar lists web links and nodes as two groups, so a move
-    /// stays within the favorite's own group.
-    #[must_use]
-    pub fn is_web_link(&self) -> bool {
-        self.url.is_some()
-    }
-}
-
-/// The list after `id` is moved by `to`, within its own group (web links
-/// or nodes; the other group's items keep their places). `None` when the
-/// id is not in the list or the move would change nothing (Top on the
-/// first of its group, Down on the last).
-///
-/// The whole list is returned, because `PATCH /favorites/reorder` takes
-/// the full order.
-#[must_use]
-pub fn moved(list: &[Favorite], id: FavoriteId, to: Move) -> Option<Vec<Favorite>> {
-    let at = list.iter().position(|f| f.id == id)?;
-    let web = list[at].is_web_link();
-    // The slots of the favorite's group, in list order.
-    let slots: Vec<usize> = list
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.is_web_link() == web)
-        .map(|(i, _)| i)
-        .collect();
-    let place = slots.iter().position(|&i| i == at)?;
-    let last = slots.len() - 1;
-    let new_place = match to {
-        Move::Up => place.checked_sub(1)?,
-        Move::Down if place < last => place + 1,
-        Move::Down => return None,
-        Move::Top => 0,
-        Move::Bottom => last,
+/// Moves the favorite `id` within its group and answers whether the order
+/// changed. The other group keeps every one of its positions, so the list
+/// sent to `PATCH /favorites/reorder` is the whole list, as before.
+pub fn move_favorite(list: &mut [Favorite], id: FavoriteId, mv: FavoriteMove) -> bool {
+    let Some(idx) = list.iter().position(|f| f.id == id) else {
+        return false;
     };
-    if new_place == place {
-        return None;
+    let is_url = list[idx].url.is_some();
+    let same = |f: &Favorite| f.url.is_some() == is_url;
+    let target = match mv {
+        FavoriteMove::Up => (0..idx).rev().find(|&i| same(&list[i])),
+        FavoriteMove::Down => (idx + 1..list.len()).find(|&i| same(&list[i])),
+        FavoriteMove::Top => (0..idx).find(|&i| same(&list[i])),
+        FavoriteMove::Bottom => (idx + 1..list.len()).rev().find(|&i| same(&list[i])),
+    };
+    let Some(target) = target else {
+        return false;
+    };
+    match mv {
+        // A neighbour of the same group swaps places, as it always has.
+        FavoriteMove::Up | FavoriteMove::Down => list.swap(idx, target),
+        // The row goes to the group's end; the rest of the group shifts one
+        // place. Rows of the other group in between keep their indices,
+        // because the rotation only reassigns slots of this group.
+        FavoriteMove::Top | FavoriteMove::Bottom => {
+            let slots: Vec<usize> = (0..list.len()).filter(|&i| same(&list[i])).collect();
+            let mut group: Vec<Favorite> = slots.iter().map(|&i| list[i].clone()).collect();
+            let Some(from) = group.iter().position(|f| f.id == id) else {
+                return false;
+            };
+            let row = group.remove(from);
+            if mv == FavoriteMove::Top {
+                group.insert(0, row);
+            } else {
+                group.push(row);
+            }
+            for (slot, fav) in slots.into_iter().zip(group) {
+                list[slot] = fav;
+            }
+        }
     }
-    // Reorder the group alone, then write it back into the group's own
-    // slots: the other group's items keep theirs.
-    let mut group: Vec<Favorite> = slots.iter().map(|&i| list[i].clone()).collect();
-    let item = group.remove(place);
-    group.insert(new_place, item);
-    let mut out = list.to_vec();
-    for (slot, item) in slots.into_iter().zip(group) {
-        out[slot] = item;
-    }
-    Some(out)
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::when::Timestamp;
-    use uuid::Uuid;
 
     fn fav(n: u128, web: bool) -> Favorite {
         Favorite {
             id: FavoriteId(Uuid::from_u128(n)),
             owner_id: "o".into(),
-            node_id: (!web).then(|| NodeId(Uuid::from_u128(1000 + n))),
+            node_id: None,
             url: web.then(|| format!("https://example.com/{n}")),
-            label: format!("f{n}"),
+            label: n.to_string(),
             position: 0,
             created_at: Timestamp::now(),
         }
-    }
-
-    fn id(n: u128) -> FavoriteId {
-        FavoriteId(Uuid::from_u128(n))
     }
 
     fn order(list: &[Favorite]) -> Vec<u128> {
         list.iter().map(|f| f.id.0.as_u128()).collect()
     }
 
-    fn after(list: &[Favorite], n: u128, to: Move) -> Option<Vec<u128>> {
-        moved(list, id(n), to).map(|l| order(&l))
+    fn id(n: u128) -> FavoriteId {
+        FavoriteId(Uuid::from_u128(n))
     }
 
-    #[test]
-    fn a_move_goes_anywhere_in_one_step_and_keeps_every_item() {
-        let list: Vec<_> = (1..=5).map(|n| fav(n, false)).collect();
-        assert_eq!(after(&list, 5, Move::Top), Some(vec![5, 1, 2, 3, 4]));
-        assert_eq!(after(&list, 3, Move::Top), Some(vec![3, 1, 2, 4, 5]));
-        assert_eq!(after(&list, 1, Move::Bottom), Some(vec![2, 3, 4, 5, 1]));
-        assert_eq!(after(&list, 3, Move::Bottom), Some(vec![1, 2, 4, 5, 3]));
-        assert_eq!(after(&list, 3, Move::Up), Some(vec![1, 3, 2, 4, 5]));
-        assert_eq!(after(&list, 3, Move::Down), Some(vec![1, 2, 4, 3, 5]));
-    }
-
-    #[test]
-    fn a_move_past_the_end_of_its_group_changes_nothing() {
-        let list: Vec<_> = (1..=3).map(|n| fav(n, false)).collect();
-        assert_eq!(after(&list, 1, Move::Top), None);
-        assert_eq!(after(&list, 1, Move::Up), None);
-        assert_eq!(after(&list, 3, Move::Bottom), None);
-        assert_eq!(after(&list, 3, Move::Down), None);
-        assert_eq!(after(&list, 9, Move::Top), None, "not in the list");
-
-        let alone = vec![fav(1, true), fav(2, false)];
-        for to in [Move::Up, Move::Down, Move::Top, Move::Bottom] {
-            assert_eq!(after(&alone, 1, to), None, "{to:?} of a group of one");
-        }
-    }
-
-    #[test]
-    fn a_move_stays_within_its_group_and_leaves_the_other_in_place() {
-        // Interleaved: web 1, node 2, web 3, node 4, web 5.
-        let list = vec![
-            fav(1, true),
+    // Nodes 1..=4, web links 10 and 11 interleaved.
+    fn mixed() -> Vec<Favorite> {
+        vec![
+            fav(1, false),
+            fav(10, true),
             fav(2, false),
-            fav(3, true),
+            fav(3, false),
+            fav(11, true),
             fav(4, false),
-            fav(5, true),
-        ];
-        // Node 4 to the top of the nodes: it takes node 2's slot, and the
-        // web links stay where they are.
-        assert_eq!(after(&list, 4, Move::Top), Some(vec![1, 4, 3, 2, 5]));
-        // Web 5 up: past node 4 to swap with web 3.
-        assert_eq!(after(&list, 5, Move::Up), Some(vec![1, 2, 5, 4, 3]));
-        // Web 1 to the bottom of the web links: 3 and 5 move up a slot.
-        assert_eq!(after(&list, 1, Move::Bottom), Some(vec![3, 2, 5, 4, 1]));
-        // Node 2 down: swaps with node 4.
-        assert_eq!(after(&list, 2, Move::Down), Some(vec![1, 4, 3, 2, 5]));
+        ]
+    }
 
-        for n in 1..=5 {
-            for to in [Move::Up, Move::Down, Move::Top, Move::Bottom] {
-                let Some(out) = moved(&list, id(n), to) else {
-                    continue;
-                };
-                for (slot, (was, now)) in list.iter().zip(&out).enumerate() {
-                    assert_eq!(
-                        was.is_web_link(),
-                        now.is_web_link(),
-                        "{n} {to:?} changed slot {slot}'s group"
-                    );
-                    if was.is_web_link() != list[(n - 1) as usize].is_web_link() {
-                        assert_eq!(was.id, now.id, "{n} {to:?} moved the other group");
-                    }
-                }
-            }
-        }
+    #[test]
+    fn move_to_top_takes_one_step_from_the_bottom_of_its_group() {
+        let mut list = mixed();
+        assert!(move_favorite(&mut list, id(4), FavoriteMove::Top));
+        assert_eq!(order(&list), vec![4, 10, 1, 2, 11, 3]);
+    }
+
+    #[test]
+    fn move_to_bottom_is_the_mirror() {
+        let mut list = mixed();
+        assert!(move_favorite(&mut list, id(1), FavoriteMove::Bottom));
+        assert_eq!(order(&list), vec![2, 10, 3, 4, 11, 1]);
+    }
+
+    #[test]
+    fn the_other_group_keeps_its_places() {
+        let mut list = mixed();
+        move_favorite(&mut list, id(3), FavoriteMove::Top);
+        let web: Vec<usize> = list
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.url.is_some())
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(web, vec![1, 4]);
+        assert_eq!(order(&list), vec![3, 10, 1, 2, 11, 4]);
+    }
+
+    #[test]
+    fn a_web_link_moves_among_web_links_only() {
+        let mut list = mixed();
+        assert!(move_favorite(&mut list, id(11), FavoriteMove::Top));
+        assert_eq!(order(&list), vec![1, 11, 2, 3, 10, 4]);
+    }
+
+    #[test]
+    fn one_place_moves_are_unchanged_swaps() {
+        let mut list = mixed();
+        assert!(move_favorite(&mut list, id(3), FavoriteMove::Up));
+        assert_eq!(order(&list), vec![1, 10, 3, 2, 11, 4]);
+        assert!(move_favorite(&mut list, id(3), FavoriteMove::Down));
+        assert_eq!(order(&list), order(&mixed()));
+        assert!(move_favorite(&mut list, id(1), FavoriteMove::Down));
+        assert_eq!(order(&list), vec![2, 10, 1, 3, 11, 4]);
+    }
+
+    #[test]
+    fn nothing_moves_past_an_end_or_for_an_unknown_id() {
+        let mut list = mixed();
+        assert!(!move_favorite(&mut list, id(1), FavoriteMove::Top));
+        assert!(!move_favorite(&mut list, id(1), FavoriteMove::Up));
+        assert!(!move_favorite(&mut list, id(4), FavoriteMove::Bottom));
+        assert!(!move_favorite(&mut list, id(4), FavoriteMove::Down));
+        assert!(!move_favorite(&mut list, id(10), FavoriteMove::Top));
+        assert!(!move_favorite(&mut list, id(99), FavoriteMove::Top));
+        assert_eq!(order(&list), order(&mixed()));
     }
 }
