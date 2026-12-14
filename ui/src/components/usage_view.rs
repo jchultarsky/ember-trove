@@ -89,16 +89,20 @@ pub fn UsageView() -> impl IntoView {
 }
 
 fn report_view(r: UsageReport) -> impl IntoView {
-    let (pages, actions): (Vec<EventTotal>, Vec<EventTotal>) = r
+    let (pages, rest): (Vec<EventTotal>, Vec<EventTotal>) = r
         .events
         .into_iter()
         .partition(|e| e.name.starts_with("page:"));
+    // Calls made with API tokens (#470): counted by the API, not the app.
+    let (api, actions): (Vec<EventTotal>, Vec<EventTotal>) =
+        rest.into_iter().partition(|e| e.name.starts_with("api:"));
     view! {
         <p class="text-sm text-stone-500 dark:text-stone-400" data-testid="usage-days">
             {format!("{} of the last {} days have counts.", r.days_recorded, r.days)}
         </p>
         {totals_table("Pages", "usage-pages", pages)}
         {totals_table("Actions", "usage-actions", actions)}
+        {totals_table("API calls with tokens", "usage-api", api)}
         {paths_table(r.paths)}
     }
 }

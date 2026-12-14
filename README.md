@@ -648,7 +648,7 @@ change them. They are in backups, and not in search, export or webhooks.
 | GET | `/api/admin/backups/{id}/preview` | What restoring it would do: counts and warnings, nothing written |
 | POST | `/api/admin/backups/{id}/restore` | Replace the live data with the backup's |
 | GET | `/api/metrics` | Operational metrics snapshot: version, uptime, pool stats, row counts, request counts, and latency per route since start (`routes`: count, total, mean, p50, p95, p99, max). Shown on **Admin → Performance** (`/admin/performance`) |
-| GET | `/api/admin/usage?days=N` | The anonymous usage counts of the last N days (1 to 400, default 90): pages opened, steps between pages, actions done. Shown on **Admin → Usage** (`/admin/usage`) |
+| GET | `/api/admin/usage?days=N` | The anonymous usage counts of the last N days (1 to 400, default 90): pages opened, steps between pages, actions done, and calls made with API tokens by route and outcome. Shown on **Admin → Usage** (`/admin/usage`) |
 | GET | `/api/metrics/db` | The database's 15 slowest statements by total time, from `pg_stat_statements` (`enabled: false` when it isn't preloaded or created). Reading and writing statements only, as Postgres normalised them (`$1` for every value), with comments stripped |
 
 ### API tokens (#412)
@@ -714,6 +714,15 @@ page was opened on a day, never what was on it. Two small tables
 (`usage_daily`, `usage_paths`) keep 400 days; the daily sweep deletes older
 days. They are installation statistics, so they are in no backup and no
 account purge. The list of names is `common::usage`.
+
+Calls made with personal API tokens (#470) are counted by the API itself,
+per day, by the route's pattern in the token scope table (`PUT
+/nodes/{id}`, whichever node; a route no scope opens is "closed") and by
+outcome: ok (2xx), refused (4xx) or failed (5xx). The same rule applies: no
+token, account, id, path or time of day. They are held in memory and
+written once a minute, so a restart can lose up to a minute of them; a
+browser can't send them. **Admin → Usage** lists them under "API calls
+with tokens".
 
 ### Automatic backups
 
