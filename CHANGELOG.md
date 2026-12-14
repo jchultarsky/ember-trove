@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.72.0] - 2026-12-13
+
 ### Added
 
 - **A token can park, re-open and close a Project** (#465). With
