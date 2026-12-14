@@ -63,7 +63,8 @@ pub struct AgendaDay {
 /// Whether the Agenda lists a task, on its due day: still to do, due on a
 /// day after `today` inside [`window`], and in none of My Day's zones
 /// above the Agenda's reader (today's list, Decisions), so nothing is said
-/// twice on one screen.
+/// twice on one screen. A parked or closed Project's tasks are set aside
+/// and not listed (#478).
 #[must_use]
 pub fn listed_task(t: &MyDayTask, today: Date) -> bool {
     let (_, to) = window(today);
@@ -71,6 +72,7 @@ pub fn listed_task(t: &MyDayTask, today: Date) -> bool {
         && !t.task.status.is_terminal()
         && !t.in_my_day(today)
         && !t.asks_for_decision()
+        && crate::project_state::lets_tasks_ask(t.project_state)
 }
 
 /// The reader's events in the window and the tasks [`listed_task`] lets
@@ -299,6 +301,26 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// #478: a parked or closed Project's tasks are set aside, so the
+    /// Agenda leaves them out; an active one's stay.
+    #[test]
+    fn the_agenda_leaves_out_a_set_aside_projects_tasks() {
+        let today = day(11);
+        let on = |state: Option<ProjectState>| MyDayTask {
+            project_state: state,
+            ..task("monday", Some(day(14)), TaskStatus::Open)
+        };
+        for (state, listed) in [
+            (None, true),
+            (Some(ProjectState::Active), true),
+            (Some(ProjectState::Parked), false),
+            (Some(ProjectState::Complete), false),
+            (Some(ProjectState::Cancelled), false),
+        ] {
+            assert_eq!(listed_task(&on(state), today), listed, "{state:?}");
+        }
     }
 
     #[test]

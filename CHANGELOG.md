@@ -18,6 +18,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   now use it too, unchanged in behaviour. The new glyphs are in the icon
   font subset.
 
+### Changed
+
+- **A parked Project's tasks leave My Day's Backlog and the Agenda**
+  (#478). Parking set a project aside but its tasks still filled the
+  Backlog (with a "Project parked" badge) and the Agenda's due tasks.
+  Now the Backlog and its Overdue fold list only tasks of a Project that
+  asks for attention (`MyDayTask::in_backlog`), and so does the Agenda
+  (`agenda::listed_task`). The same holds for a completed or cancelled
+  Project. The tasks are unchanged: still open, still on the Project's
+  own page, and back in My Day as soon as the Project is made active.
+  Decisions, Overdue, carry-over and the weekly review's undated sweep
+  already left them out. A task its person chose for today before the
+  park stays in Today until the day ends. Search and the Calendar still
+  find them.
+
 ### Fixed
 
 - The favorites' move controls show while the keyboard is in a row, not

@@ -293,6 +293,20 @@ impl MyDayTask {
     pub fn asks_for_decision(&self) -> bool {
         self.task.asks_for_decision(self.project_state)
     }
+
+    /// Whether My Day lists the task in its Backlog (or the Backlog's
+    /// Overdue fold), #478: not in today's list, not pinned under
+    /// Decisions, and on a Project that lets its tasks ask for attention
+    /// ([`crate::project_state::lets_tasks_ask`]). A parked or closed
+    /// Project's tasks are set aside: they stay on the Project's own page
+    /// and come back here when it is made active again. Until #478 they
+    /// stayed in the Backlog with a "Project parked" badge.
+    #[must_use]
+    pub fn in_backlog(&self, today: Date) -> bool {
+        !self.in_my_day(today)
+            && !self.asks_for_decision()
+            && crate::project_state::lets_tasks_ask(self.project_state)
+    }
 }
 
 /// Where a feed task (`MyDayTask`) lives, for its parent chip (#230).
@@ -1096,6 +1110,44 @@ mod tests {
         }))
         .expect("an older feed row");
         assert_eq!(old.project_state, None);
+    }
+
+    /// #478: a parked or closed Project's tasks leave the Backlog; an
+    /// active Project's (and a node with no state) stay, whatever the
+    /// task's own state. Today and Decisions keep their own rules.
+    #[test]
+    fn the_backlog_leaves_out_a_set_aside_projects_tasks() {
+        let today = day(12);
+        let on =
+            |status: TaskStatus, focus: Option<Date>, project: Option<ProjectState>| MyDayTask {
+                task: task_in(status, focus, None),
+                node_title: Some("p".to_string()),
+                project_state: project,
+                blocked_by: 0,
+                mentions: vec![],
+                waiting: None,
+            };
+        for project in projects() {
+            let shown = matches!(project, None | Some(ProjectState::Active));
+            for status in [TaskStatus::Open, TaskStatus::Waiting] {
+                // Undated and unfocused, and carried from an earlier day.
+                for focus in [None, Some(day(9))] {
+                    let t = on(status.clone(), focus, project);
+                    let expected = shown && !t.in_my_day(today);
+                    assert_eq!(
+                        t.in_backlog(today),
+                        expected,
+                        "{status:?} {focus:?} {project:?}"
+                    );
+                }
+            }
+            // Chosen for today: in Today, never in the Backlog.
+            assert!(!on(TaskStatus::Open, Some(today), project).in_backlog(today));
+        }
+        // Pinned under Decisions: there alone.
+        let mut pinned = on(TaskStatus::Open, None, Some(ProjectState::Active));
+        pinned.task.decision_since = Some(day(1));
+        assert!(!pinned.in_backlog(today));
     }
 
     #[test]

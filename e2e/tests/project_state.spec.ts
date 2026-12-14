@@ -520,7 +520,7 @@ test('the Projects list marks a parked project and filters by state', async ({ p
   await expect(filter.getByRole('button', { name: 'State: Parked' })).toBeVisible();
 });
 
-test("a parked project's tasks leave Today and Overdue, and stay in the Backlog", async ({
+test("a parked project's tasks leave Today, Overdue, the Backlog and the Agenda", async ({
   page,
   request,
 }) => {
@@ -528,6 +528,8 @@ test("a parked project's tasks leave Today and Overdue, and stay in the Backlog"
   const p = await project(request, `${PREFIX}my day ${stamp}`);
   const carried = await addTask(request, p.id, { title: `carried ${stamp}`, focus_date: localISO(-1) });
   const late = await addTask(request, p.id, { title: `late ${stamp}`, due_date: localISO(-3) });
+  const undated = await addTask(request, p.id, { title: `undated ${stamp}` });
+  const soon = await addTask(request, p.id, { title: `soon ${stamp}`, due_date: localISO(1) });
   const chosen = await addTask(request, p.id, { title: `chosen today ${stamp}`, focus_date: localISO(0) });
 
   await page.goto('/tasks/my-day');
@@ -535,43 +537,34 @@ test("a parked project's tasks leave Today and Overdue, and stay in the Backlog"
   const overdue = page.getByTestId('overdue-section');
   const backlog = page.getByTestId('zone-backlog');
   const rowIn = (zone: typeof today, id: string) => zone.locator(`[data-task-id="${id}"]`);
+  const agendaRow = (id: string) => page.locator(`[data-agenda-task="${id}"]`);
   // While the project is active: the normal flow.
   await expect(rowIn(today, carried.id)).toBeVisible();
   await expect(rowIn(overdue, late.id)).toBeVisible();
+  await expect(rowIn(backlog, undated.id)).toBeVisible();
 
   await declare(request, p.id, 'parked');
   await page.reload();
   // What its person put in today's list stays: they chose it.
   await expect(rowIn(today, chosen.id)).toBeVisible();
+  await expect(rowIn(today, chosen.id).getByTestId('task-project-state')).toHaveText('Project parked');
+  // The rest is set aside (#478): on the project's page, not in My Day.
   await expect(rowIn(today, carried.id)).toHaveCount(0);
-  await expect(rowIn(overdue, late.id)).toHaveCount(0);
-  // Neither is lost: both are in the Backlog, each saying why.
-  for (const id of [carried.id, late.id]) {
-    const row = rowIn(backlog, id);
-    await expect(row.getByTestId('task-project-state')).toHaveText('Project parked');
-    await expect(row.getByTestId('carryover-prompt')).toHaveCount(0);
+  for (const id of [carried.id, late.id, undated.id, soon.id]) {
+    await expect(page.locator(`main [data-task-id="${id}"]`)).toHaveCount(0);
+    await expect(agendaRow(id)).toHaveCount(0);
+  }
+  const onPage = await (await request.get(`/api/nodes/${p.id}/tasks`)).json();
+  for (const id of [carried.id, late.id, undated.id, soon.id]) {
+    expect(onPage.find((x: { id: string; status: string }) => x.id === id)?.status).toBe('open');
   }
 
-  // Ticked in the Backlog, a parked project's task is done where it was:
-  // it does not land in Today, where it never was.
-  const tick = await addTask(request, p.id, { title: `tick me ${stamp}`, focus_date: localISO(-2) });
-  await page.reload();
-  const saved = page.waitForResponse(
-    (r) => r.url().endsWith(`/api/tasks/${tick.id}`) && r.request().method() === 'PATCH',
-  );
-  await rowIn(backlog, tick.id).locator('button[title="Toggle done"]').click();
-  expect((await saved).ok()).toBeTruthy();
-  await expect(rowIn(today, tick.id)).toHaveCount(0);
-  const ticked = await (await request.get(`/api/nodes/${p.id}/tasks`)).json();
-  const done = ticked.find((x: { id: string }) => x.id === tick.id);
-  expect(done.status).toBe('done');
-  expect(done.focus_date).toBe(localISO(-2));
-
-  // Active again: back in the normal flow.
+  // Active again: back in the normal flow, exactly as before.
   await declare(request, p.id, 'active');
   await page.reload();
   await expect(rowIn(today, carried.id)).toBeVisible();
   await expect(rowIn(overdue, late.id)).toBeVisible();
+  await expect(rowIn(backlog, undated.id)).toBeVisible();
   await expect(rowIn(today, carried.id).getByTestId('task-project-state')).toHaveCount(0);
 });
 

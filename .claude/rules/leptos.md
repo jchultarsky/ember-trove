@@ -140,9 +140,12 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
 - **A My Day row decides with `MyDayTask::in_my_day` /
   `in_overdue_zone`**, never with the task alone: they carry the
   project's state. Both zones filter their own feed with the same rule
-  (the feeds are fetched apart). `KanbanTaskRow` takes `project_state`
+  (the feeds are fetched apart). The Backlog is
+  `MyDayTask::in_backlog` (#478): a parked or closed Project's tasks are
+  set aside, on its own page only, and so are the Agenda's
+  (`agenda::listed_task`). `KanbanTaskRow` takes `project_state`
   and says "Project parked" (`quiet_project_badge_view`) on a row whose
-  project is not active. `toggle_done` takes the project's state too:
+  project is not active (a task chosen for today before the park). `toggle_done` takes the project's state too:
   only a task that was carried into Today is stamped "done today".
 - **Parking asks for a handover note** (#443). `project_state::declare`
   with Parked opens the app's one park dialog

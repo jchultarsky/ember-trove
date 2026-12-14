@@ -119,10 +119,11 @@ pub fn MyDayView() -> impl IntoView {
             .collect();
         let backlog_zone: Vec<MyDayTask> = all_raw
             .into_iter()
-            // Everything still to do that isn't in today's zone. Not "no
-            // focus date": a waiting task focused on an earlier day is
+            // Everything still to do that isn't in today's zone, on a
+            // Project not set aside (`MyDayTask::in_backlog`, #478). Not
+            // "no focus date": a waiting task focused on an earlier day is
             // here, not carried over and not lost (S5a).
-            .filter(|t| !t.in_my_day(today) && !pinned(t))
+            .filter(|t| t.in_backlog(today) && !pinned(t))
             .collect();
         // Mirror the display order: today → overdue (only while the section
         // is expanded — j/k must not focus hidden rows) → upcoming.
@@ -448,7 +449,8 @@ pub fn MyDayView() -> impl IntoView {
 
                 <div class="border-t border-dashed border-stone-300 dark:border-stone-700"></div>
 
-                // Bottom zone: every open task NOT focused on today
+                // Bottom zone: every task still to do NOT focused on today, on a
+                // Project not set aside
                 <Transition fallback=move || view! {
                     <crate::components::skeleton::SkeletonList rows=8 />
                 }>
@@ -462,8 +464,10 @@ pub fn MyDayView() -> impl IntoView {
                             }.into_any(),
                             other => other.and_then(Result::ok).unwrap_or_default(),
                         };
+                        // A parked or closed Project's tasks are set
+                        // aside (#478): on its own page, not here.
                         let scoped: Vec<MyDayTask> = raw.into_iter()
-                            .filter(|t| !t.in_my_day(today) && !t.asks_for_decision())
+                            .filter(|t| t.in_backlog(today))
                             .collect();
                         // Overdue tasks get their own foldable section instead
                         // of mixing into (and topping) the backlog — visible by
