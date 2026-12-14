@@ -1,7 +1,9 @@
 import {
   test,
   expect,
+  addTask,
   createProject,
+  tasksOf,
   deleteNodesByPrefix,
   type APIRequestContext,
   type Page,
@@ -238,7 +240,6 @@ test('a nodes:write token saves a body or a Brief at the version it read, marked
   for (const [method, path] of [
     ['DELETE', `/api/nodes/${project.id}`],
     ['DELETE', `/api/nodes/${project.id}/brief`],
-    ['PUT', `/api/nodes/${project.id}/project-state`],
     ['POST', `/api/nodes/${project.id}/notes`],
   ] as const) {
     const resp = await request.fetch(path, { method, ...asToken(secret), data: {} });
@@ -486,4 +487,58 @@ test('the create scopes make a node, a link, a person on it and an event, and ch
     const res = await request.fetch(url, { method: m, ...as, data: m === 'PUT' ? {} : undefined });
     expect(res.status(), `${m} ${url}`).toBe(403);
   }
+});
+
+test('nodes:write parks a project; closing it needs projects:close and cascades with no confirmation', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const project = await createProject(request, `${NOTE_NODES}close ${stamp}`);
+  const task = await addTask(request, project.id, { title: `e2e tok open ${stamp}` });
+  const put = (secret: string, state: string) =>
+    request.put(`/api/nodes/${project.id}/project-state`, {
+      ...asToken(secret),
+      data: { state },
+    });
+
+  // nodes:write: park and make active, never close.
+  const write = await makeToken(page, 'e2e tok state', { nodesWrite: true });
+  expect((await put(write, 'parked')).status()).toBe(200);
+  expect((await (await request.get(`/api/nodes/${project.id}`)).json()).project_state).toBe(
+    'parked',
+  );
+  expect((await put(write, 'active')).status()).toBe(200);
+  const refused = await put(write, 'complete');
+  expect(refused.status()).toBe(403);
+  expect(await refused.text()).toContain('projects:close');
+  // A node save that names the state is refused, not ignored.
+  const read = await (await request.get(`/api/nodes/${project.id}`, asToken(write))).json();
+  const save = await request.put(`/api/nodes/${project.id}`, {
+    ...asToken(write),
+    data: { body: 'x', expected_updated_at: read.updated_at, project_state: 'parked' },
+  });
+  expect(save.status()).toBe(422);
+  expect(await save.text()).toContain('/project-state');
+
+  // projects:close: the close goes through with its open task, no plan asked for.
+  const close = await makeToken(page, 'e2e tok close', {
+    nodesWrite: true,
+    also: ['projects:close'],
+  });
+  const closed = await put(close, 'complete');
+  expect(closed.status()).toBe(200);
+  expect((await closed.json()).project_state).toBe('complete');
+  expect((await tasksOf(request, project.id)).map((t) => [t.id, t.status])).toEqual([
+    [task.id, 'cancelled'],
+  ]);
+  // History says a token made it.
+  const history = await (
+    await request.get(`/api/nodes/${project.id}/activity?scope=history`)
+  ).json();
+  const change = history.find(
+    (e: { action: string; metadata: { to?: string } }) =>
+      e.action === 'project_state_changed' && e.metadata?.to === 'complete',
+  );
+  expect(change?.metadata?.via_token).toBe(true);
 });

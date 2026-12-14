@@ -13701,6 +13701,7 @@ async fn the_token_routes_refuse_a_call_made_with_a_token() {
         .layer(axum::Extension(crate::auth::api_token::TokenCaller {
             id: Uuid::new_v4(),
             name: "t".into(),
+            scopes: vec![],
         }))
         .layer(axum::Extension(fake_claims()))
         .with_state(state);
@@ -14018,7 +14019,6 @@ async fn a_nodes_write_token_saves_a_body_only_and_only_at_a_stated_version() {
     for (m, uri) in [
         ("DELETE", format!("/nodes/{edit}")),
         ("POST", "/nodes".to_string()),
-        ("PUT", format!("/nodes/{edit}/project-state")),
         ("PUT", format!("/nodes/{edit}/home")),
         ("DELETE", format!("/nodes/{edit}/brief")),
         ("POST", format!("/nodes/{edit}/versions/{id}/restore")),
@@ -14031,6 +14031,133 @@ async fn a_nodes_write_token_saves_a_body_only_and_only_at_a_stated_version() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}");
         assert!(answer.contains("token's scopes"), "{m} {uri}: {answer}");
     }
+}
+
+// ── A token and a Project's state (#465) ────────────────────────────────────
+
+/// The state route with a token of `scopes`, owned by `test-sub`.
+async fn token_state_put(
+    scopes: &[common::api_token::Scope],
+    node: u128,
+    body: &str,
+) -> (StatusCode, String) {
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens);
+    token_call_with(
+        state,
+        "PUT",
+        &format!("/nodes/{}/project-state", Uuid::from_u128(node)),
+        TOKEN_A,
+        body,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn nodes_write_parks_and_reopens_a_project_and_never_closes_one() {
+    use common::api_token::Scope;
+    let write = [Scope::NodesRead, Scope::NodesWrite];
+    for state in ["parked", "active"] {
+        let (status, body) =
+            token_state_put(&write, AZ_MY_PROJECT, &format!(r#"{{"state":"{state}"}}"#)).await;
+        assert_eq!(status, StatusCode::OK, "{state}: {body}");
+    }
+    // Closing needs projects:close, refused before the node is looked at:
+    // the caller's own project, a viewer's, a stranger's and a missing id
+    // answer alike (the stub panics if a write reaches the repo).
+    for state in ["complete", "cancelled"] {
+        for node in [AZ_MY_PROJECT, AZ_VIEW_PROJECT, AZ_FOREIGN_NODE, AZ_MISSING] {
+            let (status, body) =
+                token_state_put(&write, node, &format!(r#"{{"state":"{state}"}}"#)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{state} {node:#x}");
+            assert!(body.contains("projects:close"), "{body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn projects_close_closes_with_its_cascade_and_no_confirmation() {
+    use common::api_token::Scope;
+    let close = [Scope::NodesWrite, Scope::ProjectsClose];
+    // Something is under AZ_PARKED_PROJECT: a session needs the plan's
+    // token (412 without it); a token's close confirms the server's plan.
+    for state in ["complete", "cancelled"] {
+        let (status, body) = token_state_put(
+            &close,
+            AZ_PARKED_PROJECT,
+            &format!(r#"{{"state":"{state}"}}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{state}: {body}");
+        let node: Node = serde_json::from_str(&body).expect("a node");
+        assert_eq!(node.project_state.map(|s| s.as_str()), Some(state));
+    }
+    // Rights still come first: a project the owner may only view.
+    let (status, _) = token_state_put(&close, AZ_VIEW_PROJECT, r#"{"state":"complete"}"#).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // projects:close alone doesn't open the route.
+    let (status, body) = token_state_put(
+        &[Scope::ProjectsClose],
+        AZ_MY_PROJECT,
+        r#"{"state":"complete"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(body.contains("it needs nodes:write"), "{body}");
+}
+
+#[test]
+fn a_state_declared_with_a_token_says_so_in_history() {
+    let claims = fake_claims();
+    let token = crate::routes::nodes::state_actor(&claims, true);
+    assert_eq!(token.subject_id, claims.sub);
+    assert!(common::activity::made_with_token(&token.metadata));
+    let app = crate::routes::nodes::state_actor(&claims, false);
+    assert!(!common::activity::made_with_token(&app.metadata));
+}
+
+#[tokio::test]
+async fn a_node_save_that_carries_project_state_is_refused_not_ignored() {
+    use common::api_token::Scope;
+    let at = serde_json::to_string(&Timestamp::now()).unwrap();
+    let body = format!(r#"{{"body":"x","expected_updated_at":{at},"project_state":"parked"}}"#);
+    // With a session, on the caller's node and a stranger's alike: 422
+    // from the request alone, naming the route that does it.
+    for node in [AZ_EDIT_NODE, AZ_FOREIGN_NODE] {
+        let resp = Router::new()
+            .nest("/nodes", crate::routes::nodes::router())
+            .layer(axum::Extension(fake_claims()))
+            .with_state(test_state())
+            .oneshot(json_req(
+                "PUT",
+                &format!("/nodes/{}", Uuid::from_u128(node)),
+                serde_json::from_str(&body).unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY, "{node:#x}");
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("/project-state"), "{text}");
+    }
+    // With a token too.
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesRead, Scope::NodesWrite],
+    );
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens);
+    let edit = az_node(AZ_EDIT_NODE).0;
+    let (status, answer) =
+        token_call_with(state, "PUT", &format!("/nodes/{edit}"), TOKEN_A, &body).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert!(answer.contains("/project-state"), "{answer}");
 }
 
 #[tokio::test]
