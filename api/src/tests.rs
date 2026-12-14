@@ -383,8 +383,17 @@ impl NodeRepo for StubNodeRepo {
             count: 1,
         }])
     }
-    async fn set_pinned(&self, _: NodeId, _: bool) -> Result<Node, EmberTroveError> {
-        unimplemented!()
+    async fn set_pinned(&self, id: NodeId, pinned: bool) -> Result<Node, EmberTroveError> {
+        // Reached only after the editor check (#472): a write to any node
+        // the caller can't edit fails the test.
+        assert!(
+            [AZ_OWNED_NODE, AZ_EDIT_NODE].contains(&id.0.as_u128()),
+            "pin written on a node the caller can't edit"
+        );
+        let mut node = fake_node("pinned", "test-sub");
+        node.id = id;
+        node.pinned = pinned;
+        Ok(node)
     }
     async fn list_all(&self) -> Result<Vec<Node>, EmberTroveError> {
         Ok(vec![
@@ -13444,6 +13453,8 @@ async fn only_an_admin_reads_the_usage_report() {
 // ── Personal API tokens (#412) ───────────────────────────────────────────────
 
 const TOKEN_A: &str = "et_pat_00000000000000000000000000000000000000000000000000000000000000aa";
+/// A second token of the same account, for scope comparisons (#472).
+const TOKEN_B: &str = "et_pat_00000000000000000000000000000000000000000000000000000000000000bb";
 
 /// The full router with one token store, and a call made with `bearer`.
 async fn token_call(
@@ -15535,4 +15546,91 @@ async fn token_calls_are_counted_by_route_and_outcome_with_no_token_or_path() {
     // Nothing new: nothing written.
     state.flush_api_usage().await;
     assert_eq!(usage.recorded.lock().unwrap().len(), 1);
+}
+
+// ── A token pins a node (#472) ──────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_nodes_write_token_pins_and_unpins_a_node_it_may_edit() {
+    use common::api_token::Scope;
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesWrite],
+    );
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_B,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesRead, Scope::NodesCreate, Scope::ProjectsClose],
+    );
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens);
+    let edit = Uuid::from_u128(AZ_EDIT_NODE);
+    for pinned in [true, false] {
+        let (status, answer) = token_call_with(
+            state.clone(),
+            "PUT",
+            &format!("/nodes/{edit}/pin"),
+            TOKEN_A,
+            &format!(r#"{{"pinned":{pinned}}}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let node: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(node["pinned"], pinned, "{answer}");
+        assert_eq!(node["id"], edit.to_string());
+    }
+    // A node the caller may only view, or not at all: the route's own
+    // editor check refuses before the repo is asked (the stub asserts).
+    for node in [AZ_VIEW_NODE, AZ_FOREIGN_NODE] {
+        let (status, answer) = token_call_with(
+            state.clone(),
+            "PUT",
+            &format!("/nodes/{}/pin", Uuid::from_u128(node)),
+            TOKEN_A,
+            r#"{"pinned":true}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{node:#x}: {answer}");
+    }
+    // Without nodes:write the route is closed by the scope gate.
+    let (status, answer) = token_call_with(
+        state,
+        "PUT",
+        &format!("/nodes/{edit}/pin"),
+        TOKEN_B,
+        r#"{"pinned":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert!(answer.contains("token's scopes"), "{answer}");
+}
+
+#[tokio::test]
+async fn a_node_save_that_carries_pinned_is_refused_not_ignored() {
+    let at = serde_json::to_string(&Timestamp::now()).unwrap();
+    let body = format!(r#"{{"body":"x","expected_updated_at":{at},"pinned":true}}"#);
+    // From the request alone, on the caller's node and a stranger's alike.
+    for node in [AZ_EDIT_NODE, AZ_FOREIGN_NODE] {
+        let resp = Router::new()
+            .nest("/nodes", crate::routes::nodes::router())
+            .layer(axum::Extension(fake_claims()))
+            .with_state(test_state())
+            .oneshot(json_req(
+                "PUT",
+                &format!("/nodes/{}", Uuid::from_u128(node)),
+                serde_json::from_str(&body).unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY, "{node:#x}");
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("/pin"), "{text}");
+    }
 }

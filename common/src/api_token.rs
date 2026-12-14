@@ -150,7 +150,8 @@ impl Scope {
                 "Change the body of a node you can edit, and a Project's Brief, always at the \
                  version it read. Park a Project or make it active again. The body before the \
                  change stays in Versions and the old Brief in History; all of it says the token \
-                 made the change. Nothing else can be changed or deleted; closing a Project \
+                 made the change. Pin or unpin a node you can edit (the star every reader of \
+                 the node sees; nothing records who set it). Nothing else can be changed or deleted; closing a Project \
                  needs projects:close."
             }
             Scope::PeopleRead => {
@@ -234,6 +235,9 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     // Park and make active; closing also needs `projects:close`, checked
     // by the route from the state asked for (`state_change_refusal`).
     ("PUT", "/nodes/{id}/project-state", Scope::NodesWrite),
+    // Pin and unpin (#472): the route's body names the flag, never a
+    // toggle, and it keeps its own editor check.
+    ("PUT", "/nodes/{id}/pin", Scope::NodesWrite),
     // people:read: the directory only, never `/people` itself (the whole
     // card) or a person's other routes.
     ("GET", "/people/directory", Scope::PeopleRead),
@@ -872,7 +876,8 @@ mod tests {
                         && [
                             "/nodes/{id}",
                             "/nodes/{node_id}/brief",
-                            "/nodes/{id}/project-state"
+                            "/nodes/{id}/project-state",
+                            "/nodes/{id}/pin"
                         ]
                         .contains(p),
                     "{m} {p}"
@@ -945,6 +950,16 @@ mod tests {
             Some(Scope::PeopleRead)
         );
         assert_eq!(scope_for("PUT", "/api/nodes/{id}"), Some(Scope::NodesWrite));
+        // Pinning (#472) is nodes:write, and nothing else opens it.
+        assert_eq!(
+            scope_for("PUT", "/api/nodes/{id}/pin"),
+            Some(Scope::NodesWrite)
+        );
+        assert!(!token_may_call(
+            &[Scope::NodesRead, Scope::NodesCreate, Scope::ProjectsClose],
+            "PUT",
+            "/api/nodes/{id}/pin"
+        ));
     }
 
     #[test]

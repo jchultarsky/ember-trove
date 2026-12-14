@@ -2430,6 +2430,11 @@ cargo check && cargo clippy -- -D warnings
     silently, and a client believed the park had worked. Not a field of
     `UpdateNodeRequest`, which the app builds in many places.
   - The plan route (`GET …/project-state/cascade`) stays closed to tokens.
+- **`nodes:write` also pins** (#472): `PUT /nodes/{id}/pin`, the app's
+  route, after `require_editor`. The pin is a node-wide flag with no
+  History and no mark. A `PUT /nodes/{id}` that names `pinned` is a 422
+  for everyone (`common::node::PIN_ON_ITS_OWN_ROUTE`), like
+  `project_state`.
 - **The create scopes create, never change or delete** (owner decision
   2026-12-06): `nodes:create` (`POST /nodes`), `edges:write` (`POST
   /edges`), `people:write` (`POST /people`, `POST /nodes/{node_id}/people`),

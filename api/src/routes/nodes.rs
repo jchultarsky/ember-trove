@@ -96,9 +96,10 @@ struct SetPinRequest {
     pinned: bool,
 }
 
-/// `PUT /api/nodes/:id/pin` — toggle the pinned flag.  Used by the
+/// `PUT /api/nodes/:id/pin` — set the pinned flag.  Used by the
 /// v2.9.0 dashboard pin button.  Only the node owner / admin / editor
-/// can set pin state.
+/// can set pin state.  Open to a `nodes:write` token (#472); the body
+/// names the value, so a repeat says the same thing.
 async fn set_pin(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
@@ -800,6 +801,9 @@ struct UpdateNodeBody {
     req: UpdateNodeRequest,
     #[serde(default)]
     project_state: Option<serde_json::Value>,
+    /// Likewise the pin (#472): its own route, `PUT /nodes/{id}/pin`.
+    #[serde(default)]
+    pinned: Option<serde_json::Value>,
 }
 
 async fn update_node(
@@ -814,6 +818,11 @@ async fn update_node(
     if body.project_state.is_some() {
         return Err(ApiError::Validation(
             common::project_state::SET_ON_ITS_OWN_ROUTE.to_string(),
+        ));
+    }
+    if body.pinned.is_some() {
+        return Err(ApiError::Validation(
+            common::node::PIN_ON_ITS_OWN_ROUTE.to_string(),
         ));
     }
     let mut req = body.req;

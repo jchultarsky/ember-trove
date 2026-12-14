@@ -6,6 +6,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **An API token with `nodes:write` can pin and unpin a node** (#472):
+  `PUT /api/nodes/{id}/pin {"pinned": true | false}`, the app's own
+  route, with its editor check; it answers the node.
+
+### Fixed
+
+- A `PUT /api/nodes/{id}` that carries `pinned` is now refused (422,
+  naming the pin route) instead of being dropped without a word, for a
+  session and a token alike.
+
+### Security
+
+- Pinning is opened to tokens under `nodes:write`, not a scope of its
+  own: it is a lesser, reversible change than the body saves that scope
+  already allows, and the route keeps its editor check (a viewer's or a
+  stranger's node is 403 before anything is written). The pin is a
+  node-wide flag that every reader of the node sees, and, as in the app,
+  nothing records who set it; the token page's scope text says so.
+
 ## [3.73.0] - 2026-12-14
 
 ### Added

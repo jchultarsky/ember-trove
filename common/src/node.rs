@@ -957,3 +957,9 @@ mod tests {
         );
     }
 }
+
+/// The refusal of a `PUT /nodes/{id}` that carries `pinned` (#472): a node
+/// save never sets the pin, and dropping the field silently told a client
+/// its change had worked.
+pub const PIN_ON_ITS_OWN_ROUTE: &str = "a node save doesn't change pinned; \
+     set it with PUT /api/nodes/{id}/pin {\"pinned\": true | false}";
