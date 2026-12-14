@@ -6,6 +6,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Favorites move to the top or the bottom in one click** (#473). Each
+  sidebar favorite has Move to top and Move to bottom beside Move up and
+  Move down, within its group (Web Links or Nodes). A new favorite lands
+  at the bottom, so a long list no longer costs one click per place.
+
+### Fixed
+
+- The favorites' move controls show while the keyboard is in a row, not
+  only on hover, and keep the keyboard on the moved row.
+- Quick moves of favorites are saved one at a time, the latest last:
+  they could land out of order and leave the server with an older order
+  than the screen. A failed save reads the list again instead of showing
+  an order that was not saved.
+
 ## [3.73.0] - 2026-12-14
 
 ### Added

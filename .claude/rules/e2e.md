@@ -617,6 +617,13 @@ CI job is too slow a feedback loop for selector work.
 - Bump the `@playwright/test` version and the Docker image tag in
   `scripts/e2e.sh` **together**.
 
+- **Favorites** (#473, favorites.spec.ts): a row is `favorite-row`
+  (`data-favorite-id`), its title button `[data-favorite-open]`, its
+  controls named "Move to top: <label>", "Move up: …", "Move down: …",
+  "Move to bottom: …" (`data-move`). They show only on hover or focus:
+  `hover()` the row first. The groups are closed by default: open "Web
+  Links" (`aria-expanded`). Other specs' favorites share the list, so
+  read only this spec's (`e2e fv `) and wipe them before and after.
 - **Waiting on** (#455, waiting.spec.ts): a row's line is
   `task-waiting`; the editor's section `task-waiting-section`, its
   chooser `getByRole('combobox', { name: 'Waiting on' })` (use

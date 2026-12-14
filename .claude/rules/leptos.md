@@ -1093,6 +1093,16 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   `PriorityPicker` and `StatePicker`: don't copy the radio-group markup.
   Waiting is cool (`WAITING_TONE`), never warm. My Day's backlog is
   "everything still to do that is not `in_my_day`", not "no focus date".
+- **Favorites move by one rule** (#473; `favorites_section.rs`):
+  `common::favorite::moved(list, id, Move)` (Up, Down, Top, Bottom),
+  within the favorite's group, writing the group back into its own slots.
+  The screen changes at once; the full order goes to
+  `PATCH /favorites/reorder` one request at a time, the latest last, and
+  a failure reads the list again. The list is drawn again after a move,
+  so `refocus` puts the keyboard back on the moved row. The controls show
+  on hover **and** `group-focus-within`; on a screen with no hover they
+  are reached by the keyboard only (owner decision, 2026-12-14: not
+  always shown).
 - **Page headers & empty states are primitives, not markup.** Top-level views
   use `PageHeader` (`ui/src/components/page_header.rs`) and `EmptyState`
   (`empty_state.rs`) — never a hand-rolled `<h1>` bar or centered-icon block.
