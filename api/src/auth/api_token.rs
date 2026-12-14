@@ -18,6 +18,7 @@ use axum::{
 use common::{
     api_token::{Refusal, Scope, TokenStatus, scope_for, status_at, token_may_call, well_formed},
     auth::AuthClaims,
+    usage::ApiRoute,
     when::Timestamp,
 };
 use sha2::{Digest, Sha256};
@@ -118,6 +119,7 @@ pub async fn authenticate(
     if !allowed {
         tracing::info!(token_id = %token.id, route, "api token refused: route not in its scopes");
         let _ = state.api_tokens.touch(token.id, &route, 403).await;
+        state.count_api_call(ApiRoute::of(&method, pattern.as_deref()), 403);
         // The path as asked, not the route it matched: `POST
         // /people/lookup` matches `/people/{id}`.
         let path = request.uri().path().to_string();
@@ -134,6 +136,7 @@ pub async fn authenticate(
     });
     let response = next.run(request).await;
     let status = response.status().as_u16();
+    state.count_api_call(ApiRoute::of(&method, pattern.as_deref()), status);
     tracing::info!(token_id = %token.id, route, status, "api token call");
     if let Err(e) = state
         .api_tokens

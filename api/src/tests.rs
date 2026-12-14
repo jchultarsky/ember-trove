@@ -3258,6 +3258,7 @@ fn test_state() -> AppState {
         vaults: Arc::new(StubVaultRepo::default()),
         notifications: Arc::new(StubNotificationRepo::default()),
         usage: Arc::new(StubUsageRepo::default()),
+        api_usage: Arc::default(),
         api_tokens: Arc::new(StubTokenRepo::default()),
         accounts: Arc::new(StubAccountRepo::default()),
         suspended: crate::auth::suspended::SuspendedSet::default(),
@@ -15461,4 +15462,77 @@ async fn a_debrief_is_checked_in_order_and_a_hidden_call_reads_as_missing() {
     );
     assert_eq!(plan.tasks.len(), 2);
     assert_eq!(plan.tasks[1].waiting.as_ref().map(|w| w.1), Some(day(7)));
+}
+
+#[tokio::test]
+async fn token_calls_are_counted_by_route_and_outcome_with_no_token_or_path() {
+    use common::api_token::Scope;
+    use common::usage::{ApiRoute, Event, Outcome};
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesRead, Scope::NodesWrite],
+    );
+    let usage = StubUsageRepo::default();
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens);
+    state.usage = Arc::new(usage.clone());
+    let node = Uuid::from_u128(AZ_MY_PROJECT);
+    let put = format!("/nodes/{node}/project-state");
+    let calls = [
+        (
+            "PUT",
+            put.as_str(),
+            TOKEN_A,
+            r#"{"state":"parked"}"#,
+            StatusCode::OK,
+        ),
+        // Refused by the route: closing needs projects:close.
+        (
+            "PUT",
+            put.as_str(),
+            TOKEN_A,
+            r#"{"state":"complete"}"#,
+            StatusCode::FORBIDDEN,
+        ),
+        // Refused at the gate: no scope opens it.
+        ("GET", "/people", TOKEN_A, "", StatusCode::FORBIDDEN),
+        ("GET", "/tokens/current", TOKEN_A, "", StatusCode::OK),
+        // Not a token anyone holds: no route was reached, nothing counted.
+        (
+            "GET",
+            "/tokens/current",
+            TOKEN_C,
+            "",
+            StatusCode::UNAUTHORIZED,
+        ),
+    ];
+    for (method, uri, bearer, body, want) in calls {
+        let (status, text) = token_call_with(state.clone(), method, uri, bearer, body).await;
+        assert_eq!(status, want, "{method} {uri}: {text}");
+    }
+    state.flush_api_usage().await;
+    let recorded = usage.recorded.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 1);
+    let state_route = ApiRoute::of("PUT", Some("/nodes/{id}/project-state"));
+    assert_eq!(
+        recorded[0].events,
+        vec![
+            (Event::Api(state_route, Outcome::Ok), 1),
+            (Event::Api(state_route, Outcome::Refused), 1),
+            (Event::Api(ApiRoute::OwnRecord, Outcome::Ok), 1),
+            (Event::Api(ApiRoute::Closed, Outcome::Refused), 1),
+        ]
+    );
+    let names: Vec<String> = recorded[0].events.iter().map(|(e, _)| e.name()).collect();
+    for n in &names {
+        assert!(!n.contains(&node.to_string()), "{n}");
+        assert!(!n.contains(TOKEN_A), "{n}");
+    }
+    // Nothing new: nothing written.
+    state.flush_api_usage().await;
+    assert_eq!(usage.recorded.lock().unwrap().len(), 1);
 }

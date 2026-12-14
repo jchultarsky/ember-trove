@@ -2503,7 +2503,15 @@ cargo check && cargo clippy -- -D warnings
 - `GET /admin/usage` is `require_admin`; `report_days` holds the window
   to 1..=`KEPT_DAYS`.
 - Not account data: in no backup, no restore, no purge (the purge
-  sweep test finds no owner column). The daily loop in `main.rs` deletes
+  sweep test finds no owner column).
+- **Token calls** (#470) are `Event::Api(ApiRoute, Outcome)`, counted by
+  `auth/api_token.rs` (`state.count_api_call`) at the scope gate and
+  after the handler answers, into `AppState::api_usage`
+  (`common::usage::ApiCounter`), and written by `flush_api_usage` once a
+  minute (main.rs). The route is an index into `api_token::ROUTES`,
+  `SELF_ROUTE` or `Closed`, never a path: a new route joins the names by
+  joining `ROUTES`. `tally` drops `api:` names, so a browser can't write
+  one. No token id: `token_calls_are_counted_by_route_and_outcome_with_no_token_or_path`. The daily loop in `main.rs` deletes
   days older than `KEPT_DAYS` (400).
 
 ## Admin permission model

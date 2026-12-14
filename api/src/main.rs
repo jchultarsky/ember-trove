@@ -247,6 +247,7 @@ async fn main() -> anyhow::Result<()> {
         notifications: Arc::new(repo::notification::PgNotificationRepo::new(pool.clone())),
         vaults: Arc::new(repo::vault::PgVaultRepo::new(pool.clone())),
         usage: Arc::new(repo::usage::PgUsageRepo::new(pool.clone())),
+        api_usage: Arc::default(),
         api_tokens: Arc::new(repo::api_token::PgApiTokenRepo::new(pool.clone())),
         object_store,
         object_deletions: Arc::new(repo::object_deletion::PgObjectDeletionRepo::new(
@@ -328,6 +329,15 @@ async fn main() -> anyhow::Result<()> {
         let object_store = state.object_store.clone();
         let usage = state.usage.clone();
         let notifications = state.notifications.clone();
+        // Calls made with API tokens are written once a minute (#470).
+        let counted = state.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                interval.tick().await;
+                counted.flush_api_usage().await;
+            }
+        });
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
             loop {
