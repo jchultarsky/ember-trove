@@ -138,22 +138,37 @@ async fn set_pin(
 async fn declare_project_state(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path(id): Path<Uuid>,
     Json(req): Json<DeclareProjectState>,
 ) -> Result<Json<Node>, ApiError> {
     let id = NodeId(id);
+    let token = caller.map(|Extension(c)| c);
+    // A token's close needs `projects:close` (#465). Decided from its
+    // scopes and the state asked for alone, before the node is looked at,
+    // so the refusal says nothing about the node.
+    if let Some(t) = &token
+        && let Some(why) = common::api_token::state_change_refusal(&t.scopes, req.state)
+    {
+        return Err(ApiError::Forbidden(why.to_string()));
+    }
     require_editor(state.permissions.as_ref(), &claims, id).await?;
     require_capability(&state, id, Capability::ProjectStatus).await?;
-    let outcome = state
-        .nodes
-        .set_project_state(
-            id,
-            req.state,
-            req.confirm.as_deref(),
-            &ActivityActor::from_claims(&claims),
-            is_admin(&claims),
-        )
-        .await?;
+    let actor = state_actor(&claims, token.is_some());
+    let outcome = if token.is_some() && req.state.is_terminal() && req.confirm.is_none() {
+        token_close(&state, &claims, id, req.state, &actor).await?
+    } else {
+        state
+            .nodes
+            .set_project_state(
+                id,
+                req.state,
+                req.confirm.as_deref(),
+                &actor,
+                is_admin(&claims),
+            )
+            .await?
+    };
     let node = outcome.node;
     // After the commit. A project whose state changed is updated, told to
     // its own owner's hooks (the master only when it was written: a
@@ -191,6 +206,51 @@ async fn declare_project_state(
         );
     }
     Ok(Json(node))
+}
+
+/// Who declared a state, as History says it: the caller, and "via an API
+/// token" on every entry the write makes (the master, each closed
+/// sub-Project, the cascade's entries) when a token made it (#465). Never
+/// the token's name: every viewer of a node reads its History.
+pub(crate) fn state_actor(claims: &AuthClaims, via_token: bool) -> ActivityActor {
+    let mut actor = ActivityActor::from_claims(claims);
+    if via_token && let Some(meta) = actor.metadata.as_object_mut() {
+        meta.insert("via_token".to_string(), json!(true));
+    }
+    actor
+}
+
+/// A token's close: the cascade with no confirmation step (#465, owner
+/// decision 2026-12-13). The route confirms the plan the server itself
+/// reads, so the repo keeps its one rule (a close that closes something
+/// carries the token of the plan as it is under the locks). A plan that
+/// changed between the read and the write (412) is read once more; a
+/// second change is the caller's 412.
+///
+/// A repeat of a closed state stays a no-op, as for anyone who sends no
+/// confirmation: the plan of a project already in that state is the
+/// catch-up, which a token asks for only with `confirm`.
+async fn token_close(
+    state: &AppState,
+    claims: &AuthClaims,
+    id: NodeId,
+    target: ProjectState,
+    actor: &ActivityActor,
+) -> Result<crate::repo::node::StateOutcome, ApiError> {
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let plan = state.nodes.cascade_preview(id, target, &claims.sub).await?;
+        let confirm = (!plan.is_catch_up()).then_some(plan.token.as_str());
+        match state
+            .nodes
+            .set_project_state(id, target, confirm, actor, is_admin(claims))
+            .await
+        {
+            Err(common::error::EmberTroveError::PreconditionFailed(_)) if tries < 2 => {}
+            other => return Ok(other?),
+        }
+    }
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -731,13 +791,32 @@ fn is_history_only(req: &UpdateNodeRequest) -> bool {
         && req.metadata.is_none()
 }
 
+/// `PUT /nodes/{id}`'s body: the update, and `project_state`, read only to
+/// refuse it (#465). A field of its own here, not on `UpdateNodeRequest`,
+/// which the app builds in many places and never sends it in.
+#[derive(serde::Deserialize)]
+struct UpdateNodeBody {
+    #[serde(flatten)]
+    req: UpdateNodeRequest,
+    #[serde(default)]
+    project_state: Option<serde_json::Value>,
+}
+
 async fn update_node(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
     caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path(id): Path<Uuid>,
-    Json(mut req): Json<UpdateNodeRequest>,
+    Json(body): Json<UpdateNodeBody>,
 ) -> Result<Json<Node>, ApiError> {
+    // A save that tries to set the state is refused (#465), from the
+    // request alone; it used to be dropped without a word.
+    if body.project_state.is_some() {
+        return Err(ApiError::Validation(
+            common::project_state::SET_ON_ITS_OWN_ROUTE.to_string(),
+        ));
+    }
+    let mut req = body.req;
     req.validate()
         .map_err(|e| ApiError::Validation(e.to_string()))?;
     // A token (`nodes:write`, #412 stage 3) changes the body only, at the
