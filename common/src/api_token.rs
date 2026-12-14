@@ -49,7 +49,9 @@ pub enum Scope {
     #[serde(rename = "notes:write")]
     NotesWrite,
     /// Change a node's body and a Project's Brief (stage 3), always at a
-    /// stated version. Never a title, a status, a link, a task or a delete.
+    /// stated version, and park or re-activate a Project (#465). Never a
+    /// title, a status, a link, a task or a delete, and never close a
+    /// Project: that is [`Scope::ProjectsClose`].
     #[serde(rename = "nodes:write")]
     NodesWrite,
     /// Look up the owner's People to match a name or an address (owner
@@ -84,6 +86,14 @@ pub enum Scope {
     /// event.
     #[serde(rename = "events:write")]
     EventsWrite,
+    /// Close a Project, complete or cancelled (#465, owner decision
+    /// 2026-12-13), with `nodes:write`, which opens the state route. Its
+    /// own scope because a token gets no confirmation: closing cancels
+    /// the open tasks and sub-Projects under the project, and re-opening
+    /// it brings none of them back. `nodes:write` alone must not be able
+    /// to cancel work in bulk.
+    #[serde(rename = "projects:close")]
+    ProjectsClose,
 }
 
 impl Scope {
@@ -98,6 +108,7 @@ impl Scope {
         Scope::PeopleWrite,
         Scope::EventsRead,
         Scope::EventsWrite,
+        Scope::ProjectsClose,
     ];
 
     #[must_use]
@@ -113,6 +124,7 @@ impl Scope {
             Scope::PeopleWrite => "people:write",
             Scope::EventsRead => "events:read",
             Scope::EventsWrite => "events:write",
+            Scope::ProjectsClose => "projects:close",
         }
     }
 
@@ -136,9 +148,10 @@ impl Scope {
             }
             Scope::NodesWrite => {
                 "Change the body of a node you can edit, and a Project's Brief, always at the \
-                 version it read. The body before the change stays in Versions and the old Brief \
-                 in History; both say the token made the change. Nothing else can be changed \
-                 or deleted."
+                 version it read. Park a Project or make it active again. The body before the \
+                 change stays in Versions and the old Brief in History; all of it says the token \
+                 made the change. Nothing else can be changed or deleted; closing a Project \
+                 needs projects:close."
             }
             Scope::PeopleRead => {
                 "Look up your People: each one's name, company, position and email addresses, \
@@ -172,6 +185,13 @@ impl Scope {
             Scope::EventsWrite => {
                 "Add events, and name one of your people on an event. A token can't change \
                  or delete an event."
+            }
+            Scope::ProjectsClose => {
+                "Close a Project you can edit, as complete or cancelled; it needs nodes:write \
+                 too. There is no confirmation: what is still open under the project closes \
+                 with it (its open tasks are cancelled, its open sub-Projects closed), and \
+                 re-opening the project does not bring them back. History says the token \
+                 made the change."
             }
         }
     }
@@ -211,6 +231,9 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     // in the route) and a Brief, each at a stated version.
     ("PUT", "/nodes/{id}", Scope::NodesWrite),
     ("PUT", "/nodes/{node_id}/brief", Scope::NodesWrite),
+    // Park and make active; closing also needs `projects:close`, checked
+    // by the route from the state asked for (`state_change_refusal`).
+    ("PUT", "/nodes/{id}/project-state", Scope::NodesWrite),
     // people:read: the directory only, never `/people` itself (the whole
     // card) or a person's other routes.
     ("GET", "/people/directory", Scope::PeopleRead),
@@ -257,6 +280,22 @@ pub fn body_save_refusal(req: &crate::node::UpdateNodeRequest) -> Option<&'stati
         return Some("a token's save must carry expected_updated_at, the version it read");
     }
     None
+}
+
+/// Why a token may not declare `state` on a Project, from its scopes
+/// alone, or `None` when it may (#465). The route needs `nodes:write`
+/// (the scope table); a close, complete or cancelled, needs
+/// [`Scope::ProjectsClose`] as well, because a token's close cascades with
+/// no confirmation.
+#[must_use]
+pub fn state_change_refusal(
+    scopes: &[Scope],
+    state: crate::project_state::ProjectState,
+) -> Option<&'static str> {
+    (state.is_terminal() && !scopes.contains(&Scope::ProjectsClose)).then_some(
+        "this token's scopes don't include closing a project (complete or cancelled); \
+         it needs projects:close",
+    )
 }
 
 /// How a change made with a token says so on a page (#412): with the
@@ -788,6 +827,33 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_project_needs_projects_close_and_parking_does_not() {
+        use crate::project_state::ProjectState;
+        assert_eq!(
+            scope_for("PUT", "/api/nodes/{id}/project-state"),
+            Some(Scope::NodesWrite)
+        );
+        let write = [Scope::NodesRead, Scope::NodesWrite];
+        let close = [Scope::NodesWrite, Scope::ProjectsClose];
+        for state in [ProjectState::Active, ProjectState::Parked] {
+            assert_eq!(state_change_refusal(&write, state), None, "{state:?}");
+            assert_eq!(state_change_refusal(&close, state), None, "{state:?}");
+        }
+        for state in [ProjectState::Complete, ProjectState::Cancelled] {
+            let why = state_change_refusal(&write, state).expect("refused");
+            assert!(why.contains("projects:close"), "{why}");
+            assert_eq!(state_change_refusal(&close, state), None, "{state:?}");
+        }
+        // projects:close alone doesn't open the route: nodes:write does.
+        assert!(!token_may_call(
+            &[Scope::ProjectsClose],
+            "PUT",
+            "/api/nodes/{id}/project-state"
+        ));
+        assert_eq!(Scope::parse("projects:close"), Some(Scope::ProjectsClose));
+    }
+
+    #[test]
     fn nodes_read_only_reads_and_notes_write_only_adds_notes() {
         for (m, p, s) in ROUTES {
             match s {
@@ -802,9 +868,17 @@ mod tests {
                     "{m} {p}"
                 ),
                 Scope::NodesWrite => assert!(
-                    *m == "PUT" && ["/nodes/{id}", "/nodes/{node_id}/brief"].contains(p),
+                    *m == "PUT"
+                        && [
+                            "/nodes/{id}",
+                            "/nodes/{node_id}/brief",
+                            "/nodes/{id}/project-state"
+                        ]
+                        .contains(p),
                     "{m} {p}"
                 ),
+                // No route of its own: the state route checks it (#465).
+                Scope::ProjectsClose => panic!("projects:close opens no route: {m} {p}"),
                 // The directory and nothing else of People; the one POST
                 // is its search, which carries the typed text in a body.
                 Scope::NodesCreate => assert!(*m == "POST" && *p == "/nodes", "{m} {p}"),
@@ -842,7 +916,7 @@ mod tests {
             ("POST", "/api/notes/feed"),
             ("DELETE", "/api/nodes/{id}"),
             ("DELETE", "/api/nodes/{node_id}/brief"),
-            ("PUT", "/api/nodes/{id}/project-state"),
+            ("GET", "/api/nodes/{id}/project-state/cascade"),
             ("PUT", "/api/nodes/{id}/home"),
             ("POST", "/api/nodes/{id}/versions/{version_id}/restore"),
             ("POST", "/api/nodes/{id}/duplicate"),

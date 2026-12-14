@@ -30,6 +30,10 @@ use crate::{error::ApiError, repo::api_token::TokenAuth, state::AppState};
 pub struct TokenCaller {
     pub id: uuid::Uuid,
     pub name: String,
+    /// What the token may do. The auth layer has already checked the
+    /// route; a route reads this only for a rule that depends on the
+    /// request (closing a project needs `projects:close`, #465).
+    pub scopes: Vec<Scope>,
 }
 
 impl TokenCaller {
@@ -126,6 +130,7 @@ pub async fn authenticate(
     request.extensions_mut().insert(TokenCaller {
         id: token.id,
         name: token.name.clone(),
+        scopes: token.scopes.clone(),
     });
     let response = next.run(request).await;
     let status = response.status().as_u16();

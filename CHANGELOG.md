@@ -6,6 +6,30 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **A token can park, re-open and close a Project** (#465). With
+  `nodes:write`, `PUT /api/nodes/{id}/project-state {"state": "parked"}`
+  (or `"active"`) works for an API token. Complete and Cancelled also
+  need the new scope **`projects:close`**. A token's close has no
+  confirmation step: what is still open under the project closes with it,
+  as in the app's cascade. History marks each change "via an API token".
+
+### Fixed
+
+- **A node save that names `project_state` is refused** (#465). `PUT
+  /api/nodes/{id}` used to answer 200 and drop the field, so a client
+  believed the change had worked. It now answers 422 and names the
+  state route.
+
+### Security
+
+- **Closing a Project is its own token scope** (#465). Closing cancels
+  the open tasks and sub-Projects under a project, re-opening brings none
+  of them back, and a token gets no confirmation, so `nodes:write` alone
+  can't do it. The check runs before the rights check and says nothing
+  about the node.
+
 ## [3.71.0] - 2026-12-13
 
 ### Added
