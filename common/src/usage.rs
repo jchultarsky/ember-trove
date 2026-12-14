@@ -161,11 +161,111 @@ wire_enum!(Action {
     Shortcut => "shortcut",
 });
 
-/// One counted name: a page opened or an action done.
+/// How a call made with an API token ended (#470): by its status class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Outcome {
+    /// 1xx to 3xx.
+    Ok,
+    /// 4xx: a missing scope, a stale version, a bad request.
+    Refused,
+    /// 5xx.
+    Failed,
+}
+
+impl Outcome {
+    /// The outcome of an answer with this status code.
+    #[must_use]
+    pub fn of_status(status: u16) -> Outcome {
+        match status {
+            500.. => Outcome::Failed,
+            400..=499 => Outcome::Refused,
+            _ => Outcome::Ok,
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Outcome::Ok => "ok",
+            Outcome::Refused => "refused",
+            Outcome::Failed => "failed",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Outcome> {
+        [Outcome::Ok, Outcome::Refused, Outcome::Failed]
+            .into_iter()
+            .find(|o| o.as_str() == s)
+    }
+}
+
+/// The route a token called, by its pattern in the token scope table
+/// ([`crate::api_token::ROUTES`]), never by its path: `PUT /nodes/{id}`
+/// whichever node it saved. A route no scope opens is [`ApiRoute::Closed`]:
+/// the router's other patterns are no closed list here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ApiRoute {
+    /// An entry of [`crate::api_token::ROUTES`], by its index.
+    Listed(usize),
+    /// [`crate::api_token::SELF_ROUTE`]: a token reading its own record.
+    OwnRecord,
+    /// Any route no scope opens, or no route at all.
+    Closed,
+}
+
+impl ApiRoute {
+    /// The route `method` `pattern` (the router's matched pattern, under
+    /// `/api`) stands for.
+    #[must_use]
+    pub fn of(method: &str, pattern: Option<&str>) -> ApiRoute {
+        let Some(pattern) = pattern else {
+            return ApiRoute::Closed;
+        };
+        if (method, pattern) == crate::api_token::SELF_ROUTE {
+            return ApiRoute::OwnRecord;
+        }
+        crate::api_token::ROUTES
+            .iter()
+            .position(|(m, p, _)| *m == method && *p == pattern)
+            .map_or(ApiRoute::Closed, ApiRoute::Listed)
+    }
+
+    /// `METHOD /pattern`, or `closed`.
+    #[must_use]
+    pub fn as_string(self) -> String {
+        match self {
+            ApiRoute::Listed(i) => crate::api_token::ROUTES
+                .get(i)
+                .map_or_else(|| "closed".to_string(), |(m, p, _)| format!("{m} {p}")),
+            ApiRoute::OwnRecord => {
+                let (m, p) = crate::api_token::SELF_ROUTE;
+                format!("{m} {p}")
+            }
+            ApiRoute::Closed => "closed".to_string(),
+        }
+    }
+
+    fn parse(s: &str) -> Option<ApiRoute> {
+        if s == "closed" {
+            return Some(ApiRoute::Closed);
+        }
+        let (m, p) = s.split_once(' ')?;
+        match ApiRoute::of(m, Some(p)) {
+            ApiRoute::Closed => None,
+            r => Some(r),
+        }
+    }
+}
+
+/// One counted name: a page opened, an action done, or a call made with
+/// an API token (#470).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Event {
     Visit(Page),
     Did(Action),
+    /// Counted by the API itself, never read from a browser's batch
+    /// ([`tally`] drops it).
+    Api(ApiRoute, Outcome),
 }
 
 impl Event {
@@ -175,6 +275,7 @@ impl Event {
         match self {
             Event::Visit(p) => format!("page:{}", p.as_str()),
             Event::Did(a) => format!("action:{}", a.as_str()),
+            Event::Api(r, o) => format!("api:{}:{}", o.as_str(), r.as_string()),
         }
     }
 
@@ -185,6 +286,9 @@ impl Event {
             Page::parse(p).map(Event::Visit)
         } else if let Some(a) = name.strip_prefix("action:") {
             Action::parse(a).map(Event::Did)
+        } else if let Some(rest) = name.strip_prefix("api:") {
+            let (o, r) = rest.split_once(':')?;
+            Some(Event::Api(ApiRoute::parse(r)?, Outcome::parse(o)?))
         } else {
             None
         }
@@ -258,7 +362,10 @@ pub fn tally(batch: &UsageBatch) -> Tally {
     use std::collections::BTreeMap;
     let mut events: BTreeMap<Event, u32> = BTreeMap::new();
     for nc in batch.events.iter().take(MAX_ENTRIES) {
-        if let (Some(e), true) = (Event::parse(&nc.name), nc.count > 0) {
+        // An API call is counted by the API, never by what a browser says.
+        if let (Some(e @ (Event::Visit(_) | Event::Did(_))), true) =
+            (Event::parse(&nc.name), nc.count > 0)
+        {
             let slot = events.entry(e).or_default();
             *slot = slot.saturating_add(nc.count).min(MAX_COUNT);
         }
@@ -371,6 +478,36 @@ pub struct UsageReport {
     pub paths: Vec<PathTotal>,
 }
 
+/// The API's own count of calls made with tokens (#470), between two
+/// writes to the database. Each key at most [`MAX_COUNT`] a minute, like a
+/// browser's batch; it holds at most one entry per route and outcome.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApiCounter {
+    calls: std::collections::BTreeMap<(ApiRoute, Outcome), u32>,
+}
+
+impl ApiCounter {
+    /// A call to `route` answered with `status`.
+    pub fn count(&mut self, route: ApiRoute, status: u16) {
+        let slot = self
+            .calls
+            .entry((route, Outcome::of_status(status)))
+            .or_default();
+        *slot = slot.saturating_add(1).min(MAX_COUNT);
+    }
+
+    /// Everything counted since the last take, as a tally to store.
+    pub fn take(&mut self) -> Tally {
+        Tally {
+            events: std::mem::take(&mut self.calls)
+                .into_iter()
+                .map(|((r, o), c)| (Event::Api(r, o), c))
+                .collect(),
+            paths: Vec::new(),
+        }
+    }
+}
+
 /// The window a report asks for, held to 1..=[`KEPT_DAYS`]; 90 by default.
 #[must_use]
 pub fn report_days(asked: Option<i32>) -> i32 {
@@ -383,6 +520,7 @@ pub fn label(name: &str) -> String {
     match Event::parse(name) {
         Some(Event::Visit(p)) => format!("Opened {}", page_label(p)),
         Some(Event::Did(a)) => a.as_str().replace('_', " "),
+        Some(Event::Api(r, o)) => format!("{} ({})", r.as_string(), o.as_str()),
         None => name.to_string(),
     }
 }
@@ -595,6 +733,100 @@ mod tests {
             tally(&r.take()).paths,
             vec![(Page::MyDay, Page::Graph, 1)],
             "the page it was on survives a send"
+        );
+    }
+
+    #[test]
+    fn every_api_route_reads_back_as_itself_and_fits_the_column() {
+        let mut routes: Vec<ApiRoute> = (0..crate::api_token::ROUTES.len())
+            .map(ApiRoute::Listed)
+            .collect();
+        routes.extend([ApiRoute::OwnRecord, ApiRoute::Closed]);
+        for r in routes {
+            for o in [Outcome::Ok, Outcome::Refused, Outcome::Failed] {
+                let e = Event::Api(r, o);
+                assert_eq!(Event::parse(&e.name()), Some(e), "{}", e.name());
+                assert!(e.name().len() <= 64, "{}", e.name());
+            }
+        }
+    }
+
+    #[test]
+    fn an_api_route_is_its_pattern_never_its_path() {
+        let id = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        let save = ApiRoute::of("PUT", Some("/nodes/{id}"));
+        assert_eq!(save.as_string(), "PUT /nodes/{id}");
+        assert_eq!(
+            Event::Api(save, Outcome::Ok).name(),
+            "api:ok:PUT /nodes/{id}"
+        );
+        // A path is no pattern: it is no listed route.
+        assert_eq!(
+            ApiRoute::of("PUT", Some(&format!("/nodes/{id}"))),
+            ApiRoute::Closed
+        );
+        assert_eq!(
+            ApiRoute::of("GET", Some("/tokens/current")),
+            ApiRoute::OwnRecord
+        );
+        // A route no scope opens, and no route at all.
+        assert_eq!(ApiRoute::of("GET", Some("/people")), ApiRoute::Closed);
+        assert_eq!(ApiRoute::of("GET", None), ApiRoute::Closed);
+        // Stored names that are not one: a path, a made-up route, no outcome.
+        assert_eq!(Event::parse(&format!("api:ok:PUT /nodes/{id}")), None);
+        assert_eq!(Event::parse("api:ok:GET /people"), None);
+        assert_eq!(Event::parse("api:maybe:closed"), None);
+        assert_eq!(Event::parse("api:closed"), None);
+    }
+
+    #[test]
+    fn a_browser_cannot_count_an_api_call() {
+        let batch = UsageBatch {
+            events: vec![
+                NameCount {
+                    name: "api:ok:PUT /nodes/{id}".into(),
+                    count: 5,
+                },
+                NameCount {
+                    name: "page:node".into(),
+                    count: 1,
+                },
+            ],
+            paths: vec![],
+        };
+        assert_eq!(tally(&batch).events, vec![(Event::Visit(Page::Node), 1)]);
+    }
+
+    #[test]
+    fn api_calls_are_counted_by_route_and_outcome() {
+        let save = ApiRoute::of("PUT", Some("/nodes/{id}"));
+        let mut c = ApiCounter::default();
+        c.count(save, 200);
+        c.count(save, 204);
+        c.count(save, 412);
+        c.count(save, 403);
+        c.count(save, 500);
+        c.count(ApiRoute::Closed, 403);
+        assert_eq!(
+            c.take().events,
+            vec![
+                (Event::Api(save, Outcome::Ok), 2),
+                (Event::Api(save, Outcome::Refused), 2),
+                (Event::Api(save, Outcome::Failed), 1),
+                (Event::Api(ApiRoute::Closed, Outcome::Refused), 1),
+            ]
+        );
+        assert!(c.take().is_empty());
+        for _ in 0..(MAX_COUNT + 5) {
+            c.count(save, 200);
+        }
+        assert_eq!(
+            c.take().events,
+            vec![(Event::Api(save, Outcome::Ok), MAX_COUNT)]
+        );
+        assert_eq!(
+            label("api:refused:PUT /nodes/{id}"),
+            "PUT /nodes/{id} (refused)"
         );
     }
 }

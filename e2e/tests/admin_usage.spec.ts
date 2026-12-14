@@ -17,6 +17,8 @@ const REPORT = {
     { name: 'page:node', total: 140, last_7: 30, days_used: 12 },
     { name: 'action:note_added', total: 25, last_7: 6, days_used: 9 },
     { name: 'page:my_day', total: 20, last_7: 4, days_used: 10 },
+    { name: 'api:ok:PUT /nodes/{id}', total: 60, last_7: 15, days_used: 7 },
+    { name: 'api:refused:PUT /nodes/{id}', total: 4, last_7: 1, days_used: 2 },
   ],
   paths: [{ from: 'my_day', to: 'node', total: 18 }],
 };
@@ -70,7 +72,7 @@ test('only an admin reads the report', async ({ request }) => {
   expect(resp.status()).toBe(403);
 });
 
-test('Admin → Usage shows pages, actions and steps', async ({ page }) => {
+test('Admin → Usage shows pages, actions, token calls and steps', async ({ page }) => {
   const asked = await stubAdmin(page);
   await page.goto('/admin/usage');
   await expect(page.getByTestId('usage-pages')).toBeVisible({ timeout: 15_000 });
@@ -79,6 +81,12 @@ test('Admin → Usage shows pages, actions and steps', async ({ page }) => {
   await expect(pages.first()).toContainText('Opened Node');
   await expect(pages.first()).toContainText('140');
   await expect(page.getByTestId('usage-actions')).toContainText('note added');
+  // Token calls (#470) have their own table, by route and outcome.
+  await expect(page.getByTestId('usage-actions')).not.toContainText('/nodes');
+  const api = page.getByTestId('usage-api').getByTestId('usage-row');
+  await expect(api).toHaveCount(2);
+  await expect(api.first()).toContainText('PUT /nodes/{id} (ok)');
+  await expect(api.nth(1)).toContainText('PUT /nodes/{id} (refused)');
   await expect(page.getByTestId('usage-path')).toContainText('My day');
 
   await page.getByRole('button', { name: '30 days' }).click();
