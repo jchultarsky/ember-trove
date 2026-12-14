@@ -98,6 +98,9 @@ pub fn MyDayView() -> impl IntoView {
     // untracked without touching the reactive graph.
     // Overdue section fold state — expanded by default, session-local.
     let show_overdue = RwSignal::new(true);
+    // The fold of tasks on parked or closed projects (#478): closed by
+    // default (owner decision, 2026-12-14), session-local.
+    let show_set_aside = RwSignal::new(false);
 
     let flat_tasks: RwSignal<Vec<MyDayTask>> = RwSignal::new(Vec::new());
     Effect::new(move |_| {
@@ -128,12 +131,18 @@ pub fn MyDayView() -> impl IntoView {
         // is expanded — j/k must not focus hidden rows) → upcoming.
         let (overdue, upcoming) =
             crate::components::task_common::partition_overdue(backlog_zone, today);
+        // Set aside (#478): only in j/k's order while their fold is open.
+        let (set_aside, upcoming): (Vec<MyDayTask>, Vec<MyDayTask>) =
+            upcoming.into_iter().partition(MyDayTask::set_aside);
         let mut flat = decisions.clone();
         flat.extend(today_zone);
         if show_overdue.get() {
             flat.extend(overdue);
         }
         flat.extend(upcoming);
+        if show_set_aside.get() {
+            flat.extend(set_aside);
+        }
         // Drop the focus cursor if it now points at a task that
         // disappeared (deleted, completed, etc.) — k/j start from the
         // top next time.
@@ -471,6 +480,13 @@ pub fn MyDayView() -> impl IntoView {
                         // pinned guilt pile (2026-06-09 review).
                         let (overdue, upcoming) =
                             crate::components::task_common::partition_overdue(scoped, today);
+                        // Tasks of parked or closed projects go to a closed
+                        // fold under the Backlog (#478; the rule is
+                        // `MyDayTask::set_aside`). Overdue already leaves
+                        // them out (`in_overdue_zone`).
+                        let (set_aside, upcoming): (Vec<MyDayTask>, Vec<MyDayTask>) =
+                            upcoming.into_iter().partition(MyDayTask::set_aside);
+                        let set_aside_words = common::task::set_aside_words(&set_aside);
                         let overdue_count = overdue.len();
                         let count = upcoming.len();
                         let subtitle = if count == 0 {
@@ -516,6 +532,37 @@ pub fn MyDayView() -> impl IntoView {
                                 refresh=task_refresh
                                 accent_class="bg-stone-50/40 dark:bg-stone-900/30 border-stone-200 dark:border-stone-700"
                             />
+                            {(!set_aside.is_empty()).then(|| view! {
+                                <div data-testid="set-aside-section" class="mt-2">
+                                    <button
+                                        type="button"
+                                        data-testid="set-aside-toggle"
+                                        class="flex items-center gap-1.5 mb-2 text-xs font-semibold
+                                               text-stone-500 dark:text-stone-400
+                                               hover:text-stone-700 dark:hover:text-stone-200
+                                               transition-colors cursor-pointer"
+                                        aria-expanded=move || if show_set_aside.get() { "true" } else { "false" }
+                                        on:click=move |_| show_set_aside.update(|v| *v = !*v)
+                                    >
+                                        <span aria-hidden="true" class="material-symbols-outlined" style="font-size:14px;">
+                                            {move || if show_set_aside.get() { "expand_more" } else { "chevron_right" }}
+                                        </span>
+                                        {set_aside_words}
+                                    </button>
+                                    {move || show_set_aside.get().then(|| view! {
+                                        <KanbanZoneRow
+                                            title="Parked projects"
+                                            subtitle="Back in the Backlog when their project is active again"
+                                            zone=KanbanZone::Backlog
+                                            empty_msg=""
+                                            tasks=set_aside.clone()
+                                            today=today
+                                            refresh=task_refresh
+                                            accent_class="bg-stone-50/20 dark:bg-stone-900/20 border-stone-200 dark:border-stone-700"
+                                        />
+                                    })}
+                                </div>
+                            })}
                         }.into_any()
                     }}
                 </Transition>

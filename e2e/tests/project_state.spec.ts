@@ -520,7 +520,7 @@ test('the Projects list marks a parked project and filters by state', async ({ p
   await expect(filter.getByRole('button', { name: 'State: Parked' })).toBeVisible();
 });
 
-test("a parked project's tasks leave Today and Overdue, and stay in the Backlog", async ({
+test("a parked project's tasks leave Today, Overdue and the Agenda, and wait in a closed fold", async ({
   page,
   request,
 }) => {
@@ -529,15 +529,27 @@ test("a parked project's tasks leave Today and Overdue, and stay in the Backlog"
   const carried = await addTask(request, p.id, { title: `carried ${stamp}`, focus_date: localISO(-1) });
   const late = await addTask(request, p.id, { title: `late ${stamp}`, due_date: localISO(-3) });
   const chosen = await addTask(request, p.id, { title: `chosen today ${stamp}`, focus_date: localISO(0) });
+  const soon = await addTask(request, p.id, { title: `due soon ${stamp}`, due_date: localISO(1) });
 
   await page.goto('/tasks/my-day');
   const today = page.getByTestId('zone-today');
   const overdue = page.getByTestId('overdue-section');
   const backlog = page.getByTestId('zone-backlog');
+  const aside = page.getByTestId('set-aside-section');
+  const agenda = page.locator(`[data-agenda-task="${soon.id}"]`);
   const rowIn = (zone: typeof today, id: string) => zone.locator(`[data-task-id="${id}"]`);
+  // The fold of set-aside tasks is closed on every load (#478).
+  const openAside = async () => {
+    const toggle = page.getByTestId('set-aside-toggle');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  };
   // While the project is active: the normal flow.
   await expect(rowIn(today, carried.id)).toBeVisible();
   await expect(rowIn(overdue, late.id)).toBeVisible();
+  await expect(agenda).toBeVisible();
+  await expect(aside).toHaveCount(0);
 
   await declare(request, p.id, 'parked');
   await page.reload();
@@ -545,21 +557,30 @@ test("a parked project's tasks leave Today and Overdue, and stay in the Backlog"
   await expect(rowIn(today, chosen.id)).toBeVisible();
   await expect(rowIn(today, carried.id)).toHaveCount(0);
   await expect(rowIn(overdue, late.id)).toHaveCount(0);
-  // Neither is lost: both are in the Backlog, each saying why.
-  for (const id of [carried.id, late.id]) {
-    const row = rowIn(backlog, id);
+  await expect(agenda).toHaveCount(0);
+  // None is lost: they wait in a closed fold under the Backlog (owner
+  // decision, #478), which says how many, and each row says why.
+  for (const id of [carried.id, late.id, soon.id]) {
+    await expect(rowIn(backlog, id)).toHaveCount(0);
+  }
+  await expect(page.getByTestId('set-aside-toggle')).toContainText('tasks on parked projects');
+  await expect(rowIn(aside, carried.id)).toHaveCount(0);
+  await openAside();
+  for (const id of [carried.id, late.id, soon.id]) {
+    const row = rowIn(aside, id);
     await expect(row.getByTestId('task-project-state')).toHaveText('Project parked');
     await expect(row.getByTestId('carryover-prompt')).toHaveCount(0);
   }
 
-  // Ticked in the Backlog, a parked project's task is done where it was:
+  // Ticked in the fold, a parked project's task is done where it was:
   // it does not land in Today, where it never was.
   const tick = await addTask(request, p.id, { title: `tick me ${stamp}`, focus_date: localISO(-2) });
   await page.reload();
+  await openAside();
   const saved = page.waitForResponse(
     (r) => r.url().endsWith(`/api/tasks/${tick.id}`) && r.request().method() === 'PATCH',
   );
-  await rowIn(backlog, tick.id).locator('button[title="Toggle done"]').click();
+  await rowIn(aside, tick.id).locator('button[title="Toggle done"]').click();
   expect((await saved).ok()).toBeTruthy();
   await expect(rowIn(today, tick.id)).toHaveCount(0);
   const ticked = await (await request.get(`/api/nodes/${p.id}/tasks`)).json();
@@ -573,6 +594,8 @@ test("a parked project's tasks leave Today and Overdue, and stay in the Backlog"
   await expect(rowIn(today, carried.id)).toBeVisible();
   await expect(rowIn(overdue, late.id)).toBeVisible();
   await expect(rowIn(today, carried.id).getByTestId('task-project-state')).toHaveCount(0);
+  await expect(agenda).toBeVisible();
+  await expect(aside).toHaveCount(0);
 });
 
 test('Data health offers to park, or to keep the state, for a label that reads otherwise', async ({
