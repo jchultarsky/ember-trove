@@ -10,6 +10,11 @@
 //! second step. Editing a task deliberately has no such field: each row's own
 //! ☀ action already applies immediately, and a second, Save-gated control for
 //! the same state would drift from it.
+//!
+//! On a Project with events (#467) the form offers a due date: the next
+//! milestone, else the next event (`common::plan::suggested_due`), as a
+//! chip while the due field is empty. A tap fills the field; left alone,
+//! the task stays undated. Nothing while the events are loading or failed.
 
 use common::{id::NodeId, task::CreateTaskRequest};
 use leptos::prelude::*;
@@ -30,8 +35,14 @@ use crate::components::task_row_scaffold::PriorityPicker;
 pub fn NewTaskForm(
     node_id: NodeId,
     refresh: RwSignal<u32>,
+    #[prop(default = None)] events: Option<crate::components::events::NodeEvents>,
     #[prop(optional)] on_added: Option<Callback<()>>,
 ) -> impl IntoView {
+    let today = local_today();
+    let suggestion = Signal::derive(move || {
+        let list = events?.list.get()?.ok()?;
+        common::plan::suggested_due(&list.events, node_id, today)
+    });
     // Core form state
     let new_title = RwSignal::new(String::new());
     let new_priority = RwSignal::new("medium".to_string());
@@ -124,6 +135,30 @@ pub fn NewTaskForm(
             <div class="flex items-center gap-2 flex-wrap">
                 <PriorityPicker value=new_priority />
                 <DueDateField value=new_due />
+                {move || suggestion.get().filter(|_| new_due.get().trim().is_empty()).map(|s| {
+                    let words = s.words(today);
+                    let icon = if s.milestone {
+                        crate::components::events::MILESTONE_ICON
+                    } else {
+                        crate::components::events::EVENTS_ICON
+                    };
+                    let day = common::when::Strf::strf(&s.day, "%Y-%m-%d").to_string();
+                    view! {
+                        <button type="button" data-testid="due-suggestion"
+                            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs
+                                border border-dashed border-stone-300 dark:border-stone-600
+                                text-stone-600 dark:text-stone-300 hover:bg-stone-100
+                                dark:hover:bg-stone-700 transition-colors cursor-pointer"
+                            title="Use this due date"
+                            aria-label=format!("Use the due date: {words}")
+                            on:click=move |_| new_due.set(day.clone())
+                        >
+                            <span aria-hidden="true" class="material-symbols-outlined"
+                                style="font-size:14px;">{icon}</span>
+                            {words.clone()}
+                        </button>
+                    }
+                })}
                 // My Day — same glyph as the row action; filled when on.
                 <button
                     type="button"

@@ -752,6 +752,22 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     (`Notifications`) has a `WeeklyReview` item, and is that item's
     dismiss; both controls reload the bell. Nothing here decides which
     week it is.
+- **Decisions and undated work** (#467):
+  - My Day's **Decisions** zone is filtered from the page's `/tasks/all`
+    read with `MyDayTask::asks_for_decision`; a pinned task is in no
+    other zone (Today waits for that read before leaving one out). It
+    takes no drop. The switch is `DecisionSwitch` in the shared
+    `TaskEditor`, part of the draft and Save, shown only while the
+    picked state is Open; `changed_decision` sends it only when changed.
+  - The **Agenda's tasks** come from My Day's own read, handed to
+    `AgendaStrip` (`tasks`); which ones is `common::agenda::listed_task`.
+    A task row carries `data-agenda-task`, never `data-task-id`.
+  - The **review's sweep** (`UndatedSection`) is the tasks read plus the
+    reader's keeps; `common::review::undated` decides. Each row's write
+    applies at once and the row leaves.
+  - The **suggested due date** is `common::plan::suggested_due` over the
+    page's `NodeEvents`, handed from `NodeView` through `TaskPanel` to
+    `NewTaskForm`. Only offered, never applied on its own.
 - **The Calendar is a view over three reads** (S11b, #383;
   `calendar_view.rs`): the tasks due on the caller's nodes and those shared
   with them (`/calendar`, per month; the events' rule since 2026-12-05),

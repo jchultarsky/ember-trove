@@ -13,9 +13,16 @@
 //!   a retry (`LoadError`): My Day's tasks below are untouched.
 //! - A title, a label and a name are text. A node's name and Prep are
 //!   `<a href>`.
+//! - **Tasks due on the later days** (#467) come from My Day's own read of
+//!   the open tasks (`tasks`), never a read of the strip's own; which ones
+//!   is `common::agenda::listed_task`. A failed or pending tasks read
+//!   leaves the events on screen. A task row goes to the task's row on My
+//!   Day (`focus_task_here`), and to its Project otherwise. It carries
+//!   `data-agenda-task`, never `data-task-id`: that is how a row is found.
 
 use common::agenda::{agenda, offers_prep, window};
 use common::event::ListedEvent;
+use common::task::MyDayTask;
 use common::when::Strf;
 use leptos::prelude::*;
 
@@ -27,11 +34,15 @@ const LINK: &str = "underline decoration-stone-300 dark:decoration-stone-600 und
     hover:text-ember";
 
 #[component]
-pub fn AgendaStrip() -> impl IntoView {
+pub fn AgendaStrip(
+    /// My Day's read of the reader's open tasks (`/tasks/all`).
+    tasks: LocalResource<Result<Vec<MyDayTask>, crate::error::UiError>>,
+) -> impl IntoView {
     let today = local_today();
     let (from, to) = window(today);
     let read = LocalResource::new(move || crate::api::fetch_events(from, to));
     move || {
+        let open: Vec<MyDayTask> = tasks.get().and_then(Result::ok).unwrap_or_default();
         read.get().and_then(|answer| match answer {
             Err(_) => Some(
                 view! {
@@ -42,7 +53,7 @@ pub fn AgendaStrip() -> impl IntoView {
                 .into_any(),
             ),
             Ok(list) => {
-                let days = agenda(&list.events, today);
+                let days = agenda(&list.events, &open, today);
                 (!days.is_empty()).then(|| {
                     view! {
                         <section
@@ -63,6 +74,7 @@ pub fn AgendaStrip() -> impl IntoView {
                                     </h3>
                                     <ul class="space-y-1 min-w-0">
                                         {d.events.into_iter().map(agenda_row).collect_view()}
+                                        {d.tasks.into_iter().map(agenda_task_row).collect_view()}
                                     </ul>
                                 </div>
                             }).collect_view()}
@@ -116,6 +128,39 @@ fn agenda_row(e: ListedEvent) -> impl IntoView {
                     <span aria-hidden="true" class="material-symbols-outlined" style="font-size:16px;">{PREP_ICON}</span>
                     "Prep"
                 </a>
+            })}
+        </li>
+    }
+}
+
+/// A task due that day (#467): its title, a link that goes to its row on
+/// My Day when it is there, and its Project.
+fn agenda_task_row(t: MyDayTask) -> impl IntoView {
+    let id = t.task.id;
+    let title = crate::markdown::markdown_inline_plain_text(&t.task.title);
+    let href = crate::components::task_common::task_href(id.0, t.task.node_id.0);
+    view! {
+        <li class="text-sm text-stone-800 dark:text-stone-200 min-w-0 break-words"
+            data-testid="agenda-task" data-agenda-task=id.to_string()>
+            <span aria-hidden="true" class="material-symbols-outlined align-middle mr-1
+                text-stone-400 dark:text-stone-500" style="font-size:14px;">"task_alt"</span>
+            <a class=LINK href=href
+                on:click=move |ev: web_sys::MouseEvent| {
+                    // A modified click is the browser's (a new tab).
+                    if ev.button() != 0 || ev.ctrl_key() || ev.meta_key()
+                        || ev.shift_key() || ev.alt_key()
+                    {
+                        return;
+                    }
+                    // Its row is below on My Day: go to it, not away.
+                    if crate::focus_task::focus_task_here(id.0) {
+                        ev.prevent_default();
+                    }
+                }
+            >{title}</a>
+            <span class="sr-only">" (task due)"</span>
+            {t.node_title.map(|p| view! {
+                <span class="text-xs text-stone-500 dark:text-stone-400">" · "{p}</span>
             })}
         </li>
     }

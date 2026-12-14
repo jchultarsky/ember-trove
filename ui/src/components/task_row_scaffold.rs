@@ -401,6 +401,44 @@ pub fn waiting_badge_view(waiting: &common::task_waiting::Waiting, today: Date) 
     .into_any()
 }
 
+/// The icon of the decision flag (#467), in the font subset.
+pub const DECISION_ICON: &str = "gavel";
+
+/// "Decision · 3 days" on a row whose task asks its person for a decision
+/// (#467). Neutral like "Blocked": the Decisions zone is what puts it in
+/// front of its person, and the words say it, never a colour alone.
+pub fn decision_badge_view(since: Date, today: Date) -> AnyView {
+    let age = common::task_waiting::age_words(since, today);
+    view! {
+        <span class=BLOCKED_CHIP data-testid="task-decision" title="Decision needed">
+            <span class="material-symbols-outlined" style="font-size:12px;"
+                aria-hidden="true">{DECISION_ICON}</span>
+            {format!("Decision · {age}")}
+        </span>
+    }
+    .into_any()
+}
+
+/// The editor's "Decision needed" switch (#467): a checkbox with its
+/// label, shown by the caller only while the draft's state is Open. Part
+/// of the draft: Save sends it.
+#[component]
+pub fn DecisionSwitch(value: RwSignal<bool>) -> impl IntoView {
+    view! {
+        <label class="inline-flex items-center gap-1 text-xs text-stone-600 dark:text-stone-300
+                      cursor-pointer select-none"
+            data-testid="decision-switch">
+            <input type="checkbox" class="accent-ember"
+                prop:checked=move || value.get()
+                on:change=move |ev| value.set(event_target_checked(&ev))
+            />
+            <span class="material-symbols-outlined" style="font-size:14px;"
+                aria-hidden="true">{DECISION_ICON}</span>
+            "Decision needed"
+        </label>
+    }
+}
+
 /// "Blocked" on a row whose task still waits for another (S5d): by how
 /// many is in its tooltip and its accessible text. Neutral like Cancelled:
 /// it is information, never urgency, and nothing about the task changes
@@ -575,6 +613,9 @@ pub fn TaskEditor(
                 // Not for a done task: it is reopened with its checkbox,
                 // and the picker has no "Done" to show as chosen.
                 {draft.picks_state().then(|| view! { <StatePicker value=draft.status /> })}
+                // Only an Open task can ask for a decision (#467): the
+                // switch follows the state picked.
+                {move || draft.picks_decision().then(|| view! { <DecisionSwitch value=draft.decision /> })}
                 <DueDateField value=draft.due original=due />
                 <span class="flex-1" />
                 <IconButton

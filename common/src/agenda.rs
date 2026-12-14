@@ -10,6 +10,11 @@
 //! - The days are the reader's own (`local_today` in the page), as on
 //!   the Calendar. The events come from the calendar's read, which holds
 //!   its own rule of sight.
+//! - **Tasks due on the later days** (#467, the "Tomorrow" proposal): a
+//!   task still to do, due after today inside the window, from My Day's
+//!   own read of the reader's open tasks. Not one My Day already shows
+//!   above (today's list, Decisions), and not today's: those are My Day's
+//!   own zones.
 
 use time::Weekday;
 
@@ -17,6 +22,7 @@ use crate::event::ListedEvent;
 use crate::node::NodeType;
 use crate::ontology::{Capability, allows};
 use crate::plan::day_words;
+use crate::task::MyDayTask;
 use crate::when::Date;
 
 /// How many working days after today the Agenda looks ahead.
@@ -50,12 +56,28 @@ pub struct AgendaDay {
     pub words: String,
     /// Events with no time first, then by time, then by title.
     pub events: Vec<ListedEvent>,
+    /// Tasks due that day ([`listed_task`]), by priority, then title.
+    pub tasks: Vec<MyDayTask>,
 }
 
-/// The reader's events in the window, by day. Days with nothing are left
-/// out, so an empty Agenda is an empty list.
+/// Whether the Agenda lists a task, on its due day: still to do, due on a
+/// day after `today` inside [`window`], and in none of My Day's zones
+/// above the Agenda's reader (today's list, Decisions), so nothing is said
+/// twice on one screen.
 #[must_use]
-pub fn agenda(events: &[ListedEvent], today: Date) -> Vec<AgendaDay> {
+pub fn listed_task(t: &MyDayTask, today: Date) -> bool {
+    let (_, to) = window(today);
+    t.task.due_date.is_some_and(|d| d > today && d <= to)
+        && !t.task.status.is_terminal()
+        && !t.in_my_day(today)
+        && !t.asks_for_decision()
+}
+
+/// The reader's events in the window and the tasks [`listed_task`] lets
+/// through, by day. Days with nothing are left out, so an empty Agenda is
+/// an empty list.
+#[must_use]
+pub fn agenda(events: &[ListedEvent], tasks: &[MyDayTask], today: Date) -> Vec<AgendaDay> {
     let (from, to) = window(today);
     let mut listed: Vec<&ListedEvent> = events
         .iter()
@@ -75,9 +97,34 @@ pub fn agenda(events: &[ListedEvent], today: Date) -> Vec<AgendaDay> {
                 day: e.event.on_day,
                 words: day_words(e.event.on_day, today),
                 events: vec![e.clone()],
+                tasks: Vec::new(),
             }),
         }
     }
+    let mut due: Vec<&MyDayTask> = tasks.iter().filter(|t| listed_task(t, today)).collect();
+    due.sort_by(|a, b| {
+        let rank = |t: &MyDayTask| match t.task.priority {
+            crate::task::TaskPriority::High => 0,
+            crate::task::TaskPriority::Medium => 1,
+            crate::task::TaskPriority::Low => 2,
+        };
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a.task.title.cmp(&b.task.title))
+    });
+    for t in due {
+        let Some(on) = t.task.due_date else { continue };
+        match days.iter_mut().find(|d| d.day == on) {
+            Some(d) => d.tasks.push(t.clone()),
+            None => days.push(AgendaDay {
+                day: on,
+                words: day_words(on, today),
+                events: Vec::new(),
+                tasks: vec![t.clone()],
+            }),
+        }
+    }
+    days.sort_by_key(|d| d.day);
     days
 }
 
@@ -95,7 +142,9 @@ pub fn offers_prep(event: &ListedEvent) -> bool {
 mod tests {
     use super::*;
     use crate::event::Event;
-    use crate::id::{EventId, NodeId};
+    use crate::id::{EventId, NodeId, TaskId};
+    use crate::project_state::ProjectState;
+    use crate::task::{Task, TaskPriority, TaskStatus};
     use crate::when::{TimeOfDay, Timestamp, ymd};
     use uuid::Uuid;
 
@@ -155,7 +204,7 @@ mod tests {
             event("wednesday", day(16), None, None),
             event("monday early", day(14), Some((8, 0)), None),
         ];
-        let said: Vec<(String, Vec<String>)> = agenda(&events, today)
+        let said: Vec<(String, Vec<String>)> = agenda(&events, &[], today)
             .into_iter()
             .map(|d| {
                 (
@@ -176,7 +225,80 @@ mod tests {
                 (s("Mon 14"), vec![s("monday early"), s("monday late")]),
             ]
         );
-        assert!(agenda(&[], today).is_empty());
+        assert!(agenda(&[], &[], today).is_empty());
+    }
+
+    fn task(title: &str, due: Option<Date>, status: TaskStatus) -> MyDayTask {
+        MyDayTask {
+            task: Task {
+                id: TaskId(Uuid::new_v4()),
+                node_id: NodeId(Uuid::from_u128(1)),
+                owner_id: "me".into(),
+                title: title.into(),
+                status,
+                priority: TaskPriority::Medium,
+                focus_date: None,
+                due_date: due,
+                sort_order: 0,
+                created_at: Timestamp::UNIX_EPOCH,
+                updated_at: Timestamp::UNIX_EPOCH,
+                completed_at: None,
+                decision_since: None,
+            },
+            node_title: Some("P".into()),
+            project_state: Some(ProjectState::Active),
+            blocked_by: 0,
+            mentions: Vec::new(),
+            waiting: None,
+        }
+    }
+
+    /// #467: tasks due on the window's later days, by priority, each on
+    /// its day; never today's, a finished one, or one My Day shows above.
+    #[test]
+    fn the_agenda_lists_tasks_due_after_today_that_no_zone_above_shows() {
+        let today = day(11); // Friday: the window runs to Tuesday 15.
+        let mut high = task("b high monday", Some(day(14)), TaskStatus::Open);
+        high.task.priority = TaskPriority::High;
+        let mut focused = task("focused today", Some(day(14)), TaskStatus::Open);
+        focused.task.focus_date = Some(today);
+        let mut decision = task("a decision", Some(day(14)), TaskStatus::Open);
+        decision.task.decision_since = Some(day(1));
+        let tasks = vec![
+            task("due today", Some(today), TaskStatus::Open),
+            task("z monday", Some(day(14)), TaskStatus::Open),
+            high,
+            task("waiting saturday", Some(day(12)), TaskStatus::Waiting),
+            task("done monday", Some(day(14)), TaskStatus::Done),
+            task("cancelled monday", Some(day(14)), TaskStatus::Cancelled),
+            task("wednesday", Some(day(16)), TaskStatus::Open),
+            task("undated", None, TaskStatus::Open),
+            focused,
+            decision,
+        ];
+        let events = vec![event("monday call", day(14), Some((9, 0)), None)];
+        let said: Vec<(String, Vec<String>, Vec<String>)> = agenda(&events, &tasks, today)
+            .into_iter()
+            .map(|d| {
+                (
+                    d.words,
+                    d.events.into_iter().map(|e| e.event.title).collect(),
+                    d.tasks.into_iter().map(|t| t.task.title).collect(),
+                )
+            })
+            .collect();
+        let s = |x: &str| x.to_string();
+        assert_eq!(
+            said,
+            [
+                (s("Tomorrow"), vec![], vec![s("waiting saturday")]),
+                (
+                    s("Mon 14"),
+                    vec![s("monday call")],
+                    vec![s("b high monday"), s("z monday")]
+                ),
+            ]
+        );
     }
 
     #[test]

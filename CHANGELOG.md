@@ -6,6 +6,69 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.72.0] - 2026-12-13
+
+### Added
+
+- **A token can park, re-open and close a Project** (#465). With
+  `nodes:write`, `PUT /api/nodes/{id}/project-state {"state": "parked"}`
+  (or `"active"`) works for an API token. Complete and Cancelled also
+  need the new scope **`projects:close`**. A token's close has no
+  confirmation step: what is still open under the project closes with it,
+  as in the app's cascade. History marks each change "via an API token".
+
+### Fixed
+
+- **A node save that names `project_state` is refused** (#465). `PUT
+  /api/nodes/{id}` used to answer 200 and drop the field, so a client
+  believed the change had worked. It now answers 422 and names the
+  state route.
+
+### Security
+
+- **Closing a Project is its own token scope** (#465). Closing cancels
+  the open tasks and sub-Projects under a project, re-opening brings none
+  of them back, and a token gets no confirmation, so `nodes:write` alone
+  can't do it. The check runs before the rights check and says nothing
+  about the node.
+
+## [3.71.0] - 2026-12-13
+
+### Added
+
+- **Decisions on My Day** (#467; migration 081, backup format 28). An
+  Open task can be marked "Decision needed" in the task editor. It is
+  then pinned to a Decisions zone at the top of My Day (and shown nowhere
+  else there) while its Project is active, with a "Decision · 3d" badge.
+  The mark is for Open tasks only: making a task Waiting, Done or
+  Cancelled clears it, and the database refuses it on any other state.
+  Captures don't carry it.
+- **Tasks due on the Agenda's later days** (#467). The Agenda on My Day
+  now lists the tasks still to do that are due on tomorrow or the next
+  working day of its window, beside the events.
+- **The undated sweep in the weekly review** (#467; migration 082). The
+  Review page ends with your open tasks that have no date and no next
+  step, oldest first. Each can be dated, marked as a decision, or kept
+  undated for four weeks (`GET /api/review/kept-tasks`,
+  `PUT /api/review/kept-tasks/{task_id}`).
+- **A suggested due date for a new task** (#467). On a Project with
+  events, the add-task form offers the next milestone within two weeks
+  (else the next event within one) as a one-tap due date.
+
+### Fixed
+
+- **A Waiting day typed right after choosing who** (#455 follow-up): the
+  section dropped a change made while the person's save was on its way,
+  and the first answer then put the day back to today. The latest change
+  is now kept and sent when that save answers.
+
+### Security
+
+- "Keep undated" marks are yours alone: no admin bypass, a task that is
+  not yours (or on a node you no longer see) reads as missing, they are
+  removed with the account and never put in a backup. The decision mark
+  follows the task's rights: only an editor of its Project sets it.
+
 ## [3.70.0] - 2026-12-09
 
 ### Added

@@ -1869,6 +1869,35 @@ cargo check && cargo clippy -- -D warnings
   `owner_id` column is swept; the rows go with the tasks and the
   people.
 
+## Decisions and the undated sweep (#467)
+
+- **"Decision needed" is a column, not a state** (owner decision,
+  2026-12-13): `node_tasks.decision_since` (DATE, migration 081), the
+  day it was marked. `node_tasks_decision_only_open` holds it to Open
+  tasks. Tasks only: a capture never carries it.
+- **Every write of `status` writes it** through `DECISION_AFTER`
+  (repo/task.rs), beside `COMPLETED_AT_AFTER`: leaving Open clears it,
+  `decision: true` stamps the caller's `today` (or keeps the stored
+  day), `false` clears it. `cancel_open_on` (the cascade) clears it too.
+  A new writer of `status` uses both fragments, or the CHECK answers it
+  as a 500.
+- `PATCH /tasks/{id}` refuses `decision: true` beside a status that is
+  not Open from the request alone (422, `A_DECISION_IS_FOR_OPEN_TASKS`),
+  and on a stored status that is not Open only **after**
+  `require_task_editor`: a viewer learns nothing of the task's state.
+- **Pinned is `Task::asks_for_decision(project)`**: flagged and
+  `asks_for_attention`. A flagged task on a parked or closed Project is
+  not pinned; the flag stays (owner decision).
+- Backup format 28: `BackupTask.decision_since`, restored through
+  `restorable_decision_since` (none unless Open).
+- **"Keep undated"** is `review_task_kept(subject_id, task_id, kept_at)`
+  (migration 082): screen state like `project_review_kept`. In the
+  purge's `SETTINGS`, never in a backup. `ReviewKeptRepo::keep` writes
+  a row only for the caller's own live task on a node they see
+  (`owner_id = $1` and `visible_to`); anything else is the same 404.
+  `&claims.sub`, no admin bypass. Which tasks the sweep lists is
+  `common::review::undated`, decided in the page.
+
 ## Task dependencies (S5d, #338)
 
 - "Task A waits for task B" is a row of `task_dependencies(task_id,
@@ -2342,9 +2371,10 @@ cargo check && cargo clippy -- -D warnings
     loses the mark. An edit in the app keeps it.
 - **`nodes:write` (stage 3, migration 070) saves a body or a Brief,
   nothing else.** Routes: `PUT /nodes/{id}` and `PUT
-  /nodes/{node_id}/brief`. Everything else that writes a node (create,
-  delete, project-state, home, edges, version restore, Brief delete,
-  duplicate) stays closed: the scope-table test and
+  /nodes/{node_id}/brief`, and since #465 `PUT /nodes/{id}/project-state`
+  (below). Everything else that writes a node (create, delete, home,
+  edges, version restore, Brief delete, duplicate) stays closed: the
+  scope-table test and
   `a_nodes_write_token_saves_a_body_only_and_only_at_a_stated_version`.
   - **A body save is refused from the request alone** by
     `common::api_token::body_save_refusal` (422, after `validate`, before
@@ -2372,6 +2402,34 @@ cargo check && cargo clippy -- -D warnings
     and `project_briefs` (set together, 1..80 chars, no foreign key).
     Backups read `BACKUP_COLS` / `BACKUP_COLUMNS`, which leave them out.
   - `nodes:delete` is not built (owner: separate and off).
+- **A token and a Project's state** (#465, owner decision 2026-12-13).
+  - `PUT /nodes/{id}/project-state` is on `nodes:write` in the scope
+    table: Park and Make active. **Complete and Cancelled also need
+    `projects:close`** (`Scope::ProjectsClose`), which opens no route of
+    its own. `common::api_token::state_change_refusal` decides it from
+    the token's scopes and the state asked for, **before** the rights
+    check, so its 403 says nothing about the node. The route reads the
+    scopes from `TokenCaller::scopes`, set by the auth layer.
+  - **A token's close has no confirmation step** (owner decision): the
+    cascade closes what is still open under the project.
+    `routes::nodes::token_close` reads the plan (`cascade_preview`) and
+    confirms that plan's token itself, so the repo keeps its one rule; a
+    plan changed between the read and the write (412) is read once more.
+    A repeat of the closed state stays a no-op: the catch-up needs an
+    explicit `confirm`, as for anyone. Don't add a "no confirm" path to
+    the repo.
+  - That is why closing is its own scope: with no confirmation, a leaked
+    `nodes:write` token must not cancel tasks and sub-Projects in bulk,
+    and re-opening brings none of them back.
+  - Every History entry of a token's state write says
+    `"via_token": true` (`state_actor`: the master, each closed
+    sub-Project, `cascade_closed`), never the token's name.
+  - **`PUT /nodes/{id}` that carries `project_state` is a 422 for
+    everyone** (`project_state::SET_ON_ITS_OWN_ROUTE`, from the request
+    alone), read by the route's `UpdateNodeBody`. It used to be dropped
+    silently, and a client believed the park had worked. Not a field of
+    `UpdateNodeRequest`, which the app builds in many places.
+  - The plan route (`GET …/project-state/cascade`) stays closed to tokens.
 - **The create scopes create, never change or delete** (owner decision
   2026-12-06): `nodes:create` (`POST /nodes`), `edges:write` (`POST
   /edges`), `people:write` (`POST /people`, `POST /nodes/{node_id}/people`),

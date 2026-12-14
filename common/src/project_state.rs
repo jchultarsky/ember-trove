@@ -219,6 +219,13 @@ pub fn restored(
     }
 }
 
+/// The refusal of a `PUT /nodes/{id}` that carries `project_state` (#465):
+/// a node save never sets the state, and dropping the field silently told
+/// a client its change had worked.
+pub const SET_ON_ITS_OWN_ROUTE: &str = "a node save doesn't change project_state; \
+     declare it with PUT /api/nodes/{id}/project-state {\"state\": \"active\" | \"parked\" | \
+     \"complete\" | \"cancelled\"}";
+
 /// The body of `PUT /nodes/{id}/project-state`: the state its sender
 /// declares. Always a named state, never "toggle": a request sent twice,
 /// or from a page that is out of date, still says what its person meant.

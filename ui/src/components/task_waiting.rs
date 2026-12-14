@@ -88,8 +88,13 @@ pub fn TaskWaitingSection(task_id: TaskId) -> impl IntoView {
     });
 
     let changed_send = changed.clone();
+    // A change made while a save is on its way is kept, the latest only,
+    // and sent when that save answers: dropped, a day typed just after a
+    // person was chosen was lost when the first answer redrew the section.
+    let queued = StoredValue::new(None::<(String, Date)>);
     let send = move |choice: String, since: Date| {
         if busy.get_untracked() {
+            queued.set_value(Some((choice, since)));
             return;
         }
         let input = WaitingInput {
@@ -105,14 +110,32 @@ pub fn TaskWaitingSection(task_id: TaskId) -> impl IntoView {
         error.set(None);
         let changed = changed_send.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            match crate::api::set_task_waiting(task_id, &input).await {
-                Ok(fresh) => {
-                    changed.store(true, std::sync::atomic::Ordering::Relaxed);
-                    waiting.try_set(Some(Ok(fresh)));
+            let mut input = input;
+            loop {
+                match crate::api::set_task_waiting(task_id, &input).await {
+                    Ok(fresh) => {
+                        changed.store(true, std::sync::atomic::Ordering::Relaxed);
+                        waiting.try_set(Some(Ok(fresh)));
+                    }
+                    Err(e) => {
+                        error.try_set(Some(e.to_string()));
+                        queued.try_set_value(None);
+                        break;
+                    }
                 }
-                Err(e) => {
-                    error.try_set(Some(e.to_string()));
+                let Some(Some((choice, since))) = queued.try_update_value(Option::take) else {
+                    break;
+                };
+                let next = WaitingInput {
+                    on: party_of(&choice),
+                    since,
+                    today: local_today(),
+                };
+                if let Some(why) = refusal(&next) {
+                    error.try_set(Some(why.to_string()));
+                    break;
                 }
+                input = next;
             }
             busy.try_set(false);
         });

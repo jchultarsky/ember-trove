@@ -126,6 +126,13 @@ pub struct Task {
     /// that date was never recorded, and is not made up.
     #[serde(default)]
     pub completed_at: Option<Timestamp>,
+    /// Since when the task has asked its person for a decision (#467):
+    /// set only on an Open task, stamped with the setter's own today, and
+    /// cleared by the statement that takes the task out of Open
+    /// (`DECISION_AFTER` in repo/task.rs; migration 081's CHECK). `None`
+    /// from an answer of a release before it.
+    #[serde(default)]
+    pub decision_since: Option<Date>,
 }
 
 /// Past its due date and still to do. Done and Cancelled are never
@@ -184,6 +191,16 @@ impl Task {
     #[must_use]
     pub fn in_overdue_zone(&self, today: Date, project: Option<ProjectState>) -> bool {
         self.asks_for_attention(project) && self.is_overdue(today)
+    }
+
+    /// Whether My Day pins the task under Decisions (#467): it carries
+    /// the decision flag **and** asks for attention now
+    /// ([`Task::asks_for_attention`]; owner decision 2026-12-13: a parked
+    /// or closed Project's decision is not pinned, and the flag stays).
+    /// A task pinned there is in no other zone of My Day.
+    #[must_use]
+    pub fn asks_for_decision(&self, project: Option<ProjectState>) -> bool {
+        self.decision_since.is_some() && self.asks_for_attention(project)
     }
 }
 
@@ -269,6 +286,12 @@ impl MyDayTask {
     #[must_use]
     pub fn in_overdue_zone(&self, today: Date) -> bool {
         self.task.in_overdue_zone(today, self.project_state)
+    }
+
+    /// [`Task::asks_for_decision`], with this task's own project.
+    #[must_use]
+    pub fn asks_for_decision(&self) -> bool {
+        self.task.asks_for_decision(self.project_state)
     }
 }
 
@@ -487,6 +510,34 @@ pub struct UpdateTaskRequest {
     )]
     #[garde(skip)]
     pub today: Option<Date>,
+    /// The decision flag (#467): `true` sets it (stamped with `today`, or
+    /// the stored day kept), `false` clears it, absent leaves it. Only an
+    /// Open task carries it: `true` beside a status that is not Open is
+    /// refused from the request alone ([`A_DECISION_IS_FOR_OPEN_TASKS`]),
+    /// and on a stored task that is not Open by the route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(skip)]
+    pub decision: Option<bool>,
+}
+
+/// The refusal of a decision flag on a task that is not Open (#467).
+pub const A_DECISION_IS_FOR_OPEN_TASKS: &str = "only an open task can need a decision";
+
+impl UpdateTaskRequest {
+    /// Whether the request asks for the flag on a status that can't carry
+    /// it: decided from the request alone, before any lookup, so the
+    /// refusal says nothing about a task.
+    #[must_use]
+    pub fn decision_refused(&self) -> bool {
+        self.decision == Some(true) && self.status.as_ref().is_some_and(|s| *s != TaskStatus::Open)
+    }
+
+    /// Whether a stored task in `status` refuses this request's flag:
+    /// the request sets it and the task, after the request, is not Open.
+    #[must_use]
+    pub fn decision_refused_on(&self, stored: &TaskStatus) -> bool {
+        self.decision == Some(true) && self.status.as_ref().unwrap_or(stored) != &TaskStatus::Open
+    }
 }
 
 /// A day if the value is one, else none: for fields an older client may
@@ -672,6 +723,7 @@ pub fn task_edit_request(
     priority: &str,
     due: &str,
     status: Option<TaskStatus>,
+    decision: Option<bool>,
 ) -> Option<UpdateTaskRequest> {
     let title = title.trim();
     if title.is_empty() {
@@ -682,8 +734,23 @@ pub fn task_edit_request(
         status,
         priority: Some(TaskPriority::parse(priority).unwrap_or(TaskPriority::Medium)),
         due_date: Some(crate::when::parse_date(due.trim())),
+        decision,
         ..Default::default()
     })
+}
+
+/// The decision flag an editor's save sends (#467): the one picked, only
+/// when it differs from the task's own (`base`), and never `true` for a
+/// state that can't carry it (the switch is hidden then, but a pick made
+/// before the state changed must not be sent). Clearing is always sent
+/// when it differs: leaving Open clears it on the server anyway.
+#[must_use]
+pub fn changed_decision(picked: bool, base: bool, state_after: &TaskStatus) -> Option<bool> {
+    if picked == base || (picked && *state_after != TaskStatus::Open) {
+        None
+    } else {
+        Some(picked)
+    }
 }
 
 /// One entry in a bulk sort-order update (drag-to-reorder in My Day).
@@ -840,6 +907,7 @@ mod tests {
             created_at: Timestamp::now(),
             updated_at: Timestamp::now(),
             completed_at: None,
+            decision_since: None,
         }
     }
 
@@ -848,6 +916,79 @@ mod tests {
         std::iter::once(None)
             .chain(ProjectState::ALL.iter().copied().map(Some))
             .collect()
+    }
+
+    /// #467: My Day pins a task under Decisions only while it is flagged
+    /// and asks for attention (owner decision, 2026-12-13: a parked or
+    /// closed Project's decision is not pinned).
+    #[test]
+    fn a_decision_is_pinned_only_while_it_asks_for_attention() {
+        let day = crate::when::ymd(2026, 12, 13).expect("date");
+        for status in TaskStatus::ALL {
+            for project in projects() {
+                let mut t = task_in(status.clone(), None, None);
+                assert!(!t.asks_for_decision(project), "no flag, never pinned");
+                t.decision_since = Some(day);
+                assert_eq!(
+                    t.asks_for_decision(project),
+                    t.asks_for_attention(project),
+                    "{status:?} on {project:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_flag_is_refused_beside_a_state_that_is_not_open() {
+        let with = |status: Option<TaskStatus>, decision: Option<bool>| UpdateTaskRequest {
+            status,
+            decision,
+            ..Default::default()
+        };
+        assert!(with(Some(TaskStatus::Waiting), Some(true)).decision_refused());
+        assert!(with(Some(TaskStatus::Done), Some(true)).decision_refused());
+        assert!(!with(Some(TaskStatus::Open), Some(true)).decision_refused());
+        assert!(
+            !with(None, Some(true)).decision_refused(),
+            "decided by the stored state"
+        );
+        assert!(!with(Some(TaskStatus::Waiting), Some(false)).decision_refused());
+        // Against the stored state: the request's own state wins.
+        assert!(with(None, Some(true)).decision_refused_on(&TaskStatus::Waiting));
+        assert!(!with(None, Some(true)).decision_refused_on(&TaskStatus::Open));
+        assert!(
+            !with(Some(TaskStatus::Open), Some(true)).decision_refused_on(&TaskStatus::Waiting)
+        );
+        assert!(!with(None, Some(false)).decision_refused_on(&TaskStatus::Done));
+        assert!(!with(None, None).decision_refused_on(&TaskStatus::Done));
+    }
+
+    #[test]
+    fn an_editor_sends_the_flag_only_when_it_changed_and_can_hold() {
+        let open = TaskStatus::Open;
+        assert_eq!(changed_decision(true, false, &open), Some(true));
+        assert_eq!(changed_decision(false, true, &open), Some(false));
+        assert_eq!(changed_decision(true, true, &open), None);
+        assert_eq!(changed_decision(false, false, &open), None);
+        // A pick made before the state left Open is not sent.
+        assert_eq!(changed_decision(true, false, &TaskStatus::Waiting), None);
+        assert_eq!(
+            changed_decision(false, true, &TaskStatus::Waiting),
+            Some(false)
+        );
+        let r = task_edit_request("x", "low", "", None, Some(true)).expect("request");
+        assert_eq!(r.decision, Some(true));
+        let json = serde_json::to_value(task_edit_request("x", "low", "", None, None).expect("r"))
+            .expect("json");
+        assert!(json.get("decision").is_none(), "absent leaves the flag");
+    }
+
+    #[test]
+    fn a_task_from_an_older_release_has_no_flag() {
+        let mut v = serde_json::to_value(task_in(TaskStatus::Open, None, None)).expect("json");
+        v.as_object_mut().expect("object").remove("decision_since");
+        let t: Task = serde_json::from_value(v).expect("reads");
+        assert_eq!(t.decision_since, None);
     }
 
     #[test]
@@ -1237,7 +1378,7 @@ mod tests {
 
     #[test]
     fn task_edit_request_maps_form_values() {
-        let r = task_edit_request("  Ship it  ", "high", "2026-11-03", None).unwrap();
+        let r = task_edit_request("  Ship it  ", "high", "2026-11-03", None, None).unwrap();
         assert_eq!(r.status, None, "an unchanged state is not sent");
         assert_eq!(r.title.as_deref(), Some("Ship it"));
         assert_eq!(r.priority, Some(TaskPriority::High));
@@ -1247,16 +1388,16 @@ mod tests {
         assert_eq!(r.focus_date, None);
         assert_eq!(r.node_id, None);
         // An empty due date clears it (Some(None)); unknown priority = Medium.
-        let r = task_edit_request("x", "bogus", "", Some(TaskStatus::Waiting)).unwrap();
+        let r = task_edit_request("x", "bogus", "", Some(TaskStatus::Waiting), None).unwrap();
         assert_eq!(r.status, Some(TaskStatus::Waiting));
         assert_eq!(r.priority, Some(TaskPriority::Medium));
         assert_eq!(r.due_date, Some(None));
         // A due date that is no date clears it too, and is never a priority.
-        let r = task_edit_request("x", "low", "high", None).unwrap();
+        let r = task_edit_request("x", "low", "high", None, None).unwrap();
         assert_eq!(r.priority, Some(TaskPriority::Low));
         assert_eq!(r.due_date, Some(None));
         // Blank title: no request at all.
-        assert!(task_edit_request("   ", "high", "", None).is_none());
+        assert!(task_edit_request("   ", "high", "", None, None).is_none());
     }
 
     #[test]

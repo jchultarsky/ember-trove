@@ -33,6 +33,7 @@ pub mod pkce;
 pub mod project_focus;
 pub mod quiet;
 pub mod recent;
+pub mod review_kept;
 pub mod search;
 pub mod search_presets;
 pub mod tag;

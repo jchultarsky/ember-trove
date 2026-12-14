@@ -309,6 +309,14 @@ CI job is too slow a feedback loop for selector work.
     them all, so a crashed attempt leaves nothing for its retry.
   - To make a draft fail to store, replace `Storage.prototype.setItem`
     in `page.evaluate` with a function that throws.
+- **Decisions** (#467, decisions.spec.ts): the zone is
+  `zone-decisions`, the badge `task-decision`, the editor's switch
+  `decision-switch` (a checkbox). The Agenda's task rows are
+  `agenda-task` with `data-agenda-task`. The review's sweep is
+  `review-undated`, its rows `review-undated-task` with
+  `data-undated-task`, the date box `undated-day`; the buttons are named
+  "Date …", "Mark … as a decision", "Keep … undated for four weeks". The
+  new-task form's chip is `due-suggestion`. Fixtures hold `e2e dc`.
 - **Timestamps in Postgres tests** (2026-11-14): `Utc::now()` has
   nanoseconds on Linux and the database keeps microseconds, so an
   equality against a value read back passes on macOS and fails in CI.
