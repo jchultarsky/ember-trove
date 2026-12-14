@@ -94,6 +94,11 @@ pub enum Scope {
     /// to cancel work in bulk.
     #[serde(rename = "projects:close")]
     ProjectsClose,
+    /// List, add, remove and reorder the owner's **node** favorites in the
+    /// sidebar (#472, owner decision 2026-12-14). Never a web link
+    /// (`favorite::token_sees`), and never the node-wide pin flag.
+    #[serde(rename = "favorites:write")]
+    FavoritesWrite,
 }
 
 impl Scope {
@@ -109,6 +114,7 @@ impl Scope {
         Scope::EventsRead,
         Scope::EventsWrite,
         Scope::ProjectsClose,
+        Scope::FavoritesWrite,
     ];
 
     #[must_use]
@@ -125,6 +131,7 @@ impl Scope {
             Scope::EventsRead => "events:read",
             Scope::EventsWrite => "events:write",
             Scope::ProjectsClose => "projects:close",
+            Scope::FavoritesWrite => "favorites:write",
         }
     }
 
@@ -193,6 +200,11 @@ impl Scope {
                  re-opening the project does not bring them back. History says the token \
                  made the change."
             }
+            Scope::FavoritesWrite => {
+                "Add a node you can read to your sidebar Favorites, remove one, and put them \
+                 in order. A token sees and changes node favorites only: never your web links, \
+                 and never a node's pin on the dashboard."
+            }
         }
     }
 }
@@ -258,6 +270,12 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("GET", "/nodes/{id}/events", Scope::EventsRead),
     ("POST", "/events", Scope::EventsWrite),
     ("PUT", "/events/{id}/people/{person_id}", Scope::EventsWrite),
+    // favorites:write (#472): the owner's node favorites only, decided in
+    // the routes (`favorite::token_sees`).
+    ("GET", "/favorites", Scope::FavoritesWrite),
+    ("POST", "/favorites", Scope::FavoritesWrite),
+    ("DELETE", "/favorites/{id}", Scope::FavoritesWrite),
+    ("PATCH", "/favorites/reorder", Scope::FavoritesWrite),
 ];
 
 /// Why a token's `PUT /nodes/{id}` is refused, from the request alone, or
@@ -854,6 +872,28 @@ mod tests {
     }
 
     #[test]
+    fn favorites_write_opens_the_favorites_and_never_the_pin() {
+        let fav = [Scope::FavoritesWrite];
+        for (m, p) in [
+            ("GET", "/api/favorites"),
+            ("POST", "/api/favorites"),
+            ("DELETE", "/api/favorites/{id}"),
+            ("PATCH", "/api/favorites/reorder"),
+        ] {
+            assert!(token_may_call(&fav, m, p), "{m} {p}");
+            assert!(!token_may_call(&[Scope::NodesWrite], m, p), "{m} {p}");
+        }
+        // The node-wide pin flag stays closed to every token.
+        for s in Scope::ALL {
+            assert!(
+                !token_may_call(&[*s], "PUT", "/api/nodes/{id}/pin"),
+                "{s:?}"
+            );
+        }
+        assert_eq!(Scope::parse("favorites:write"), Some(Scope::FavoritesWrite));
+    }
+
+    #[test]
     fn nodes_read_only_reads_and_notes_write_only_adds_notes() {
         for (m, p, s) in ROUTES {
             match s {
@@ -904,6 +944,19 @@ mod tests {
                     (p.starts_with("/people/directory")
                         && (*m == "GET" || *p == "/people/directory/search"))
                         || (*m == "GET" && *p == "/nodes/{node_id}/people"),
+                    "{m} {p}"
+                ),
+                // The favorites routes and nothing else (#472); which
+                // favorites is the routes' rule (`favorite::token_sees`).
+                Scope::FavoritesWrite => assert!(
+                    p.starts_with("/favorites")
+                        && [
+                            ("GET", "/favorites"),
+                            ("POST", "/favorites"),
+                            ("DELETE", "/favorites/{id}"),
+                            ("PATCH", "/favorites/reorder"),
+                        ]
+                        .contains(&(*m, *p)),
                     "{m} {p}"
                 ),
             }

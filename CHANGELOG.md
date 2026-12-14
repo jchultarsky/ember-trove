@@ -17,6 +17,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   `common::favorite::move_favorite`, with unit tests; the one-place moves
   now use it too, unchanged in behaviour. The new glyphs are in the icon
   font subset.
+- **API tokens can manage Favorites** (#472) with a new scope,
+  `favorites:write`: list, add, remove and reorder the account's sidebar
+  favorites. It is its own scope (owner decision, 2026-12-14), not part of
+  `nodes:write`: a favorite changes no node.
+
+### Security
+
+- A token works with **node** favorites only. Its list leaves out the web
+  links, whose addresses can hold something private. It can't add one,
+  which would plant a look-alike link in the owner's sidebar. Removing one
+  reads as a missing favorite, and a reorder leaves the links where they
+  are. A node favorite still needs view rights on the node. The node-wide
+  pin stays closed to every token.
 
 ### Fixed
 

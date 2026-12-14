@@ -2483,6 +2483,18 @@ cargo check && cargo clippy -- -D warnings
   - Linked companies are not in an entry (Companies stay closed): a
     person whose line a link replaced (S10b) has `company: null`.
 
+- **`favorites:write`** (#472, owner decision 2026-12-14): the four
+  `/favorites` routes, owner only as for a session. **A token works with
+  node favorites only** (`common::favorite::token_sees`): the list drops
+  web links, `POST` with a `url` is 422 from the request alone, `DELETE`
+  of a link is `missing("favorite")` like an unknown id (checked before
+  the repo), and a reorder must name each node favorite once
+  (`token_reorder`, which writes the order into the node favorites' own
+  slots so the links keep theirs). Why: a link's address can hold a
+  secret, and a token could plant a look-alike link. The node-wide pin
+  (`PUT /nodes/{id}/pin`) is a different thing and stays closed.
+  `a_favorites_token_works_with_node_favorites_and_never_sees_a_link`.
+
 ## Usage counters (2026-12-05; `common::usage`, migration 067)
 
 - **Anonymous by construction.** `usage_daily(day, event, count)` and
