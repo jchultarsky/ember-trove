@@ -81,20 +81,39 @@ pub fn FavoritesSection(collapsed: SidebarCollapsed, on_nav: Callback<()>) -> im
     });
 
     // Move an item within its type-group (#473: one place, or to the top or
-    // bottom). The rule is `common::favorite::move_favorite`; the whole list
-    // is sent so the global position ordering stays consistent with the server.
+    // bottom). The rule is `common::favorite::move_favorite`. The screen
+    // changes at once; the whole list is sent one request at a time, the
+    // latest last, so quick clicks can't land out of order, and a failed
+    // send reads the list again so the screen never shows an unsaved order.
+    let sending = StoredValue::new(false);
+    let queued: StoredValue<Option<Vec<uuid::Uuid>>> = StoredValue::new(None);
     let on_move = Callback::new(move |(id, mv): (FavoriteId, FavoriteMove)| {
         let mut changed = false;
         favorites.update(|list| changed = move_favorite(list, id, mv));
         if !changed {
             return;
         }
-        let ids: Vec<uuid::Uuid> = favorites.get_untracked().iter().map(|f| f.id.0).collect();
+        queued.set_value(Some(
+            favorites.get_untracked().iter().map(|f| f.id.0).collect(),
+        ));
+        refocus(id, mv);
+        if sending.get_value() {
+            return;
+        }
+        sending.set_value(true);
         spawn_local(async move {
-            let req = common::favorite::ReorderFavoritesRequest { ids };
-            if let Err(e) = reorder_favorites(&req).await {
-                push_toast(ToastLevel::Error, format!("Reorder failed: {e}"));
+            while let Some(ids) = queued.try_update_value(Option::take).flatten() {
+                let req = common::favorite::ReorderFavoritesRequest { ids };
+                if let Err(e) = reorder_favorites(&req).await {
+                    push_toast(ToastLevel::Error, format!("Reorder failed: {e}"));
+                    queued.try_set_value(None);
+                    if let Ok(favs) = fetch_favorites().await {
+                        favorites.try_set(favs);
+                    }
+                    break;
+                }
             }
+            sending.try_set_value(false);
         });
     });
 
@@ -334,12 +353,15 @@ fn FavoriteRow(
 
     view! {
         <div class="group flex items-center gap-1 px-2 py-0.5 rounded-lg
-                    hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors">
+                    hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+             data-testid="favorite-row"
+             data-favorite-id=fav_id.0.to_string()>
             <span class=icon_class style="font-size: 14px">{icon}</span>
 
             <button
                 class="flex-1 text-left text-sm text-stone-700 dark:text-stone-300
                        truncate cursor-pointer py-1"
+                data-favorite-open=""
                 title=label.clone()
                 on:click=move |_| handle_click()
             >
@@ -347,14 +369,16 @@ fn FavoriteRow(
             </button>
 
             // Hover controls
-            <div class="hidden group-hover:flex items-center gap-0.5 shrink-0">
-                {move_button("Move to top", TO_TOP_ICON, is_first, on_move, fav_id, FavoriteMove::Top)}
-                {move_button("Move up", "keyboard_arrow_up", is_first, on_move, fav_id, FavoriteMove::Up)}
-                {move_button("Move down", "keyboard_arrow_down", is_last, on_move, fav_id, FavoriteMove::Down)}
-                {move_button("Move to bottom", TO_BOTTOM_ICON, is_last, on_move, fav_id, FavoriteMove::Bottom)}
+            // Shown on hover and while the keyboard is in the row.
+            <div class="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
+                {move_button("Move to top", TO_TOP_ICON, is_first, on_move, fav_id, FavoriteMove::Top, &label)}
+                {move_button("Move up", "keyboard_arrow_up", is_first, on_move, fav_id, FavoriteMove::Up, &label)}
+                {move_button("Move down", "keyboard_arrow_down", is_last, on_move, fav_id, FavoriteMove::Down, &label)}
+                {move_button("Move to bottom", TO_BOTTOM_ICON, is_last, on_move, fav_id, FavoriteMove::Bottom, &label)}
                 <button
                     class="p-0.5 text-stone-400 hover:text-red-500 cursor-pointer"
                     title="Remove from Favorites"
+                    aria-label=format!("Remove {label} from Favorites")
                     on:click=move |_| on_delete.run(fav_id)
                 >
                     <span aria-hidden="true" class="material-symbols-outlined" style="font-size: 14px">"delete"</span>
@@ -373,14 +397,17 @@ fn move_button(
     on_move: Callback<(FavoriteId, FavoriteMove)>,
     fav_id: FavoriteId,
     mv: FavoriteMove,
-) -> impl IntoView {
+    row: &str,
+) -> impl IntoView + use<> {
+    let name = format!("{label}: {row}");
     view! {
         <button
             type="button"
             class="p-0.5 text-stone-400 hover:text-stone-600 dark:hover:text-stone-300
                    cursor-pointer disabled:opacity-30 disabled:cursor-default"
             title=label
-            aria-label=label
+            aria-label=name
+            data-move=move_key(mv)
             disabled=at_end
             on:click=move |_| on_move.run((fav_id, mv))
         >
@@ -389,4 +416,37 @@ fn move_button(
             </span>
         </button>
     }
+}
+
+/// A move's name in the markup (`data-move`), for `refocus` and the tests.
+fn move_key(mv: FavoriteMove) -> &'static str {
+    match mv {
+        FavoriteMove::Top => "top",
+        FavoriteMove::Up => "up",
+        FavoriteMove::Down => "down",
+        FavoriteMove::Bottom => "bottom",
+    }
+}
+
+/// The list is drawn again after a move, which drops the keyboard. Put it
+/// back on the same control of the moved row, or on the row's title when
+/// that control is now disabled (the row reached the end of its group).
+fn refocus(id: FavoriteId, mv: FavoriteMove) {
+    let key = move_key(mv);
+    request_animation_frame(move || {
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+            return;
+        };
+        let row = format!("[data-favorite-id=\"{}\"]", id.0);
+        let focus = |sel: String| {
+            doc.query_selector(&sel)
+                .ok()
+                .flatten()
+                .and_then(|el| wasm_bindgen::JsCast::dyn_into::<web_sys::HtmlElement>(el).ok())
+                .is_some_and(|el| el.focus().is_ok())
+        };
+        if !focus(format!("{row} button[data-move=\"{key}\"]:not([disabled])")) {
+            focus(format!("{row} [data-favorite-open]"));
+        }
+    });
 }

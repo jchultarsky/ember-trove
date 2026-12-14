@@ -31,6 +31,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   are. A node favorite still needs view rights on the node. The node-wide
   pin stays closed to every token.
 
+### Fixed
+
+- The favorites' move controls show while the keyboard is in a row, not
+  only on hover, each is named for its row, and the keyboard stays on the
+  moved row (#473 follow-up).
+- Quick moves of favorites are saved one at a time, the latest last:
+  they could land out of order and leave the server with an older order
+  than the screen. A failed save reads the list again instead of showing
+  an order that was not saved.
+
 ## [3.73.0] - 2026-12-14
 
 ### Added
