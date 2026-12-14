@@ -146,7 +146,10 @@ CI job is too slow a feedback loop for selector work.
   task row is `[data-task-id="<uuid>"]` in every list; its state badge is
   `task-state`, its completion day `task-completed`. The pickers in the
   task editor are `priority-picker` and `state-picker`, radio groups:
-  `getByRole('radio', { name: 'Waiting' })`.
+  `getByRole('radio', { name: 'Waiting' })`. Tasks of a parked or closed
+  project are in `set-aside-section`, a fold closed on every load:
+  press `set-aside-toggle` (`aria-expanded`) after each `goto`/`reload`
+  before looking for a row there (#478).
 - **A clipped control doesn't scroll the page** (2026-11-13): the state
   picker's last label was cut off inside its own `overflow-hidden` box at
   375px, and the phone-width gate (page scroll width) stayed green. To
@@ -617,6 +620,13 @@ CI job is too slow a feedback loop for selector work.
 - Bump the `@playwright/test` version and the Docker image tag in
   `scripts/e2e.sh` **together**.
 
+- **Favorites** (#473, favorites.spec.ts): a row is `favorite-row`
+  (`data-favorite-id`), its title button `[data-favorite-open]`, its
+  controls named "Move to top: <label>", "Move up: …", "Move down: …",
+  "Move to bottom: …" (`data-move`). They show only on hover or focus:
+  `hover()` the row first. The groups are closed by default: open "Web
+  Links" (`aria-expanded`). Other specs' favorites share the list, so
+  read only this spec's (`e2e fv `) and wipe them before and after.
 - **Waiting on** (#455, waiting.spec.ts): a row's line is
   `task-waiting`; the editor's section `task-waiting-section`, its
   chooser `getByRole('combobox', { name: 'Waiting on' })` (use

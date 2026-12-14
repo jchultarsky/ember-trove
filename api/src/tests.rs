@@ -14978,13 +14978,14 @@ fn private_event(owner: &str, on: Date) -> common::event::Event {
     }
 }
 
-/// The bell's list with this week's review item taken out (#460): it is on
-/// the list from Friday on, so a test of the other items is the same on
-/// every day of the week.
-fn without_review(body: &str) -> common::notification::NotificationList {
+/// The bell's list with only its events: the stub People repo has a
+/// birthday on a fixed day of the year (`STUB_BORN`), and the weekly review
+/// (#460) is on it from Friday on. A test of the events is then the same
+/// on every day (it failed on 10 December, the stub's birthday).
+fn events_only(body: &str) -> common::notification::NotificationList {
     let mut list: common::notification::NotificationList = serde_json::from_str(body).unwrap();
     list.items
-        .retain(|n| n.kind != common::notification::Kind::WeeklyReview);
+        .retain(|n| n.kind == common::notification::Kind::Event);
     list.unread = u32::try_from(list.items.iter().filter(|n| !n.read).count()).unwrap();
     list
 }
@@ -15023,7 +15024,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
     let (status, body) =
         vault_call(&app, "GET", &format!("/notifications?today={today}"), "").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let list = without_review(&body);
+    let list = events_only(&body);
     let keys: Vec<&str> = list.items.iter().map(|n| n.key.as_str()).collect();
     assert_eq!(keys, vec![key.as_str()]);
     assert_eq!(list.unread, 1);
@@ -15033,7 +15034,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
     let read = serde_json::json!({ "today": today, "keys": [key, "event:made-up:2026-12-07"] });
     let (status, body) = vault_call(&app, "POST", "/notifications/read", &read.to_string()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let list = without_review(&body);
+    let list = events_only(&body);
     assert!(list.items[0].read);
     assert_eq!(list.unread, 0);
     assert_eq!(marks.keys_of("test-sub"), vec![key.clone()]);
@@ -15048,7 +15049,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
         vault_call(&app, "POST", "/notifications/dismiss", &dismiss.to_string()).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, body) = vault_call(&app, "GET", &format!("/notifications?today={today}"), "").await;
-    let list = without_review(&body);
+    let list = events_only(&body);
     assert!(list.items.is_empty());
     assert_eq!(list.unread, 0);
 
@@ -15067,7 +15068,7 @@ async fn the_bell_lists_the_callers_own_day_and_marks_only_what_it_lists() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let list = without_review(&body);
+    let list = events_only(&body);
     assert!(list.items.is_empty(), "{body}");
     assert!(
         events
@@ -15313,6 +15314,228 @@ async fn a_people_read_token_reads_a_nodes_members_by_name_and_role_only() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.contains("token's scopes"), "{body}");
+}
+
+// ── Favorites with a token (#472) ────────────────────────────────────────────
+
+/// An account's favorites, held in memory: two node favorites around a web
+/// link. Records what is deleted and the order saved.
+#[derive(Default)]
+struct HeldFavorites {
+    list: std::sync::Mutex<Vec<Favorite>>,
+    deleted: std::sync::Mutex<Vec<FavoriteId>>,
+    saved: std::sync::Mutex<Vec<Vec<FavoriteId>>>,
+}
+
+const FAV_NODE_A: u128 = 0xFA01;
+const FAV_LINK: u128 = 0xFA02;
+const FAV_NODE_B: u128 = 0xFA03;
+
+impl HeldFavorites {
+    fn of(owner: &str) -> Self {
+        let fav = |n: u128, web: bool| Favorite {
+            id: FavoriteId(Uuid::from_u128(n)),
+            owner_id: owner.to_string(),
+            node_id: (!web).then(|| NodeId(Uuid::from_u128(n + 0x1000))),
+            url: web.then(|| "https://bank.example/?session=SECRETVALUE".to_string()),
+            label: format!("fav {n:x}"),
+            position: 0,
+            created_at: Timestamp::now(),
+        };
+        let held = Self::default();
+        *held.list.lock().unwrap() = vec![
+            fav(FAV_NODE_A, false),
+            fav(FAV_LINK, true),
+            fav(FAV_NODE_B, false),
+        ];
+        held
+    }
+}
+
+#[async_trait]
+impl FavoriteRepo for HeldFavorites {
+    async fn list_all(&self) -> Result<Vec<Favorite>, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn list(&self, owner: &str) -> Result<Vec<Favorite>, EmberTroveError> {
+        let list = self.list.lock().unwrap().clone();
+        Ok(list.into_iter().filter(|f| f.owner_id == owner).collect())
+    }
+    async fn create(
+        &self,
+        owner: &str,
+        req: CreateFavoriteRequest,
+    ) -> Result<Favorite, EmberTroveError> {
+        assert!(req.url.is_none(), "a link reached the repo");
+        StubFavoriteRepo.create(owner, req).await
+    }
+    async fn delete(&self, id: FavoriteId, _: &str) -> Result<(), EmberTroveError> {
+        self.deleted.lock().unwrap().push(id);
+        Ok(())
+    }
+    async fn reorder(
+        &self,
+        owner: &str,
+        ids: &[FavoriteId],
+    ) -> Result<Vec<Favorite>, EmberTroveError> {
+        self.saved.lock().unwrap().push(ids.to_vec());
+        let list = self.list.lock().unwrap().clone();
+        Ok(ids
+            .iter()
+            .filter_map(|id| list.iter().find(|f| f.id == *id && f.owner_id == owner))
+            .cloned()
+            .collect())
+    }
+}
+
+fn favorites_token_state(scopes: &[common::api_token::Scope]) -> (AppState, Arc<HeldFavorites>) {
+    let repo = StubTokenRepo::default();
+    repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+    let held = Arc::new(HeldFavorites::of("test-sub"));
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo);
+    state.favorites = held.clone();
+    (state, held)
+}
+
+#[tokio::test]
+async fn a_favorites_token_works_with_node_favorites_and_never_sees_a_link() {
+    use common::api_token::Scope;
+    let (state, held) = favorites_token_state(&[Scope::FavoritesWrite]);
+    let (a, link, b) = (
+        Uuid::from_u128(FAV_NODE_A),
+        Uuid::from_u128(FAV_LINK),
+        Uuid::from_u128(FAV_NODE_B),
+    );
+
+    // The list: node favorites only, and nothing of the link.
+    let (status, body) = token_call_on(state.clone(), "GET", "/favorites", TOKEN_A).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let listed: Vec<Favorite> = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        listed.iter().map(|f| f.id.0).collect::<Vec<_>>(),
+        vec![a, b]
+    );
+    assert!(
+        !body.contains("SECRETVALUE") && !body.contains(&link.to_string()),
+        "{body}"
+    );
+
+    // Add a node it can read.
+    let project = Uuid::from_u128(AZ_MY_PROJECT);
+    let (status, body) = token_call_with(
+        state.clone(),
+        "POST",
+        "/favorites",
+        TOKEN_A,
+        &format!(r#"{{"node_id":"{project}","label":"Mine"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // A node it can't read is refused as for a session.
+    let foreign = Uuid::from_u128(AZ_FOREIGN_NODE);
+    let (status, _) = token_call_with(
+        state.clone(),
+        "POST",
+        "/favorites",
+        TOKEN_A,
+        &format!(r#"{{"node_id":"{foreign}","label":"Theirs"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // A web link is refused from the request alone (the stub panics on one).
+    let (status, body) = token_call_with(
+        state.clone(),
+        "POST",
+        "/favorites",
+        TOKEN_A,
+        r#"{"url":"https://example.com/","label":"Sign in"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // Removing a link reads exactly like removing nothing.
+    let (gone_link, link_body) = token_call_on(
+        state.clone(),
+        "DELETE",
+        &format!("/favorites/{link}"),
+        TOKEN_A,
+    )
+    .await;
+    let nobody = Uuid::from_u128(0xDEAD);
+    let (gone_none, none_body) = token_call_on(
+        state.clone(),
+        "DELETE",
+        &format!("/favorites/{nobody}"),
+        TOKEN_A,
+    )
+    .await;
+    assert_eq!(gone_link, StatusCode::NOT_FOUND);
+    assert_eq!((gone_link, link_body), (gone_none, none_body));
+    assert!(held.deleted.lock().unwrap().is_empty());
+
+    // A node favorite goes.
+    let (status, _) =
+        token_call_on(state.clone(), "DELETE", &format!("/favorites/{b}"), TOKEN_A).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(*held.deleted.lock().unwrap(), vec![FavoriteId(b)]);
+
+    // An order names its node favorites; the link keeps its slot.
+    let (status, body) = token_call_with(
+        state.clone(),
+        "PATCH",
+        "/favorites/reorder",
+        TOKEN_A,
+        &format!(r#"{{"ids":["{b}","{a}"]}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("SECRETVALUE"), "{body}");
+    assert_eq!(
+        *held.saved.lock().unwrap(),
+        vec![vec![FavoriteId(b), FavoriteId(link), FavoriteId(a)]]
+    );
+
+    // An order that names the link, or leaves a node favorite out, is refused.
+    for ids in [format!(r#"["{a}","{link}"]"#), format!(r#"["{a}"]"#)] {
+        let (status, body) = token_call_with(
+            state.clone(),
+            "PATCH",
+            "/favorites/reorder",
+            TOKEN_A,
+            &format!(r#"{{"ids":{ids}}}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{ids}: {body}");
+    }
+    assert_eq!(held.saved.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn favorites_need_their_own_scope_and_the_pin_stays_closed() {
+    use common::api_token::Scope;
+    let (state, held) = favorites_token_state(&[Scope::NodesWrite, Scope::NodesRead]);
+    let (status, body) = token_call_on(state.clone(), "GET", "/favorites", TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let a = Uuid::from_u128(FAV_NODE_A);
+    let (status, _) =
+        token_call_on(state.clone(), "DELETE", &format!("/favorites/{a}"), TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(held.deleted.lock().unwrap().is_empty());
+
+    let (state, _) = favorites_token_state(&[Scope::FavoritesWrite]);
+    let project = Uuid::from_u128(AZ_MY_PROJECT);
+    let (status, body) = token_call_with(
+        state,
+        "PUT",
+        &format!("/nodes/{project}/pin"),
+        TOKEN_A,
+        r#"{"pinned":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
 
 // ── The debrief (#457) ───────────────────────────────────────────────────────

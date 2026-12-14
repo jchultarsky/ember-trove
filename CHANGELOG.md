@@ -6,6 +6,56 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.74.0] - 2026-12-14
+
+### Added
+
+- **Favorites: Move to top and Move to bottom** (#473). Each row in the
+  sidebar's Favorites has two more controls beside the one-place arrows,
+  so a new favorite reaches the top of a long list in one click. A move
+  stays inside its group (Web Links or Nodes), the other group keeps its
+  places, and the order is saved through the existing
+  `PATCH /favorites/reorder`, so it persists as before. The rule is
+  `common::favorite::move_favorite`, with unit tests; the one-place moves
+  now use it too, unchanged in behaviour. The new glyphs are in the icon
+  font subset.
+- **API tokens can manage Favorites** (#472) with a new scope,
+  `favorites:write`: list, add, remove and reorder the account's sidebar
+  favorites. It is its own scope (owner decision, 2026-12-14), not part of
+  `nodes:write`: a favorite changes no node.
+
+### Changed
+
+- **A parked project's tasks wait in a closed fold on My Day** (#478).
+  Under the Backlog, one line ("3 tasks on parked projects") opens them;
+  they are no longer mixed into the Backlog. The fold is closed on every
+  load, like the dashboard's Parked group. The tasks are unchanged, stay
+  on the project's page and in search, and are back in the Backlog as
+  soon as the project is active again. The same goes for an open task
+  left on a closed project.
+
+### Fixed
+
+- The Agenda on My Day no longer lists tasks due soon on a parked or
+  closed project (#478). Today, Overdue, Decisions and the weekly
+  review's undated sweep already left them out.
+- The favorites' move controls show while the keyboard is in a row, not
+  only on hover, each is named for its row, and the keyboard stays on the
+  moved row (#473 follow-up).
+- Quick moves of favorites are saved one at a time, the latest last:
+  they could land out of order and leave the server with an older order
+  than the screen. A failed save reads the list again instead of showing
+  an order that was not saved.
+
+### Security
+
+- A token works with **node** favorites only. Its list leaves out the web
+  links, whose addresses can hold something private. It can't add one,
+  which would plant a look-alike link in the owner's sidebar. Removing one
+  reads as a missing favorite, and a reorder leaves the links where they
+  are. A node favorite still needs view rights on the node. The node-wide
+  pin stays closed to every token.
+
 ## [3.73.0] - 2026-12-14
 
 ### Added
