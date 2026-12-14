@@ -6,12 +6,30 @@ use axum::{
 };
 use common::{
     auth::AuthClaims,
-    favorite::{CreateFavoriteRequest, Favorite, ReorderFavoritesRequest},
+    favorite::{
+        CreateFavoriteRequest, Favorite, ReorderFavoritesRequest, token_reorder, token_sees,
+    },
     id::{FavoriteId, NodeId},
 };
 use uuid::Uuid;
 
-use crate::{auth::permissions::require_viewer, error::ApiError, state::AppState};
+use crate::{
+    auth::{
+        api_token::TokenCaller,
+        permissions::{missing, require_viewer},
+    },
+    error::ApiError,
+    state::AppState,
+};
+
+/// A token's call, if it is one (#472): it works with node favorites only.
+type Token = Option<Extension<TokenCaller>>;
+
+/// What a token is told when it names a favorite it may not see (a web
+/// link): the same answer as one that doesn't exist.
+fn not_found() -> ApiError {
+    missing("favorite")
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -23,11 +41,17 @@ pub fn router() -> Router<AppState> {
 // ── Handlers ──────────────────────────────────────────────────────────────────
 
 /// GET /favorites — list the caller's favorites ordered by position.
+///
+/// A token is answered the node favorites only (`favorite::token_sees`).
 async fn list_favorites(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    token: Token,
 ) -> Result<Json<Vec<Favorite>>, ApiError> {
-    let favs = state.favorites.list(&claims.sub).await?;
+    let mut favs = state.favorites.list(&claims.sub).await?;
+    if token.is_some() {
+        favs.retain(token_sees);
+    }
     Ok(Json(favs))
 }
 
@@ -36,11 +60,17 @@ async fn list_favorites(
 /// A node favorite needs view rights on the node (§14, #228): its list
 /// shows the node's live title. A missing node is a 403 like a hidden one,
 /// so the answer never says whether an id exists.
+///
+/// A token adds a node favorite only, refused from the request alone.
 async fn create_favorite(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    token: Token,
     Json(req): Json<CreateFavoriteRequest>,
 ) -> Result<(StatusCode, Json<Favorite>), ApiError> {
+    if token.is_some() && (req.url.is_some() || req.node_id.is_none()) {
+        return Err(ApiError::Validation(TOKEN_NODES_ONLY.to_string()));
+    }
     if let Some(node_id) = req.node_id {
         require_viewer(state.permissions.as_ref(), &claims, NodeId(node_id)).await?;
     }
@@ -58,22 +88,52 @@ async fn create_favorite(
 }
 
 /// DELETE /favorites/:id — remove a favorite.
+///
+/// A token removes a node favorite only; a web link reads to it as missing.
 async fn delete_favorite(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    token: Token,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
+    if token.is_some() {
+        let favs = state.favorites.list(&claims.sub).await?;
+        if !favs.iter().any(|f| f.id.0 == id && token_sees(f)) {
+            return Err(not_found());
+        }
+    }
     state.favorites.delete(FavoriteId(id), &claims.sub).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// PATCH /favorites/reorder — reorder by sending the full ordered ID list.
+///
+/// A token sends the order of the node favorites it sees, each once; the
+/// web links keep their slots (`favorite::token_reorder`).
 async fn reorder_favorites(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    token: Token,
     Json(req): Json<ReorderFavoritesRequest>,
 ) -> Result<Json<Vec<Favorite>>, ApiError> {
-    let ids: Vec<FavoriteId> = req.ids.into_iter().map(FavoriteId).collect();
-    let favs = state.favorites.reorder(&claims.sub, &ids).await?;
+    let ids = if token.is_some() {
+        let favs = state.favorites.list(&claims.sub).await?;
+        token_reorder(&favs, &req.ids)
+            .ok_or_else(|| ApiError::Validation(TOKEN_ORDER.to_string()))?
+    } else {
+        req.ids
+    };
+    let ids: Vec<FavoriteId> = ids.into_iter().map(FavoriteId).collect();
+    let mut favs = state.favorites.reorder(&claims.sub, &ids).await?;
+    if token.is_some() {
+        favs.retain(token_sees);
+    }
     Ok(Json(favs))
 }
+
+/// A token's favorite is a node (#472).
+const TOKEN_NODES_ONLY: &str = "a token may add a node favorite only (node_id, no url)";
+
+/// A token's order names each of its node favorites once.
+const TOKEN_ORDER: &str =
+    "ids: a token's order must name each node favorite (GET /favorites) exactly once";
