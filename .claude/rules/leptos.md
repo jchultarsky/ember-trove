@@ -1205,6 +1205,9 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   `ScopeChoices`, which ticks through `common::api_token::ticked`
   (`nodes:write` brings `projects:close`, which can be unticked; owner
   decision, #481). A renewal sends `scopes` only when they changed.
+  An active token's row says what it can't do (`token-cannot`, #485):
+  `common::api_token::cant_words`; a new scope adds its
+  `Scope::missing_words`.
 - **Usage counters** (`ui/src/usage.rs`, `common::usage`): `Layout`
   counts the page on every path change and sends the counts once a
   minute (`SEND_EVERY_MS`) and on `visibilitychange` (hidden) and
