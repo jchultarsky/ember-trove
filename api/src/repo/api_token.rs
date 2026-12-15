@@ -68,12 +68,16 @@ pub trait ApiTokenRepo: Send + Sync {
     /// Renew a token (#412): in one transaction, revoke `old` (active or
     /// expired, the caller's own) and store `new_id` with its name, note
     /// and scopes, a new secret's `prefix` and `hash`, living `days`.
+    /// `scopes`, when given, replace the old token's (#481): the only way
+    /// a token's scopes change, always with a new secret.
+    #[allow(clippy::too_many_arguments)]
     async fn renew(
         &self,
         owner: &str,
         old: Uuid,
         new_id: Uuid,
         days: u16,
+        scopes: Option<&[Scope]>,
         prefix: &str,
         hash: &[u8; 32],
     ) -> Result<Renewed, EmberTroveError>;
@@ -235,9 +239,11 @@ impl ApiTokenRepo for PgApiTokenRepo {
         old: Uuid,
         new_id: Uuid,
         days: u16,
+        scopes: Option<&[Scope]>,
         prefix: &str,
         hash: &[u8; 32],
     ) -> Result<Renewed, EmberTroveError> {
+        let scopes: Option<Vec<&str>> = scopes.map(|s| s.iter().map(Scope::as_str).collect());
         let mut tx = self.pool.begin().await.map_err(db("begin renew"))?;
         // The old row, by id **and owner**, held so two renewals of one
         // token can't both make a new one.
@@ -264,7 +270,7 @@ impl ApiTokenRepo for PgApiTokenRepo {
         // limit still goes through; the bound is checked as for a create.
         let row = sqlx::query_as::<_, Row>(&format!(
             "INSERT INTO api_tokens (id, owner_id, name, note, prefix, token_hash, scopes, created_at, expires_at)
-             SELECT $1, owner_id, name, note, $2, $3, scopes, now(), now() + make_interval(days => $4)
+             SELECT $1, owner_id, name, note, $2, $3, COALESCE($8::text[], scopes), now(), now() + make_interval(days => $4)
              FROM api_tokens
              WHERE id = $5 AND owner_id = $6
                AND (SELECT count(*) FROM api_tokens WHERE owner_id = $6 AND {ACTIVE}) < $7
@@ -277,6 +283,7 @@ impl ApiTokenRepo for PgApiTokenRepo {
         .bind(old)
         .bind(owner)
         .bind(MAX_ACTIVE)
+        .bind(scopes)
         .fetch_optional(&mut *tx)
         .await
         .map_err(db("renew insert"))?;

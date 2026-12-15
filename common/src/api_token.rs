@@ -565,10 +565,18 @@ impl TokenSelf {
     }
 }
 
-/// `POST /tokens/{id}/renew`: how long the new secret lives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+/// `POST /tokens/{id}/renew`: how long the new secret lives, and the
+/// scopes it holds (#481). With no `scopes` the new token keeps the old
+/// one's, as before.
+///
+/// Scopes change only by a renewal, never on a token in place: a renewal
+/// makes a new secret and stops the old one, so a secret that may have
+/// leaked never gains a power it did not have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct RenewToken {
     pub days: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<Scope>>,
 }
 
 /// Whether a token in this state may be renewed: an active or expired
@@ -598,6 +606,40 @@ pub fn renew_days(req: &RenewToken) -> Result<u16, TokenError> {
     } else {
         Err(TokenError::Days)
     }
+}
+
+/// Check a renewal's scopes (#481): none keeps the old token's; a list is
+/// checked as a create's (sorted, each once, at least one).
+pub fn renew_scopes(req: &RenewToken) -> Result<Option<Vec<Scope>>, TokenError> {
+    let Some(asked) = &req.scopes else {
+        return Ok(None);
+    };
+    let mut scopes = asked.clone();
+    scopes.sort();
+    scopes.dedup();
+    if scopes.is_empty() {
+        return Err(TokenError::NoScope);
+    }
+    Ok(Some(scopes))
+}
+
+/// The form's scopes after `scope` is ticked (`on`) or unticked (#481):
+/// ticking `nodes:write` also ticks `projects:close`, which can then be
+/// unticked on its own (owner decision, 2026-12-15). Unticking
+/// `nodes:write` unticks `projects:close` too: it opens no route alone.
+#[must_use]
+pub fn ticked(current: &[Scope], scope: Scope, on: bool) -> Vec<Scope> {
+    let mut next: Vec<Scope> = current.iter().copied().filter(|s| *s != scope).collect();
+    if on {
+        next.push(scope);
+        if scope == Scope::NodesWrite && !next.contains(&Scope::ProjectsClose) {
+            next.push(Scope::ProjectsClose);
+        }
+    } else if scope == Scope::NodesWrite {
+        next.retain(|s| *s != Scope::ProjectsClose);
+    }
+    next.sort();
+    next
 }
 
 /// A create request, checked and trimmed.
@@ -747,6 +789,59 @@ mod tests {
     }
 
     #[test]
+    fn a_renewal_keeps_or_replaces_the_scopes_and_never_holds_none() {
+        let keep = RenewToken {
+            days: 7,
+            scopes: None,
+        };
+        assert_eq!(renew_scopes(&keep), Ok(None));
+        let asked = RenewToken {
+            days: 7,
+            scopes: Some(vec![
+                Scope::ProjectsClose,
+                Scope::NodesWrite,
+                Scope::NodesWrite,
+            ]),
+        };
+        let mut both = vec![Scope::NodesWrite, Scope::ProjectsClose];
+        both.sort();
+        assert_eq!(renew_scopes(&asked), Ok(Some(both)));
+        let none = RenewToken {
+            days: 7,
+            scopes: Some(vec![]),
+        };
+        assert_eq!(renew_scopes(&none), Err(TokenError::NoScope));
+        // An older page's body, with no scopes, still reads.
+        let old: RenewToken = serde_json::from_str(r#"{"days":30}"#).unwrap();
+        assert_eq!(old.scopes, None);
+    }
+
+    #[test]
+    fn ticking_nodes_write_also_ticks_projects_close_which_can_be_unticked() {
+        let on = ticked(&[Scope::NodesRead], Scope::NodesWrite, true);
+        assert!(on.contains(&Scope::NodesWrite) && on.contains(&Scope::ProjectsClose));
+        assert!(on.contains(&Scope::NodesRead));
+        let parked_only = ticked(&on, Scope::ProjectsClose, false);
+        assert!(parked_only.contains(&Scope::NodesWrite));
+        assert!(!parked_only.contains(&Scope::ProjectsClose));
+        // Ticking something else never adds it back.
+        let more = ticked(&parked_only, Scope::NotesWrite, true);
+        assert!(!more.contains(&Scope::ProjectsClose));
+        // Unticking nodes:write takes projects:close with it.
+        let off = ticked(&on, Scope::NodesWrite, false);
+        assert_eq!(off, vec![Scope::NodesRead]);
+        // Other scopes are ticked and unticked alone.
+        assert_eq!(
+            ticked(&[], Scope::NotesWrite, true),
+            vec![Scope::NotesWrite]
+        );
+        assert_eq!(
+            ticked(&[Scope::NotesWrite], Scope::NotesWrite, false),
+            vec![]
+        );
+    }
+
+    #[test]
     fn a_renewal_keeps_the_lifetime_offered_and_refuses_a_revoked_token() {
         let t0 = Timestamp::now();
         for d in EXPIRY_DAYS {
@@ -758,8 +853,20 @@ mod tests {
         assert!(renewable(TokenStatus::Active));
         assert!(renewable(TokenStatus::Expired));
         assert!(!renewable(TokenStatus::Revoked));
-        assert_eq!(renew_days(&RenewToken { days: 7 }), Ok(7));
-        assert_eq!(renew_days(&RenewToken { days: 365 }), Err(TokenError::Days));
+        assert_eq!(
+            renew_days(&RenewToken {
+                days: 7,
+                scopes: None
+            }),
+            Ok(7)
+        );
+        assert_eq!(
+            renew_days(&RenewToken {
+                days: 365,
+                scopes: None
+            }),
+            Err(TokenError::Days)
+        );
     }
 
     #[test]

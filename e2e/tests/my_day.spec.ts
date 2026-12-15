@@ -67,7 +67,10 @@ test('long task titles wrap on phone widths, truncate on desktop', async ({
   try {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/tasks/my-day');
-    const titleEl = page.getByText(`e2e wrap ${stamp}`, { exact: false });
+    // Scoped to Today's list: the Agenda lists a focus task too (#482).
+    const titleEl = page
+      .getByTestId('zone-today')
+      .getByText(`e2e wrap ${stamp}`, { exact: false });
     await expect(titleEl).toBeVisible();
     const mobile = await titleEl.boundingBox();
     expect(mobile!.height).toBeGreaterThan(SINGLE_LINE_MAX_PX);

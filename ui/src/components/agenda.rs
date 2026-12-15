@@ -19,8 +19,12 @@
 //!   leaves the events on screen. A task row goes to the task's row on My
 //!   Day (`focus_task_here`), and to its Project otherwise. It carries
 //!   `data-agenda-task`, never `data-task-id`: that is how a row is found.
+//! - **Every task in My Day's focus list is on Today** (#482), whatever
+//!   its due date (`common::agenda::in_focus`); a carried one shows the
+//!   day it was carried from (`carried_from`, `agenda-carried`), as text
+//!   only: keeping or removing it is the row's own control below.
 
-use common::agenda::{agenda, offers_prep, window};
+use common::agenda::{agenda, carried_from, in_focus, offers_prep, window};
 use common::event::ListedEvent;
 use common::task::MyDayTask;
 use common::when::Strf;
@@ -74,7 +78,7 @@ pub fn AgendaStrip(
                                     </h3>
                                     <ul class="space-y-1 min-w-0">
                                         {d.events.into_iter().map(agenda_row).collect_view()}
-                                        {d.tasks.into_iter().map(agenda_task_row).collect_view()}
+                                        {d.tasks.into_iter().map(|t| agenda_task_row(t, today)).collect_view()}
                                     </ul>
                                 </div>
                             }).collect_view()}
@@ -133,10 +137,13 @@ fn agenda_row(e: ListedEvent) -> impl IntoView {
     }
 }
 
-/// A task due that day (#467): its title, a link that goes to its row on
-/// My Day when it is there, and its Project.
-fn agenda_task_row(t: MyDayTask) -> impl IntoView {
+/// A task due that day (#467), or in My Day's focus list (#482): its
+/// title, a link that goes to its row on My Day when it is there, its
+/// Project, and the day a carried one was carried from.
+fn agenda_task_row(t: MyDayTask, today: common::when::Date) -> impl IntoView {
     let id = t.task.id;
+    let focus = in_focus(&t, today);
+    let carried = carried_from(&t, today).map(|d| d.strf("%b %-d").to_string());
     let title = crate::markdown::markdown_inline_plain_text(&t.task.title);
     let href = crate::components::task_common::task_href(id.0, t.task.node_id.0);
     view! {
@@ -158,7 +165,14 @@ fn agenda_task_row(t: MyDayTask) -> impl IntoView {
                     }
                 }
             >{title}</a>
-            <span class="sr-only">" (task due)"</span>
+            <span class="sr-only">{if focus { " (task in My Day)" } else { " (task due)" }}</span>
+            {carried.map(|label| view! {
+                <span class="ml-1.5 inline-flex items-center px-1.5 rounded-full text-xs
+                    bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400"
+                    data-testid="agenda-carried">
+                    "carried " {label}
+                </span>
+            })}
             {t.node_title.map(|p| view! {
                 <span class="text-xs text-stone-500 dark:text-stone-400">" · "{p}</span>
             })}
