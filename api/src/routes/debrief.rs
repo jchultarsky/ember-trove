@@ -10,8 +10,11 @@
 //!   tasks are the caller's; a party is the caller's own, matched by id and
 //!   caller in its insert (another account's is a 404 and rolls the whole
 //!   debrief back); the Brief carries its version (412).
-//! - Not open to API tokens (`common::api_token::ROUTES` doesn't list it):
-//!   a debrief is the owner's own act.
+//! - An API token with `events:write` may write one (#487, owner decision
+//!   2026-12-15), within `common::api_token::debrief_refusal`: its call is
+//!   named, no Brief, and tasks only with `tasks:write`. That check reads
+//!   the scopes and the request alone, before any lookup. Its note is
+//!   marked as a token's.
 //! - The text is user content: never logged. A refusal names a field and
 //!   a limit, never a value.
 
@@ -22,6 +25,7 @@ use axum::{
     routing::post,
 };
 use common::{
+    api_token::{DebriefRefusal, debrief_refusal},
     auth::AuthClaims,
     debrief::{Call, DebriefRequest, DebriefSaved, plan},
     id::NodeId,
@@ -31,7 +35,10 @@ use common::{
 use uuid::Uuid;
 
 use crate::{
-    auth::permissions::{missing, require_editor},
+    auth::{
+        api_token::TokenCaller,
+        permissions::{missing, require_editor},
+    },
     error::ApiError,
     repo::activity::ActivityActor,
     routes::{capability::require_capability, events::reach},
@@ -49,11 +56,21 @@ pub fn node_router() -> Router<AppState> {
 async fn debrief(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<TokenCaller>>,
     Path(node_id): Path<Uuid>,
     Json(req): Json<DebriefRequest>,
 ) -> Result<(StatusCode, Json<DebriefSaved>), ApiError> {
     let node = NodeId(node_id);
     // 1. The request alone: nothing about the node is looked at yet.
+    if let Some(Extension(token)) = &caller {
+        match debrief_refusal(&token.scopes, &req) {
+            Some(r @ DebriefRefusal::Tasks) => {
+                return Err(ApiError::Forbidden(r.says().to_string()));
+            }
+            Some(r) => return Err(ApiError::Validation(r.says().to_string())),
+            None => {}
+        }
+    }
     plan(&req, None).map_err(|e| ApiError::Validation(e.to_string()))?;
     // 2. Rights, then 3. the kind.
     require_editor(state.permissions.as_ref(), &claims, node).await?;
@@ -80,7 +97,12 @@ async fn debrief(
     let planned = plan(&req, call).map_err(|e| ApiError::Validation(e.to_string()))?;
     let made = state
         .debriefs
-        .record(node, &ActivityActor::from_claims(&claims), planned)
+        .record(
+            node,
+            &ActivityActor::from_claims(&claims),
+            planned,
+            caller.map(|Extension(t)| t.via()).as_ref(),
+        )
         .await?;
     // A task made here is told as any task made: to its author's hooks,
     // while they can see the Project.

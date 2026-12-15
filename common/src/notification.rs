@@ -181,11 +181,14 @@ fn item(
     }
 }
 
-/// A task due `today` and still to do. `None` for anything else.
+/// A task due `today` and still to do. `None` for anything else, and for
+/// one whose project is parked or closed (`MyDayTask::set_aside`, #485):
+/// what the owner parks stays out of their day. A Waiting task of an
+/// active project is told.
 #[must_use]
 pub fn task_due(task: &MyDayTask, today: Date) -> Option<Notification> {
     let t = &task.task;
-    if t.status.is_terminal() || t.due_date != Some(today) {
+    if t.status.is_terminal() || t.due_date != Some(today) || task.set_aside() {
         return None;
     }
     let detail = match &task.node_title {
@@ -439,6 +442,26 @@ mod tests {
         assert!(task_due(&task(TaskStatus::Cancelled, Some(today)), today).is_none());
         assert!(task_due(&task(TaskStatus::Open, Some(day(6))), today).is_none());
         assert!(task_due(&task(TaskStatus::Open, None), today).is_none());
+    }
+
+    /// #485: what is parked stays out of the day, the bell included.
+    #[test]
+    fn a_task_of_a_project_that_is_not_active_is_not_told() {
+        use crate::project_state::ProjectState;
+        let today = day(7);
+        for status in [TaskStatus::Open, TaskStatus::Waiting] {
+            let mut t = task(status, Some(today));
+            t.project_state = Some(ProjectState::Active);
+            assert!(task_due(&t, today).is_some());
+            for state in [
+                ProjectState::Parked,
+                ProjectState::Complete,
+                ProjectState::Cancelled,
+            ] {
+                t.project_state = Some(state);
+                assert!(task_due(&t, today).is_none(), "{state:?}");
+            }
+        }
     }
 
     fn listed(node: Option<NodeId>, on: Date, at: Option<TimeOfDay>) -> ListedEvent {

@@ -750,6 +750,8 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   tasks failed. Nothing on the page writes: a row is a link to where the
   thing changes (`/nodes/{id}?task=`). Don't add a route that answers the
   whole page, and don't group, sort or threshold in the view.
+  A task of a parked or closed Project (`MyDayTask::set_aside`) is in no
+  section (#485); its Project's events and milestones are.
   - **Calls not debriefed** (slice 2) is a read of its own (`/events`
     over `review::calls_window`), decided by `calls_to_debrief`. Its two
     controls are the only writes on the page: the shared
@@ -1203,6 +1205,9 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   `ScopeChoices`, which ticks through `common::api_token::ticked`
   (`nodes:write` brings `projects:close`, which can be unticked; owner
   decision, #481). A renewal sends `scopes` only when they changed.
+  An active token's row says what it can't do (`token-cannot`, #485):
+  `common::api_token::cant_words`; a new scope adds its
+  `Scope::missing_words`.
 - **Usage counters** (`ui/src/usage.rs`, `common::usage`): `Layout`
   counts the page on every path change and sends the counts once a
   minute (`SEND_EVERY_MS`) and on `visibilitychange` (hidden) and

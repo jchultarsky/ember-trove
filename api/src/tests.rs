@@ -15618,6 +15618,8 @@ async fn favorites_need_their_own_scope_and_the_pin_stays_closed() {
 #[derive(Default)]
 struct StubDebriefRepo {
     calls: std::sync::Mutex<Vec<(NodeId, String, common::debrief::Plan)>>,
+    /// The token's name each debrief was sent with.
+    via: std::sync::Mutex<Vec<Option<String>>>,
 }
 
 #[async_trait]
@@ -15627,7 +15629,9 @@ impl crate::repo::debrief::DebriefRepo for StubDebriefRepo {
         node: NodeId,
         actor: &crate::repo::activity::ActivityActor,
         plan: common::debrief::Plan,
+        via: Option<&common::note::ViaToken>,
     ) -> Result<crate::repo::debrief::Recorded, EmberTroveError> {
+        self.via.lock().unwrap().push(via.map(|v| v.name.clone()));
         self.calls
             .lock()
             .unwrap()
@@ -15831,4 +15835,215 @@ async fn token_calls_are_counted_by_route_and_outcome_with_no_token_or_path() {
     // Nothing new: nothing written.
     state.flush_api_usage().await;
     assert_eq!(usage.recorded.lock().unwrap().len(), 1);
+}
+
+/// The app with one token of `scopes` for the caller, and the stubs a
+/// debrief writes through.
+fn debrief_token_state(
+    scopes: &[common::api_token::Scope],
+) -> (AppState, Arc<StubEventRepo>, Arc<StubDebriefRepo>) {
+    let repo = StubTokenRepo::default();
+    repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+    let events = Arc::new(StubEventRepo::default());
+    events.rows.lock().unwrap().push(stored_event(
+        Uuid::from_u128(0xdeb1),
+        "test-sub",
+        &common::event::EventInput {
+            title: "Check-in call".into(),
+            on_day: common::when::ymd(2026, 12, 7).unwrap(),
+            at_time: None,
+            label: Some("call".into()),
+            body: None,
+            node_id: Some(NodeId(Uuid::from_u128(AZ_MY_PROJECT))),
+        },
+    ));
+    let debriefs = Arc::new(StubDebriefRepo::default());
+    let state = AppState {
+        events: events.clone(),
+        debriefs: debriefs.clone(),
+        api_tokens: Arc::new(repo),
+        ..test_state()
+    };
+    (state, events, debriefs)
+}
+
+/// #487: a token with `events:write` writes the note of a named call,
+/// marked as its own. No Brief, no tasks without `tasks:write`, and the
+/// refusal comes before the node is looked at.
+#[tokio::test]
+async fn a_tokens_debrief_is_a_marked_note_on_a_named_call() {
+    use common::api_token::Scope;
+    let (state, _, debriefs) = debrief_token_state(&[Scope::EventsWrite]);
+    let call = |state: AppState, node: u128, extra: &'static str| async move {
+        token_call_with(
+            state,
+            "POST",
+            &format!("/nodes/{}/debrief", Uuid::from_u128(node)),
+            TOKEN_A,
+            &format!(r#"{{"note":"Agreed.","today":"2026-12-09"{extra}}}"#),
+        )
+        .await
+    };
+    const EVENT: &str = r#","event_id":"00000000-0000-0000-0000-00000000deb1""#;
+    const WITH_TASK: &str =
+        r#","event_id":"00000000-0000-0000-0000-00000000deb1","we_owe":[{"title":"Send it"}]"#;
+    const WITH_BRIEF: &str =
+        r#","event_id":"00000000-0000-0000-0000-00000000deb1","brief":{"pitch":"New"}"#;
+
+    // The same answer on a node the owner can't see as on their own.
+    for node in [AZ_MY_PROJECT, AZ_FOREIGN_NODE] {
+        let (status, body) = call(state.clone(), node, "").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(body.contains("event_id"), "{body}");
+        let (status, body) = call(state.clone(), node, WITH_BRIEF).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        let (status, body) = call(state.clone(), node, WITH_TASK).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.contains("tasks:write"), "{body}");
+    }
+    // The owner's rights still decide.
+    let (status, _) = call(state.clone(), AZ_FOREIGN_NODE, EVENT).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(debriefs.calls.lock().unwrap().is_empty());
+
+    let (status, body) = call(state, AZ_MY_PROJECT, EVENT).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(debriefs.calls.lock().unwrap().len(), 1);
+    let via = debriefs.via.lock().unwrap().clone();
+    assert!(matches!(via.as_slice(), [Some(_)]), "{via:?}");
+
+    let (state, _, debriefs) = debrief_token_state(&[Scope::EventsWrite, Scope::TasksWrite]);
+    let (status, body) = call(state, AZ_MY_PROJECT, WITH_TASK).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(debriefs.calls.lock().unwrap()[0].2.tasks.len(), 1);
+
+    // Without events:write the route is closed, whatever else it holds.
+    let (state, _, debriefs) = debrief_token_state(&[Scope::TasksWrite, Scope::NotesWrite]);
+    let (status, body) = call(state, AZ_MY_PROJECT, EVENT).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.contains("events:write"), "{body}");
+    assert!(debriefs.calls.lock().unwrap().is_empty());
+}
+
+/// #487: the mark is the token's owner's own, and a hidden event is a
+/// missing one to a token too.
+#[tokio::test]
+async fn a_token_marks_no_debrief_needed_for_its_owner() {
+    use common::api_token::Scope;
+    let (state, events, _) = debrief_token_state(&[Scope::EventsWrite]);
+    events.rows.lock().unwrap().push(stored_event(
+        Uuid::from_u128(0xdeb2),
+        "someone-else",
+        &common::event::EventInput {
+            title: "Theirs".into(),
+            on_day: common::when::ymd(2026, 12, 7).unwrap(),
+            at_time: None,
+            label: None,
+            body: None,
+            node_id: None,
+        },
+    ));
+    let mark = |m: &'static str, id: u128| {
+        let state = state.clone();
+        async move {
+            let uri = format!("/events/{}/no-debrief-needed", Uuid::from_u128(id));
+            token_call_on(state, m, &uri, TOKEN_A).await
+        }
+    };
+    assert_eq!(mark("PUT", 0xdeb1).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(mark("DELETE", 0xdeb1).await.0, StatusCode::NO_CONTENT);
+    let missing = mark("PUT", AZ_MISSING).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    assert_eq!(mark("PUT", 0xdeb2).await, missing);
+    let marks = events.marks.lock().unwrap().clone();
+    assert_eq!(marks.len(), 2);
+    assert!(marks.iter().all(|(_, who, _)| who == "test-sub"));
+}
+
+// ── Files with a token (#488) ────────────────────────────────────────────────
+
+/// An upload of `size` bytes to `node`, with a token of `scopes`.
+async fn token_upload(
+    scopes: &[common::api_token::Scope],
+    node: u128,
+    size: usize,
+) -> (StatusCode, String) {
+    let repo = StubTokenRepo::default();
+    repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo);
+    let mut body = b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\
+        Content-Type: text/plain\r\n\r\n"
+        .to_vec();
+    body.resize(body.len() + size, b'x');
+    body.extend_from_slice(b"\r\n--b--\r\n");
+    let req = Request::post(format!("/nodes/{}/attachments", Uuid::from_u128(node)))
+        .header("x-forwarded-for", "127.0.0.1")
+        .header("authorization", format!("Bearer {TOKEN_A}"))
+        .header("content-type", "multipart/form-data; boundary=b")
+        .body(Body::from(body))
+        .unwrap();
+    let resp = build_router(state).unwrap().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8_lossy(&bytes).to_string())
+}
+
+/// The test store refuses every file, so an upload that passes each check
+/// ends as a storage error: that is "let through" here. The e2e suite
+/// stores one.
+#[tokio::test]
+async fn a_token_uploads_only_with_its_scope_its_owners_rights_and_under_its_limit() {
+    use common::api_token::{MAX_UPLOAD_BYTES, Scope, UPLOAD_TOO_LARGE};
+    let (status, body) =
+        token_upload(&[Scope::NodesWrite, Scope::FilesRead], AZ_MY_PROJECT, 10).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.contains("files:write"), "{body}");
+
+    let files = [Scope::FilesWrite];
+    for node in [AZ_FOREIGN_NODE, AZ_VIEW_NODE] {
+        let (status, _) = token_upload(&files, node, 10).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{node:x}");
+    }
+    let (status, body) = token_upload(&files, AZ_MY_PROJECT, MAX_UPLOAD_BYTES + 1).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.contains(UPLOAD_TOO_LARGE), "{body}");
+    let (status, body) = token_upload(&files, AZ_MY_PROJECT, MAX_UPLOAD_BYTES).await;
+    assert!(status.is_server_error(), "{status} {body}");
+}
+
+/// A file is read with `files:read` alone, and only where its owner may:
+/// a hidden file is a missing one. No token deletes one.
+#[tokio::test]
+async fn a_token_reads_files_only_with_files_read_and_deletes_none() {
+    use common::api_token::Scope;
+    let app = |scopes: &[Scope]| {
+        let repo = StubTokenRepo::default();
+        repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+        let mut state = test_state();
+        state.api_tokens = Arc::new(repo);
+        state
+    };
+    let file = |id: u128| format!("/attachments/{}/download", Uuid::from_u128(id));
+    let read = app(&[Scope::FilesRead]);
+    let missing = token_call_on(read.clone(), "GET", &file(AZ_MISSING), TOKEN_A).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        token_call_on(read.clone(), "GET", &file(AZ_FOREIGN_ATTACHMENT), TOKEN_A).await,
+        missing
+    );
+    let rest = app(&[Scope::NodesRead, Scope::NodesWrite, Scope::FilesWrite]);
+    for uri in [
+        file(AZ_VIEW_ATTACHMENT),
+        format!("/nodes/{}/attachments", Uuid::from_u128(AZ_MY_PROJECT)),
+    ] {
+        let (status, body) = token_call_on(rest.clone(), "GET", &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.contains("files:read"), "{body}");
+    }
+    let every = app(Scope::ALL);
+    let uri = format!("/attachments/{}", Uuid::from_u128(AZ_VIEW_ATTACHMENT));
+    let (status, body) = token_call_on(every, "DELETE", &uri, TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.contains("no token may call it"), "{body}");
 }

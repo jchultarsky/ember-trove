@@ -8,7 +8,7 @@
 
 use common::api_token::{
     CreateToken, DEFAULT_DAYS, EXPIRY_DAYS, MAX_NAME, MAX_NOTE, Scope, TokenStatus, TokenSummary,
-    expires_soon, expiry_hint, lifetime_days, normalize, renewable, ticked,
+    cant_words, expires_soon, expiry_hint, lifetime_days, normalize, renewable, ticked,
 };
 use common::when::{Duration, Timestamp};
 use leptos::prelude::*;
@@ -421,6 +421,10 @@ fn TokenRow(
                     <span class="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 font-mono text-xs">{s.as_str()}</span>
                 }).collect_view()}
             </div>
+            // What it can't do for want of a scope (#485). Only while it works.
+            {(status == TokenStatus::Active).then(|| cant_words(&token.scopes)).flatten().map(|w| view! {
+                <p class="text-xs text-stone-500 dark:text-stone-400" data-testid="token-cannot">{w}</p>
+            })}
             {token.note.clone().map(|n| view! {
                 <p class="text-xs text-stone-600 dark:text-stone-300 whitespace-pre-wrap">{n}</p>
             })}
