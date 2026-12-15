@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **A token's row says what it can't do** (#485), such as "Can't: close
+  Projects", so a missing scope is seen before a call is refused. Renew
+  can add the scope.
+
 ## [3.75.0] - 2026-12-15
 
 ### Added

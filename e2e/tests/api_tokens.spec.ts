@@ -537,6 +537,9 @@ test('nodes:write parks a project; closing it needs projects:close and cascades 
     .getByTestId('token-row')
     .filter({ hasText: 'e2e tok state' })
     .filter({ has: page.getByTestId('token-status').filter({ hasText: 'Active' }) });
+  // The row says what the token can't do (#485).
+  await expect(row.getByTestId('token-cannot')).toContainText('close Projects');
+  await expect(row.getByTestId('token-cannot')).not.toContainText('park Projects');
   await row.getByRole('button', { name: 'Renew' }).click();
   const choices = row.getByTestId('renew-scopes');
   await expect(choices.getByRole('checkbox', { name: /^nodes:write/ })).toBeChecked();
@@ -551,6 +554,11 @@ test('nodes:write parks a project; closing it needs projects:close and cascades 
   const renewed = await (await request.get('/api/tokens/current', asToken(close))).json();
   expect(renewed.name).toBe('e2e tok state');
   expect(renewed.scopes).toContain('projects:close');
+
+  await reveal.getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(row.getByTestId('token-cannot')).toContainText('add notes');
+  await expect(row.getByTestId('token-cannot')).not.toContainText('close Projects');
 
   // projects:close: the close goes through with its open task, no plan asked for.
   const closed = await put(close, 'complete');

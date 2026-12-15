@@ -140,6 +140,25 @@ impl Scope {
         Scope::ALL.iter().copied().find(|x| x.as_str() == s)
     }
 
+    /// What a token without it can't do, after "Can't" (#485).
+    #[must_use]
+    pub fn missing_words(&self) -> &'static str {
+        match self {
+            Scope::NodesRead => "read nodes",
+            Scope::NotesWrite => "add notes",
+            Scope::NodesWrite => "change bodies and Briefs or park Projects",
+            Scope::PeopleRead => "look up people",
+            Scope::TasksWrite => "add or change tasks",
+            Scope::NodesCreate => "create nodes",
+            Scope::EdgesWrite => "link nodes",
+            Scope::PeopleWrite => "add people",
+            Scope::EventsRead => "read events",
+            Scope::EventsWrite => "add events",
+            Scope::ProjectsClose => "close Projects",
+            Scope::FavoritesWrite => "manage Favorites",
+        }
+    }
+
     /// What it grants, in words, for the page.
     #[must_use]
     pub fn describes(&self) -> &'static str {
@@ -642,6 +661,28 @@ pub fn ticked(current: &[Scope], scope: Scope, on: bool) -> Vec<Scope> {
     next
 }
 
+/// What a token with these scopes can't do though another scope would let
+/// it, for its row on the page (#485); `None` when it holds every scope.
+/// Closing Projects comes first: its absence stalls work that
+/// `nodes:write` seems to allow. It needs `nodes:write` as well, so a
+/// token with `projects:close` alone still can't.
+#[must_use]
+pub fn cant_words(scopes: &[Scope]) -> Option<String> {
+    let closes = scopes.contains(&Scope::ProjectsClose) && scopes.contains(&Scope::NodesWrite);
+    let missing: Vec<&str> = (!closes)
+        .then_some(Scope::ProjectsClose)
+        .into_iter()
+        .chain(
+            Scope::ALL
+                .iter()
+                .copied()
+                .filter(|s| *s != Scope::ProjectsClose && !scopes.contains(s)),
+        )
+        .map(|s| s.missing_words())
+        .collect();
+    (!missing.is_empty()).then(|| format!("Can\u{2019}t: {}.", missing.join(", ")))
+}
+
 /// A create request, checked and trimmed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewToken {
@@ -838,6 +879,36 @@ mod tests {
         assert_eq!(
             ticked(&[Scope::NotesWrite], Scope::NotesWrite, false),
             vec![]
+        );
+    }
+
+    #[test]
+    fn a_tokens_row_says_what_it_cannot_do() {
+        assert_eq!(cant_words(Scope::ALL), None);
+        let without = |gone: &[Scope]| -> Vec<Scope> {
+            Scope::ALL
+                .iter()
+                .copied()
+                .filter(|s| !gone.contains(s))
+                .collect()
+        };
+        assert_eq!(
+            cant_words(&without(&[Scope::ProjectsClose])).as_deref(),
+            Some("Can\u{2019}t: close Projects.")
+        );
+        // Each missing scope is said, and only the missing ones.
+        for s in Scope::ALL {
+            let said = cant_words(&without(&[*s])).unwrap();
+            assert!(said.contains(s.missing_words()), "{said}");
+        }
+        assert_eq!(
+            cant_words(&without(&[Scope::TasksWrite, Scope::ProjectsClose])).as_deref(),
+            Some("Can\u{2019}t: close Projects, add or change tasks.")
+        );
+        // projects:close opens nothing without nodes:write.
+        assert_eq!(
+            cant_words(&without(&[Scope::NodesWrite])).as_deref(),
+            Some("Can\u{2019}t: close Projects, change bodies and Briefs or park Projects.")
         );
     }
 
