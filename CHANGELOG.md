@@ -6,6 +6,28 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Files for API tokens** (#488). Two new scopes, both off unless
+  ticked: `files:read` lists a node's attachments and downloads one;
+  `files:write` attaches a file to a node the owner may edit
+  (`POST /api/nodes/{id}/attachments`, multipart). The app's own checks
+  apply unchanged: editor rights, at most 50 MiB, the same allowlist of
+  types. Neither is implied by `nodes:read` or `nodes:write`. Deleting a
+  file stays closed to every token.
+
+### Changed
+
+- An upload over 50 MiB is refused with "the file is over the 50 MiB
+  limit for an attachment" instead of the multipart parser's message
+  (#488). The type allowlist moved to `common::attachment::type_allowed`.
+
+### Security
+
+- Tokens reach attachments only through the two new scopes (#488): a
+  token's upload is marked `via_token` in Activity (never its name), and
+  `DELETE /api/attachments/{id}` stays outside the token table.
+
 ## [3.75.0] - 2026-12-15
 
 ### Added

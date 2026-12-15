@@ -99,6 +99,15 @@ pub enum Scope {
     /// (`favorite::token_sees`), and never the node-wide pin flag.
     #[serde(rename = "favorites:write")]
     FavoritesWrite,
+    /// List a node's attachments and download one, on nodes the owner may
+    /// read (#488, owner request). Its own scope: `nodes:read` doesn't open
+    /// files.
+    #[serde(rename = "files:read")]
+    FilesRead,
+    /// Attach a file to a node the owner may edit (#488). Never delete
+    /// one, and not implied by `nodes:write`.
+    #[serde(rename = "files:write")]
+    FilesWrite,
 }
 
 impl Scope {
@@ -115,6 +124,8 @@ impl Scope {
         Scope::EventsWrite,
         Scope::ProjectsClose,
         Scope::FavoritesWrite,
+        Scope::FilesRead,
+        Scope::FilesWrite,
     ];
 
     #[must_use]
@@ -132,6 +143,8 @@ impl Scope {
             Scope::EventsWrite => "events:write",
             Scope::ProjectsClose => "projects:close",
             Scope::FavoritesWrite => "favorites:write",
+            Scope::FilesRead => "files:read",
+            Scope::FilesWrite => "files:write",
         }
     }
 
@@ -146,8 +159,8 @@ impl Scope {
         match self {
             Scope::NodesRead => {
                 "Read your nodes, their links, notes, tasks and History; search; the graph. \
-                 Nothing can be changed. People need people:read; companies, events, files and the \
-                 export stay closed."
+                 Nothing can be changed. People need people:read, files files:read; companies, \
+                 events and the export stay closed."
             }
             Scope::NotesWrite => {
                 "Add notes to nodes you can edit. A token can't change or delete a note, and \
@@ -205,6 +218,15 @@ impl Scope {
                  in order. A token sees and changes node favorites only: never your web links, \
                  and never a node's pin on the dashboard."
             }
+            Scope::FilesRead => {
+                "List the files attached to a node you can read, and download them. Nothing \
+                 can be changed."
+            }
+            Scope::FilesWrite => {
+                "Attach a file to a node you can edit: up to 50 MiB, documents, images, \
+                 audio and video (never web pages or scripts). The upload says \
+                 \"via an API token\" in Activity. A token can't delete a file."
+            }
         }
     }
 }
@@ -213,8 +235,9 @@ impl Scope {
 /// the router matched it) and the scope it needs. Anything else is refused.
 ///
 /// SECURITY: only add a route here after asking what it answers. The
-/// export, people (but their directory), companies, events, attachments, webhooks, permissions,
-/// admin, metrics, backups, auth and token routes are left out on purpose.
+/// export, people (but their directory), companies, events, webhooks, permissions,
+/// admin, metrics, backups, auth and token routes are left out on purpose, and
+/// so is deleting an attachment.
 pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("GET", "/nodes", Scope::NodesRead),
     ("GET", "/nodes/titles", Scope::NodesRead),
@@ -276,6 +299,11 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("POST", "/favorites", Scope::FavoritesWrite),
     ("DELETE", "/favorites/{id}", Scope::FavoritesWrite),
     ("PATCH", "/favorites/reorder", Scope::FavoritesWrite),
+    // files (#488): list, download and upload under the routes' own rights
+    // checks (viewer to read, editor to attach). Never the delete.
+    ("GET", "/nodes/{id}/attachments", Scope::FilesRead),
+    ("GET", "/attachments/{id}/download", Scope::FilesRead),
+    ("POST", "/nodes/{id}/attachments", Scope::FilesWrite),
 ];
 
 /// Why a token's `PUT /nodes/{id}` is refused, from the request alone, or
@@ -935,7 +963,7 @@ mod tests {
             ("PUT", "/api/nodes/{node_id}/people/{membership_id}"),
             ("DELETE", "/api/nodes/{node_id}/people/{membership_id}"),
             ("POST", "/api/people/{id}/merge"),
-            ("GET", "/api/attachments/{id}/download"),
+            ("DELETE", "/api/attachments/{id}"),
             ("GET", "/api/webhooks"),
             ("GET", "/api/nodes/{id}/permissions"),
             ("GET", "/api/admin/users"),
@@ -998,6 +1026,56 @@ mod tests {
             );
         }
         assert_eq!(Scope::parse("favorites:write"), Some(Scope::FavoritesWrite));
+    }
+
+    #[test]
+    fn the_file_scopes_open_their_routes_and_never_the_delete() {
+        let read = [Scope::FilesRead];
+        let write = [Scope::FilesWrite];
+        for (m, p) in [
+            ("GET", "/api/nodes/{id}/attachments"),
+            ("GET", "/api/attachments/{id}/download"),
+        ] {
+            assert!(token_may_call(&read, m, p), "{m} {p}");
+            assert!(!token_may_call(&write, m, p), "{m} {p}");
+        }
+        assert!(token_may_call(
+            &write,
+            "POST",
+            "/api/nodes/{id}/attachments"
+        ));
+        assert!(!token_may_call(
+            &read,
+            "POST",
+            "/api/nodes/{id}/attachments"
+        ));
+        // No other scope opens a file route: nodes:write does not imply
+        // files:write, nor nodes:read files:read.
+        let others: Vec<Scope> = Scope::ALL
+            .iter()
+            .copied()
+            .filter(|s| !matches!(s, Scope::FilesRead | Scope::FilesWrite))
+            .collect();
+        for (m, p) in [
+            ("GET", "/api/nodes/{id}/attachments"),
+            ("GET", "/api/attachments/{id}/download"),
+            ("POST", "/api/nodes/{id}/attachments"),
+        ] {
+            assert!(!token_may_call(&others, m, p), "{m} {p}");
+        }
+        // The delete stays closed to every token.
+        assert!(!token_may_call(
+            Scope::ALL,
+            "DELETE",
+            "/api/attachments/{id}"
+        ));
+        // And ticking nodes:write ticks nothing about files.
+        assert_eq!(
+            ticked(&[], Scope::NodesWrite, true),
+            vec![Scope::NodesWrite, Scope::ProjectsClose]
+        );
+        assert_eq!(Scope::parse("files:read"), Some(Scope::FilesRead));
+        assert_eq!(Scope::parse("files:write"), Some(Scope::FilesWrite));
     }
 
     #[test]
@@ -1066,6 +1144,16 @@ mod tests {
                         .contains(&(*m, *p)),
                     "{m} {p}"
                 ),
+                // A node's files, read (#488).
+                Scope::FilesRead => assert!(
+                    *m == "GET"
+                        && ["/nodes/{id}/attachments", "/attachments/{id}/download"].contains(p),
+                    "{m} {p}"
+                ),
+                // Attaching a file, nothing else.
+                Scope::FilesWrite => {
+                    assert!(*m == "POST" && *p == "/nodes/{id}/attachments", "{m} {p}")
+                }
             }
         }
         // A token changes or deletes no note, and adds nothing else.

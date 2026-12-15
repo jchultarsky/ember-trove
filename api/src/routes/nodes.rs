@@ -69,7 +69,11 @@ pub fn router() -> Router<AppState> {
             "/{id}/attachments",
             get(list_attachments)
                 .post(upload_attachment)
-                .layer(DefaultBodyLimit::max(50 * 1024 * 1024)), // 50 MiB upload cap
+                // The file's cap plus room for the multipart framing; the
+                // handler refuses a file over the cap in words (#488).
+                .layer(DefaultBodyLimit::max(
+                    common::attachment::MAX_BYTES + 64 * 1024,
+                )),
         )
         .route(
             "/{id}/permissions",
@@ -1261,9 +1265,13 @@ async fn list_attachments(
     Ok(Json(attachments))
 }
 
+/// Attach a file to a node. Open to a token with `files:write` (#488),
+/// under the same checks: an editor of the node, an allowed type, at most
+/// `MAX_BYTES`. A token's upload says so in Activity (`via_token`).
 async fn upload_attachment(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path(id): Path<Uuid>,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<Attachment>), ApiError> {
@@ -1273,7 +1281,7 @@ async fn upload_attachment(
     let field = multipart
         .next_field()
         .await
-        .map_err(|e| ApiError::Validation(format!("multipart error: {e}")))?
+        .map_err(multipart_refusal)?
         .ok_or_else(|| ApiError::Validation("no file field in request".to_string()))?;
 
     let filename = sanitize_filename(field.file_name().unwrap_or("upload"));
@@ -1282,47 +1290,19 @@ async fn upload_attachment(
         .unwrap_or("application/octet-stream")
         .to_string();
 
-    // SECURITY: allowlist the accepted content types (a blocklist is
-    // bypassable — any type not explicitly blocked would slip through). Active
-    // types (text/html, image/svg+xml, *javascript) are simply not on the list.
-    // SVG is an image type that can carry script, so it is excluded from the
-    // `image/` prefix. Defense-in-depth alongside the download path's
-    // `Content-Disposition: attachment` + `X-Content-Type-Options: nosniff`.
-    const ALLOWED_PREFIXES: &[&str] = &["image/", "audio/", "video/"];
-    const ALLOWED_EXACT: &[&str] = &[
-        "application/pdf",
-        "application/json",
-        "application/zip",
-        "application/octet-stream",
-        "application/msword",
-        "application/vnd.ms-excel",
-        "application/vnd.ms-powerpoint",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "application/vnd.oasis.opendocument.text",
-        "application/vnd.oasis.opendocument.spreadsheet",
-        "application/vnd.oasis.opendocument.presentation",
-        "text/plain",
-        "text/markdown",
-        "text/csv",
-        "text/calendar",
-    ];
-    let ct_lower = content_type.to_lowercase();
-    let base = ct_lower.split(';').next().unwrap_or("").trim();
-    let allowed = (ALLOWED_PREFIXES.iter().any(|p| base.starts_with(p))
-        && !base.starts_with("image/svg"))
-        || ALLOWED_EXACT.contains(&base);
-    if !allowed {
+    // SECURITY: an allowlist of types (`common::attachment::type_allowed`).
+    if !common::attachment::type_allowed(&content_type) {
         return Err(ApiError::Validation(format!(
             "file type '{content_type}' is not allowed"
         )));
     }
 
-    let data: Bytes = field
-        .bytes()
-        .await
-        .map_err(|e| ApiError::Validation(format!("read multipart field: {e}")))?;
+    let data: Bytes = field.bytes().await.map_err(multipart_refusal)?;
+    if data.len() > common::attachment::MAX_BYTES {
+        return Err(ApiError::Validation(
+            common::attachment::TOO_LARGE.to_string(),
+        ));
+    }
     let size_bytes = data.len() as i64;
 
     // Generate a unique S3 key: <node_id>/<uuid>/<filename>
@@ -1356,10 +1336,34 @@ async fn upload_attachment(
         NodeId(id),
         &claims,
         ActivityAction::AttachmentUploaded,
-        json!({ "filename": filename, "content_type": content_type }),
+        upload_metadata(&filename, &content_type, caller.is_some()),
     )
     .await;
     Ok((StatusCode::CREATED, Json(attachment)))
+}
+
+/// What the log keeps of an upload; a token's says so, never its name.
+pub(crate) fn upload_metadata(
+    filename: &str,
+    content_type: &str,
+    via_token: bool,
+) -> serde_json::Value {
+    let mut meta = json!({ "filename": filename, "content_type": content_type });
+    if via_token {
+        meta["via_token"] = json!(true);
+    }
+    meta
+}
+
+/// A multipart read that failed: over the body limit, the limit in words
+/// (#488); anything else, the parser's message, which goes back to the
+/// caller only.
+fn multipart_refusal(e: axum::extract::multipart::MultipartError) -> ApiError {
+    if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        ApiError::Validation(common::attachment::TOO_LARGE.to_string())
+    } else {
+        ApiError::Validation(format!("multipart error: {e}"))
+    }
 }
 
 // ── Phase 7: Permissions ─────────────────────────────────────────────────────

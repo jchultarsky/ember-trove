@@ -2490,6 +2490,17 @@ cargo check && cargo clippy -- -D warnings
   - Linked companies are not in an entry (Companies stay closed): a
     person whose line a link replaced (S10b) has `company: null`.
 
+- **`files:read` / `files:write`** (#488, owner request 2026-12-15):
+  `GET /nodes/{id}/attachments` and `GET /attachments/{id}/download`
+  (read), `POST /nodes/{id}/attachments` (write), each under its route's
+  own check (viewer, editor). Never implied by `nodes:read` /
+  `nodes:write` (`ticked` adds nothing), and `DELETE /attachments/{id}`
+  stays closed. The type allowlist and the size cap are
+  `common::attachment` (`type_allowed`, `MAX_BYTES`, `TOO_LARGE`), shared
+  with the app; a token's upload logs `via_token: true`
+  (`upload_metadata`), never the name.
+  `the_file_scopes_open_their_routes_and_never_the_delete`.
+
 - **`favorites:write`** (#472, owner decision 2026-12-14): the four
   `/favorites` routes, owner only as for a session. **A token works with
   node favorites only** (`common::favorite::token_sees`): the list drops

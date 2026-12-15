@@ -15832,3 +15832,217 @@ async fn token_calls_are_counted_by_route_and_outcome_with_no_token_or_path() {
     state.flush_api_usage().await;
     assert_eq!(usage.recorded.lock().unwrap().len(), 1);
 }
+
+// ── #488: files for tokens ──────────────────────────────────────────────────
+
+/// Records every attachment row a test's upload makes.
+#[derive(Default)]
+struct RecordingAttachments(std::sync::Mutex<Vec<(NodeId, String, String, i64)>>);
+#[async_trait]
+impl AttachmentRepo for RecordingAttachments {
+    async fn create(
+        &self,
+        node: NodeId,
+        filename: &str,
+        content_type: &str,
+        size_bytes: i64,
+        s3_key: &str,
+    ) -> Result<Attachment, EmberTroveError> {
+        self.0.lock().unwrap().push((
+            node,
+            filename.to_string(),
+            content_type.to_string(),
+            size_bytes,
+        ));
+        Ok(Attachment {
+            id: AttachmentId(Uuid::new_v4()),
+            node_id: node,
+            filename: filename.to_string(),
+            content_type: content_type.to_string(),
+            size_bytes,
+            s3_key: s3_key.to_string(),
+            created_at: Timestamp::now(),
+        })
+    }
+    async fn list(&self, _: NodeId) -> Result<Vec<Attachment>, EmberTroveError> {
+        Ok(vec![])
+    }
+    async fn list_all(&self) -> Result<Vec<Attachment>, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn get(&self, id: AttachmentId) -> Result<Attachment, EmberTroveError> {
+        Err(EmberTroveError::NotFound(format!("attachment {id}")))
+    }
+    async fn delete(&self, _: AttachmentId) -> Result<String, EmberTroveError> {
+        panic!("no token may delete an attachment")
+    }
+}
+
+fn files_token_state(
+    scopes: &[common::api_token::Scope],
+) -> (AppState, Arc<RecordingAttachments>, Arc<ArchiveStore>) {
+    let repo = StubTokenRepo::default();
+    repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+    let rows = Arc::new(RecordingAttachments::default());
+    let store = Arc::new(ArchiveStore {
+        archive: bytes::Bytes::from_static(b"%PDF-1.7 report"),
+        puts: std::sync::Mutex::new(vec![]),
+    });
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo);
+    state.attachments = rows.clone();
+    state.object_store = store.clone();
+    (state, rows, store)
+}
+
+async fn token_upload(
+    state: AppState,
+    node: Uuid,
+    content_type: &str,
+    data: &[u8],
+) -> (StatusCode, String) {
+    let boundary = "ember-boundary-488";
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; \
+         filename=\"report.pdf\"\r\nContent-Type: {content_type}\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(data);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/nodes/{node}/attachments"))
+        .header("x-forwarded-for", "127.0.0.1")
+        .header("authorization", format!("Bearer {TOKEN_A}"))
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+    let resp = build_router(state).unwrap().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8_lossy(&bytes).to_string())
+}
+
+#[tokio::test]
+async fn a_files_write_token_attaches_a_file_to_a_node_it_may_edit() {
+    use common::api_token::Scope;
+    let (state, rows, store) = files_token_state(&[Scope::FilesWrite]);
+    let project = Uuid::from_u128(AZ_MY_PROJECT);
+    let (status, body) = token_upload(state, project, "application/pdf", b"%PDF-1.7").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let made: Attachment = serde_json::from_str(&body).unwrap();
+    assert_eq!(made.node_id, NodeId(project));
+    assert_eq!(made.filename, "report.pdf");
+    assert_eq!(
+        rows.0.lock().unwrap().clone(),
+        vec![(
+            NodeId(project),
+            "report.pdf".to_string(),
+            "application/pdf".to_string(),
+            8
+        )]
+    );
+    assert_eq!(store.puts.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_tokens_upload_keeps_every_check_of_the_app() {
+    use common::api_token::Scope;
+    // Only files:write opens the upload: not nodes:write, not files:read.
+    for scopes in [
+        vec![Scope::NodesWrite, Scope::NodesRead],
+        vec![Scope::FilesRead],
+    ] {
+        let (state, rows, _) = files_token_state(&scopes);
+        let (status, body) = token_upload(
+            state,
+            Uuid::from_u128(AZ_MY_PROJECT),
+            "application/pdf",
+            b"x",
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scopes:?}: {body}");
+        assert!(rows.0.lock().unwrap().is_empty());
+    }
+    // A node the owner can only view, or can't see: the route's own check.
+    for node in [AZ_VIEW_NODE, AZ_FOREIGN_NODE] {
+        let (state, rows, store) = files_token_state(&[Scope::FilesWrite]);
+        let (status, _) = token_upload(state, Uuid::from_u128(node), "application/pdf", b"x").await;
+        assert!(
+            status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND,
+            "node {node:#x}: {status}"
+        );
+        assert!(rows.0.lock().unwrap().is_empty());
+        assert!(store.puts.lock().unwrap().is_empty());
+    }
+    // An active type is refused, and the refusal names the type.
+    let (state, rows, store) = files_token_state(&[Scope::FilesWrite]);
+    let (status, body) =
+        token_upload(state, Uuid::from_u128(AZ_MY_PROJECT), "text/html", b"<p>").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body.contains("text/html") && body.contains("not allowed"),
+        "{body}"
+    );
+    assert!(rows.0.lock().unwrap().is_empty());
+    assert!(store.puts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_file_over_the_limit_is_refused_with_the_limit_in_words() {
+    use common::api_token::Scope;
+    let (state, rows, store) = files_token_state(&[Scope::FilesWrite]);
+    let big = vec![b'a'; common::attachment::MAX_BYTES + 1];
+    let (status, body) = token_upload(
+        state,
+        Uuid::from_u128(AZ_MY_PROJECT),
+        "application/octet-stream",
+        &big,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.contains("50 MiB"), "{body}");
+    assert!(rows.0.lock().unwrap().is_empty());
+    assert!(store.puts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_files_read_token_lists_and_downloads_and_never_deletes() {
+    use common::api_token::Scope;
+    let (state, _, _) = files_token_state(&[Scope::FilesRead]);
+    let project = Uuid::from_u128(AZ_MY_PROJECT);
+    let (status, body) = token_call_on(
+        state.clone(),
+        "GET",
+        &format!("/nodes/{project}/attachments"),
+        TOKEN_A,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // A missing file is the route's 404, past the gate.
+    let id = Uuid::new_v4();
+    let (status, body) = token_call_on(
+        state.clone(),
+        "GET",
+        &format!("/attachments/{id}/download"),
+        TOKEN_A,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    // The delete is closed to every token, before the route.
+    let (status, body) =
+        token_call_on(state, "DELETE", &format!("/attachments/{id}"), TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[test]
+fn a_tokens_upload_says_so_in_activity_and_an_apps_does_not() {
+    let token = crate::routes::nodes::upload_metadata("a.pdf", "application/pdf", true);
+    assert!(common::activity::made_with_token(&token));
+    let app = crate::routes::nodes::upload_metadata("a.pdf", "application/pdf", false);
+    assert!(!common::activity::made_with_token(&app));
+    assert_eq!(app["filename"], "a.pdf");
+}
