@@ -22,6 +22,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   limit for an attachment" instead of the multipart parser's message
   (#488). The type allowlist moved to `common::attachment::type_allowed`.
 
+### Fixed
+
+- **Parked projects stay out of the bell and the weekly review** (#485).
+  A task of a parked or closed project no longer says "Due today" in the
+  bell, and is no longer listed in the review under "They owe" or in the
+  week ahead. It is back as soon as the project is active. Events and
+  milestones stay listed: they still take place. My Day, the Agenda and
+  the review's overdue and undated lists already did this.
+
 ### Security
 
 - Tokens reach attachments only through the two new scopes (#488): a

@@ -149,14 +149,17 @@ fn party_key(p: &WaitingParty) -> String {
     }
 }
 
-/// Section 1 from the reader's open tasks.
+/// Section 1 from the reader's open tasks. One whose project is parked or
+/// closed (`MyDayTask::set_aside`) is left out and not counted: parking a
+/// project means nobody is chased for it (owner decision, 2026-12-15,
+/// #485).
 #[must_use]
 pub fn they_owe(tasks: &[MyDayTask], today: Date) -> TheyOwe {
     let mut out = TheyOwe::default();
     let mut groups: Vec<(String, PartyOwes)> = Vec::new();
     for t in tasks
         .iter()
-        .filter(|t| t.task.status == crate::task::TaskStatus::Waiting)
+        .filter(|t| t.task.status == crate::task::TaskStatus::Waiting && !t.set_aside())
     {
         let Some((party, since)) = t
             .waiting
@@ -249,6 +252,8 @@ fn day_index(days: &mut Vec<AheadDay>, day: Date) -> usize {
 
 /// Section 4 from the events of the window and the reader's open tasks.
 /// Anything outside [`week_ahead`] is left out, whatever the reads held.
+/// So is a task whose project is parked or closed (#485); an event or a
+/// milestone there stays, because it still takes place.
 #[must_use]
 pub fn ahead(events: &[ListedEvent], tasks: &[MyDayTask], today: Date) -> Vec<AheadDay> {
     let (from, to) = week_ahead(today);
@@ -275,6 +280,7 @@ pub fn ahead(events: &[ListedEvent], tasks: &[MyDayTask], today: Date) -> Vec<Ah
     for t in tasks {
         if let Some(due) = t.task.due_date.filter(|d| within(*d))
             && !t.task.status.is_terminal()
+            && !t.set_aside()
         {
             let i = day_index(&mut days, due);
             days[i].items.push(AheadItem::Task(t.clone()));
@@ -534,6 +540,35 @@ mod tests {
             Some("Also 1 waiting less than 7 days, 1 with nobody named.")
         );
         assert!(younger_words(&TheyOwe::default()).is_none());
+    }
+
+    /// #485: what is parked is not chased and not planned, and is not
+    /// counted among the rest either. Events still take place.
+    #[test]
+    fn the_review_leaves_out_the_tasks_of_a_project_that_is_not_active() {
+        let today = day(20);
+        for state in [
+            ProjectState::Parked,
+            ProjectState::Complete,
+            ProjectState::Cancelled,
+        ] {
+            let mut tasks = [
+                waiting_on(1, Some((10, "Ada")), day(1)),
+                waiting_on(2, Some((10, "Ada")), day(18)),
+                waiting_on(3, None, day(1)),
+                task(4, TaskStatus::Open, Some(day(22))),
+            ];
+            for t in &mut tasks {
+                t.project_state = Some(state);
+            }
+            let owed = they_owe(&tasks, today);
+            assert!(owed.parties.is_empty(), "{state:?}");
+            assert_eq!((owed.younger, owed.unnamed), (0, 0));
+
+            let days = ahead(&[event("Call", day(22), None, None)], &tasks, today);
+            assert_eq!(days.len(), 1);
+            assert!(matches!(days[0].items.as_slice(), [AheadItem::Event(_)]));
+        }
     }
 
     #[test]

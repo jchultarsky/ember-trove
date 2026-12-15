@@ -233,7 +233,9 @@ cargo check && cargo clippy -- -D warnings
   know anyone's "today". Don't add one without an owner decision.
 - **The rules are `common::notification`**: which items exist
   (`task_due`, `event`, …), their key, tier, words and link, the order
-  and the unread count (`assemble`). A new kind adds a constructor there
+  and the unread count (`assemble`). `task_due` leaves out a task of a
+  parked or closed Project (`MyDayTask::set_aside`, #485), not a Waiting
+  one: any new daily list of tasks asks the same. A new kind adds a constructor there
   and a line in `current`; its key holds ids and a day, never words.
 - **SECURITY: the caller's own, no admin bypass.** Every read passes
   `&claims.sub` (tasks also `subject_scope` for the node title's
