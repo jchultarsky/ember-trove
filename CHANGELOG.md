@@ -12,6 +12,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   Projects", so a missing scope is seen before a call is refused. Renew
   can add the scope.
 
+### Fixed
+
+- **Parked projects stay out of the bell and the weekly review** (#485).
+  A task of a parked or closed project no longer says "Due today" in the
+  bell, and is no longer listed in the review under "They owe" or in the
+  week ahead. It is back as soon as the project is active. Events and
+  milestones stay listed: they still take place. My Day, the Agenda and
+  the review's overdue and undated lists already did this.
+
 ## [3.75.0] - 2026-12-15
 
 ### Added
