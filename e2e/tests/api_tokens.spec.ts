@@ -64,7 +64,14 @@ async function makeToken(
   await expect(page.getByTestId('token-create')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('textbox', { name: 'Name' }).fill(name);
   if (opts.notesWrite) await page.getByRole('checkbox', { name: /^notes:write/ }).check();
-  if (opts.nodesWrite) await page.getByRole('checkbox', { name: /^nodes:write/ }).check();
+  if (opts.nodesWrite) {
+    await page.getByRole('checkbox', { name: /^nodes:write/ }).check();
+    // Ticking nodes:write ticks projects:close too (#481), which can be
+    // unticked: a helper's token holds it only when asked for.
+    const close = page.getByRole('checkbox', { name: /^projects:close/ });
+    await expect(close).toBeChecked();
+    if (!(opts.also ?? []).includes('projects:close')) await close.uncheck();
+  }
   if (opts.tasksWrite) await page.getByRole('checkbox', { name: /^tasks:write/ }).check();
   for (const scope of opts.also ?? []) {
     await page.getByRole('checkbox', { name: new RegExp(`^${scope}`) }).check();
@@ -522,11 +529,30 @@ test('nodes:write parks a project; closing it needs projects:close and cascades 
   expect(save.status()).toBe(422);
   expect(await save.text()).toContain('/project-state');
 
+  // Renewed with projects:close ticked (#481), the same token closes; the
+  // old secret, which never could, stops at once.
+  await page.getByTestId('token-reveal').getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Done' }).click();
+  const row = page
+    .getByTestId('token-row')
+    .filter({ hasText: 'e2e tok state' })
+    .filter({ has: page.getByTestId('token-status').filter({ hasText: 'Active' }) });
+  await row.getByRole('button', { name: 'Renew' }).click();
+  const choices = row.getByTestId('renew-scopes');
+  await expect(choices.getByRole('checkbox', { name: /^nodes:write/ })).toBeChecked();
+  await expect(choices.getByRole('checkbox', { name: /^projects:close/ })).not.toBeChecked();
+  await choices.getByRole('checkbox', { name: /^projects:close/ }).check();
+  await page.getByRole('group', { name: 'Confirm renew' }).getByRole('button', { name: 'Renew' }).click();
+  const reveal = page.getByTestId('token-reveal');
+  await expect(reveal).toBeVisible();
+  const close = (await reveal.getByTestId('token-secret').textContent()) ?? '';
+  expect(close).toMatch(SECRET);
+  expect((await put(write, 'complete')).status()).toBe(401);
+  const renewed = await (await request.get('/api/tokens/current', asToken(close))).json();
+  expect(renewed.name).toBe('e2e tok state');
+  expect(renewed.scopes).toContain('projects:close');
+
   // projects:close: the close goes through with its open task, no plan asked for.
-  const close = await makeToken(page, 'e2e tok close', {
-    nodesWrite: true,
-    also: ['projects:close'],
-  });
   const closed = await put(close, 'complete');
   expect(closed.status()).toBe(200);
   expect((await closed.json()).project_state).toBe('complete');

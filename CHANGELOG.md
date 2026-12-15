@@ -6,6 +6,24 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Renew can change a token's scopes** (#481), so `projects:close` can
+  be added to a token that already parks projects, without making a new
+  token by hand. Renew now shows the token's scopes ticked; change them
+  and press Renew. The new token keeps the name and note. Through the
+  API, `POST /tokens/{id}/renew` takes an optional `scopes` list; without
+  one the scopes are kept, as before.
+- On the token form, ticking `nodes:write` also ticks `projects:close`
+  (owner decision, 2026-12-15). Untick it for a token that may park but
+  not close.
+
+### Security
+
+- A token's scopes change **only** by a renewal, which makes a new secret
+  and stops the old one at once. A secret that may have leaked never
+  gains a power. A token still can't renew a token, itself included.
+
 ## [3.74.0] - 2026-12-14
 
 ### Added

@@ -515,7 +515,10 @@ CI job is too slow a feedback loop for selector work.
   Renew is a row's "Renew" button, then
   `getByRole('group', { name: 'Confirm renew' })`; the new secret is in
   the same `token-reveal`. The old row then has two matches by name
-  (revoked and active): filter by `token-status`.
+  (revoked and active): filter by `token-status`. While a row asks to
+  renew it shows its scope checkboxes (`renew-scopes`, #481); the create
+  form's are `token-scopes`. Ticking `nodes:write` ticks
+  `projects:close` too: `makeToken` unticks it unless `also` names it.
   A `tasks:write` token is `{ tasksWrite: true }`; the create scopes
   are `{ also: ['nodes:create', …] }` (anchored names).
   A `people:read` token is `{ peopleRead: true }`; its people are named

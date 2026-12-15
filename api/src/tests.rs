@@ -2773,6 +2773,7 @@ impl crate::repo::api_token::ApiTokenRepo for StubTokenRepo {
         old: Uuid,
         new_id: Uuid,
         days: u16,
+        new_scopes: Option<&[common::api_token::Scope]>,
         prefix: &str,
         hash: &[u8; 32],
     ) -> Result<crate::repo::api_token::Renewed, EmberTroveError> {
@@ -2792,7 +2793,11 @@ impl crate::repo::api_token::ApiTokenRepo for StubTokenRepo {
             r.0.revoked_at = Some(now);
             r.2.revoked_at = Some(now);
             r.2.status = common::api_token::TokenStatus::Revoked;
-            (r.2.name.clone(), r.2.note.clone(), r.2.scopes.clone())
+            (
+                r.2.name.clone(),
+                r.2.note.clone(),
+                new_scopes.map_or_else(|| r.2.scopes.clone(), <[_]>::to_vec),
+            )
         };
         let new = common::api_token::NewToken {
             name,
@@ -14237,6 +14242,75 @@ async fn a_renewal_hands_a_new_secret_and_stops_the_old_one_at_once() {
     assert!(answer.contains("token_revoked"), "{answer}");
     let (status, _) = token_call(&repo, "GET", "/tokens/current", &made.secret).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+/// #481: a renewal may name new scopes, checked as a create's; that is
+/// how `projects:close` is added to a token that parks. The old secret
+/// stops, so it never gains the power; a token can't do it for itself.
+#[tokio::test]
+async fn a_renewal_can_add_a_scope_and_only_with_a_new_secret() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    let owner = fake_claims().sub;
+    let old = repo.add_scoped(
+        &owner,
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesWrite],
+    );
+    let renew = format!("/tokens/{old}/renew");
+
+    // A token can't widen itself, even naming its own scopes.
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo.clone());
+    let (status, _) = token_call_with(
+        state,
+        "POST",
+        &renew,
+        TOKEN_A,
+        r#"{"days":7,"scopes":["nodes:write","projects:close"]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let app = token_routes_app(&repo, fake_claims());
+    // No scope at all is refused from the request, and nothing changes.
+    let (status, body) = admin_call(&app, "POST", &renew, r#"{"days":7,"scopes":[]}"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("at least one scope"), "{body}");
+    let (status, _) = token_call(&repo, "GET", "/tokens/current", TOKEN_A).await;
+    assert_eq!(status, StatusCode::OK);
+    // A word that is no scope is refused too.
+    let (status, _) = admin_call(
+        &app,
+        "POST",
+        &renew,
+        r#"{"days":7,"scopes":["everything"]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, body) = admin_call(
+        &app,
+        "POST",
+        &renew,
+        r#"{"days":7,"scopes":["projects:close","nodes:write","nodes:write"]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let made: common::api_token::CreatedToken = serde_json::from_str(&body).unwrap();
+    let mut want = vec![Scope::NodesWrite, Scope::ProjectsClose];
+    want.sort();
+    assert_eq!(made.token.scopes, want);
+    // The old secret, which never had the scope, stops at once.
+    let (status, answer) = token_call(&repo, "GET", "/tokens/current", TOKEN_A).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(answer.contains("token_revoked"), "{answer}");
+    let (status, answer) = token_call(&repo, "GET", "/tokens/current", &made.secret).await;
+    assert_eq!(status, StatusCode::OK);
+    let me: common::api_token::TokenSelf = serde_json::from_str(&answer).unwrap();
+    assert_eq!(me.scopes, want);
 }
 
 #[tokio::test]

@@ -26,7 +26,7 @@ use axum::{
 use common::{
     api_token::{
         CreateToken, CreatedToken, RenewToken, SECRET_PREFIX, TokenSelf, TokenSummary,
-        display_prefix, normalize, renew_days,
+        display_prefix, normalize, renew_days, renew_scopes,
     },
     auth::AuthClaims,
     when::Timestamp,
@@ -141,7 +141,9 @@ async fn current(
 }
 
 /// A new secret for a token, with its name, note and scopes; the old
-/// secret stops at once. A revoked token is not renewed (422).
+/// secret stops at once. A revoked token is not renewed (422). The body
+/// may name new scopes (#481), checked as a create's: this is the only
+/// way a token's scopes change, so a secret never gains a power.
 async fn renew(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
@@ -151,6 +153,7 @@ async fn renew(
 ) -> Result<(StatusCode, Json<CreatedToken>), ApiError> {
     session_only(caller.as_ref())?;
     let days = renew_days(&req).map_err(|e| ApiError::Validation(e.to_string()))?;
+    let scopes = renew_scopes(&req).map_err(|e| ApiError::Validation(e.to_string()))?;
     let secret = new_secret()?;
     let new_id = Uuid::new_v4();
     match state
@@ -160,6 +163,7 @@ async fn renew(
             id,
             new_id,
             days,
+            scopes.as_deref(),
             &display_prefix(&secret),
             &hash(&secret),
         )
