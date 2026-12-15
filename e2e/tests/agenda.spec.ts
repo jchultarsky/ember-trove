@@ -2,6 +2,7 @@ import {
   test,
   expect,
   createNode,
+  addTask,
   createProject,
   deleteNodesByPrefix,
   localISO,
@@ -119,16 +120,22 @@ test('a call that has taken place offers its debrief instead of Prep', async ({ 
 });
 
 const isEvents = (url: URL) => url.pathname === '/api/events';
+const isAllTasks = (url: URL) => url.pathname === '/api/tasks/all';
 
 test('the agenda is absent when the window is empty, and a failed read says so', async ({ page }) => {
-  // Fake an empty window, so other specs' events can't fill it.
+  // Fake an empty window, so other specs' events can't fill it, and no
+  // open tasks: other specs' focus and due tasks are on the Agenda too
+  // (#467, #482).
   const empty = (route: import('@playwright/test').Route) =>
     route.fulfill({ json: { events: [], more: false, may_add: true } });
+  const noTasks = (route: import('@playwright/test').Route) => route.fulfill({ json: [] });
   await page.route(isEvents, empty);
+  await page.route(isAllTasks, noTasks);
   await myDay(page);
   await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('agenda')).toHaveCount(0);
   await page.unroute(isEvents, empty);
+  await page.unroute(isAllTasks, noTasks);
 
   const failed = (route: import('@playwright/test').Route) => route.fulfill({ status: 500, body: '' });
   await page.route(isEvents, failed);
@@ -137,4 +144,43 @@ test('the agenda is absent when the window is empty, and a failed read says so',
   // The tasks below are untouched.
   await expect(page.getByTestId('zone-today')).toBeVisible();
   await page.unroute(isEvents, failed);
+});
+
+test('every task in My Day is on the Agenda\'s Today, whatever its due date (#482)', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const project = await createProject(request, `${PREFIX}focus ${stamp}`);
+  const dueToday = await addTask(request, project.id, {
+    title: `focus due today ${stamp}`,
+    due_date: localISO(0),
+    focus_date: localISO(0),
+  });
+  const carried = await addTask(request, project.id, {
+    title: `focus carried ${stamp}`,
+    due_date: localISO(-2),
+    focus_date: localISO(-1),
+  });
+  await myDay(page);
+  const todayDay = page.locator(`[data-testid="agenda-day"][data-date="${localISO(0)}"]`);
+  const rowOf = (id: string) => todayDay.locator(`[data-agenda-task="${id}"]`);
+  await expect(rowOf(dueToday.id)).toBeVisible();
+  await expect(rowOf(dueToday.id).getByTestId('agenda-carried')).toHaveCount(0);
+  await expect(rowOf(carried.id)).toBeVisible();
+  await expect(rowOf(carried.id).getByTestId('agenda-carried')).toBeVisible();
+  // The short My Day list still has both.
+  const zone = page.getByTestId('zone-today');
+  await expect(zone.locator(`[data-task-id="${dueToday.id}"]`)).toBeVisible();
+  await expect(zone.locator(`[data-task-id="${carried.id}"]`)).toBeVisible();
+
+  // Completing one, and taking the other off My Day, takes them off.
+  const done = await request.patch(`/api/tasks/${dueToday.id}`, { data: { status: 'done' } });
+  expect(done.ok(), await done.text()).toBeTruthy();
+  const off = await request.patch(`/api/tasks/${carried.id}`, { data: { focus_date: null } });
+  expect(off.ok(), await off.text()).toBeTruthy();
+  await myDay(page);
+  await expect(page.getByTestId('zone-today')).toBeVisible();
+  await expect(page.locator(`[data-agenda-task="${dueToday.id}"]`)).toHaveCount(0);
+  await expect(page.locator(`[data-agenda-task="${carried.id}"]`)).toHaveCount(0);
 });
