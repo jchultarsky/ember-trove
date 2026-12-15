@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.76.0] - 2026-12-15
+
 ### Added
 
 - **A token's row says what it can't do** (#485), such as "Can't: close
