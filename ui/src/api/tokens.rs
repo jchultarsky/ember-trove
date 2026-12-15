@@ -32,8 +32,13 @@ pub async fn delete_token(id: Uuid) -> Result<(), UiError> {
     delete_empty(&format!("/tokens/{id}")).await
 }
 
-/// A new secret for a token (same name, note and scopes); the old one
-/// stops at once. The answer holds the secret, once.
-pub async fn renew_token(id: Uuid, days: u16) -> Result<CreatedToken, UiError> {
-    post_json(&format!("/tokens/{id}/renew"), &RenewToken { days }).await
+/// A new secret for a token (same name and note; the same scopes unless
+/// `scopes` names others, #481); the old one stops at once. The answer
+/// holds the secret, once.
+pub async fn renew_token(
+    id: Uuid,
+    days: u16,
+    scopes: Option<Vec<common::api_token::Scope>>,
+) -> Result<CreatedToken, UiError> {
+    post_json(&format!("/tokens/{id}/renew"), &RenewToken { days, scopes }).await
 }

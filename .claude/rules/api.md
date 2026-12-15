@@ -2343,6 +2343,13 @@ cargo check && cargo clippy -- -D warnings
   active-count bound, all in one transaction. Two renewals of one token
   make one new token (`a_renewal_replaces_a_token_in_one_step`). The
   page renews for `lifetime_days` of the old token.
+  - **A renewal is the only way a token's scopes change** (#481, owner
+    decision 2026-12-15). The body's optional `scopes` (`renew_scopes`,
+    checked as a create's) replace the old ones in the insert
+    (`COALESCE($8::text[], scopes)`); none keeps them. **Never add an
+    in-place scope edit**: it would give a power to a secret that may
+    already have leaked. A renewal mints a new secret and stops the old
+    (`a_renewal_can_add_a_scope_and_only_with_a_new_secret`).
 - **`GET /tokens/current`** is the only token route a token may call:
   `common::api_token::SELF_ROUTE`, allowed for every scope by
   `token_may_call` (the auth layer's one rule), and kept out of

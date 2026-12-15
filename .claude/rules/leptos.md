@@ -1196,7 +1196,10 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   (`activity_lines::action_detail`, `common::activity::made_with_token`).
   Renew (a row's, asked with `InlineConfirm`) hands its secret to the
   page's one `secret` signal through `on_renewed.try_run`: the same
-  `Reveal`, scrolled into view.
+  `Reveal`, scrolled into view. The create form and a renewal share
+  `ScopeChoices`, which ticks through `common::api_token::ticked`
+  (`nodes:write` brings `projects:close`, which can be unticked; owner
+  decision, #481). A renewal sends `scopes` only when they changed.
 - **Usage counters** (`ui/src/usage.rs`, `common::usage`): `Layout`
   counts the page on every path change and sends the counts once a
   minute (`SEND_EVERY_MS`) and on `visibilitychange` (hidden) and

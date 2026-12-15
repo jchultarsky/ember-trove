@@ -24438,7 +24438,7 @@ async fn a_renewal_replaces_a_token_in_one_step(pool: PgPool) {
     // At the limit, a renewal still goes through: the old one stops.
     let fresh = uuid::Uuid::new_v4();
     let Renewed::Yes(made) = repo
-        .renew("alice", old, fresh, 30, "q", &[100; 32])
+        .renew("alice", old, fresh, 30, None, "q", &[100; 32])
         .await
         .unwrap()
     else {
@@ -24462,13 +24462,13 @@ async fn a_renewal_replaces_a_token_in_one_step(pool: PgPool) {
     );
 
     assert_eq!(
-        repo.renew("alice", old, uuid::Uuid::new_v4(), 7, "r", &[101; 32])
+        repo.renew("alice", old, uuid::Uuid::new_v4(), 7, None, "r", &[101; 32])
             .await
             .unwrap(),
         Renewed::Revoked
     );
     assert_eq!(
-        repo.renew("bob", fresh, uuid::Uuid::new_v4(), 7, "r", &[102; 32])
+        repo.renew("bob", fresh, uuid::Uuid::new_v4(), 7, None, "r", &[102; 32])
             .await
             .unwrap(),
         Renewed::Missing
@@ -24478,10 +24478,51 @@ async fn a_renewal_replaces_a_token_in_one_step(pool: PgPool) {
         TokenStatus::Active
     );
 
+    // #481: a renewal may replace the scopes; the name and note stay.
+    let widened = uuid::Uuid::new_v4();
+    let Renewed::Yes(wide) = repo
+        .renew(
+            "alice",
+            fresh,
+            widened,
+            7,
+            Some(&[Scope::NodesWrite, Scope::ProjectsClose]),
+            "w",
+            &[105; 32],
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("renewed")
+    };
+    assert_eq!(wide.scopes, vec![Scope::NodesWrite, Scope::ProjectsClose]);
+    assert_eq!(wide.name, "Muse");
+    assert_eq!(
+        repo.get("alice", fresh).await.unwrap().unwrap().status,
+        TokenStatus::Revoked
+    );
+    let fresh = widened;
+
     // Two renewals at once: one wins, the other finds it revoked.
     let (a, b) = tokio::join!(
-        repo.renew("alice", fresh, uuid::Uuid::new_v4(), 7, "s", &[103; 32]),
-        repo.renew("alice", fresh, uuid::Uuid::new_v4(), 7, "t", &[104; 32]),
+        repo.renew(
+            "alice",
+            fresh,
+            uuid::Uuid::new_v4(),
+            7,
+            None,
+            "s",
+            &[103; 32]
+        ),
+        repo.renew(
+            "alice",
+            fresh,
+            uuid::Uuid::new_v4(),
+            7,
+            None,
+            "t",
+            &[104; 32]
+        ),
     );
     let outcomes = [a.unwrap(), b.unwrap()];
     assert_eq!(
