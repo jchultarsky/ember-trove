@@ -714,6 +714,9 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   a `LoadError`. My Day's Enter key leaves a focused link to the
   browser (`active_element_is_link`): Enter on an Agenda link opened the
   highlighted task.
+  Every task in My Day's focus list is on the Agenda's Today
+  (`agenda::in_focus`, #482), whatever its due date; only finishing it
+  or taking it off My Day removes it. Don't filter it by date again.
 - **The prep sheet is a view over reads that exist** (#449;
   `prep_sheet.rs`, rules in `common::prep`): the node, its Brief, tasks,
   events (`NodeEvents`), People, the reader's own company links, notes

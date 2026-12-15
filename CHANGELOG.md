@@ -6,6 +6,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The Agenda lists every task in My Day** (#482). A task marked for My
+  Day (focused today, or carried from an earlier day) is now on the
+  Agenda's Today whatever its due date: due today, past due, later, or
+  none. A carried one shows "carried Dec 14". Completing it, or taking
+  it off My Day, takes it off the Agenda; the date never does. The short
+  Today list is unchanged, so these tasks show in both (accepted).
+  Rules in `common::agenda` (`in_focus`, `carried_from`, `task_day`).
+
 ## [3.74.0] - 2026-12-14
 
 ### Added
