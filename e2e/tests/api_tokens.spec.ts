@@ -6,6 +6,7 @@ import {
   createProject,
   tasksOf,
   deleteNodesByPrefix,
+  localISO,
   type APIRequestContext,
   type Page,
 } from './fixtures';
@@ -642,4 +643,87 @@ test('favorites:write manages node favorites and never sees a web link', async (
   } finally {
     await wipeLinks();
   }
+});
+
+// #487: what the Review lists as not debriefed, a token can settle.
+test("events:write writes a call's debrief, marked, and says when none is needed", async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const project = await createProject(request, `${NOTE_NODES}debrief ${stamp}`);
+  const yesterday = localISO(-1);
+  const eventOf = async (title: string) =>
+    (
+      await (
+        await request.post('/api/events', {
+          data: { title: `${NOTE_NODES}${title} ${stamp}`, on_day: yesterday, node_id: project.id },
+        })
+      ).json()
+    ).id as string;
+  const call = await eventOf('call');
+  const trip = await eventOf('trip');
+  const secret = await makeToken(page, 'e2e tok debrief', { also: ['events:write', 'events:read'] });
+  const as = asToken(secret);
+  const debrief = (data: object) =>
+    request.post(`/api/nodes/${project.id}/debrief`, {
+      ...as,
+      data: { event_id: call, note: `agreed ${stamp}`, today: localISO(0), ...data },
+    });
+
+  const tasks = await debrief({ we_owe: [{ title: 'send it' }] });
+  expect(tasks.status()).toBe(403);
+  expect(await tasks.text()).toContain('tasks:write');
+  expect((await debrief({ brief: { pitch: 'new' } })).status()).toBe(422);
+  expect((await debrief({})).status()).toBe(201);
+  expect((await request.put(`/api/events/${trip}/no-debrief-needed`, as)).status()).toBe(204);
+
+  const read = async (id: string) => (await request.get(`/api/events/${id}`, as)).json();
+  expect((await read(call)).debriefed).toBe(true);
+  expect((await read(trip)).no_debrief_needed).toBe(true);
+  expect((await tasksOf(request, project.id)).length).toBe(0);
+
+  await page.goto(`/nodes/${project.id}`);
+  const note = page.getByTestId('history-note').filter({ hasText: `agreed ${stamp}` });
+  await expect(note.getByTestId('note-via-token')).toBeVisible();
+});
+
+// #488: two scopes, a limit below the app's, and no delete.
+test('files:write attaches a file, files:read gets it back, and neither deletes', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const project = await createProject(request, `${NOTE_NODES}files ${stamp}`);
+  const writer = asToken(await makeToken(page, 'e2e tok upload', { also: ['files:write'] }));
+  const reader = asToken(await makeToken(page, 'e2e tok download', { also: ['files:read'] }));
+  const url = `/api/nodes/${project.id}/attachments`;
+  const file = (buffer: Buffer) => ({
+    multipart: { file: { name: `summary-${stamp}.txt`, mimeType: 'text/plain', buffer } },
+  });
+
+  const made = await request.post(url, { ...writer, ...file(Buffer.from(`hello ${stamp}`)) });
+  expect(made.status()).toBe(201);
+  const id = (await made.json()).id as string;
+  const big = await request.post(url, { ...writer, ...file(Buffer.alloc(10 * 1024 * 1024 + 1, 'x')) });
+  expect(big.status()).toBe(422);
+  expect(await big.text()).toContain('10 MB');
+
+  const refused = await request.get(url, writer);
+  expect(refused.status()).toBe(403);
+  expect(await refused.text()).toContain('files:read');
+  expect((await request.post(url, { ...reader, ...file(Buffer.from('x')) })).status()).toBe(403);
+  const listed = await (await request.get(url, reader)).json();
+  expect(listed.map((a: { id: string }) => a.id)).toEqual([id]);
+  const got = await request.get(`/api/attachments/${id}/download`, reader);
+  expect(await got.text()).toBe(`hello ${stamp}`);
+  for (const as of [writer, reader]) {
+    expect((await request.delete(`/api/attachments/${id}`, as)).status()).toBe(403);
+  }
+
+  const audit = await (
+    await request.get(`/api/nodes/${project.id}/activity?scope=audit`)
+  ).json();
+  const upload = audit.find((e: { action: string }) => e.action === 'attachment_uploaded');
+  expect(upload?.metadata?.via_token).toBe(true);
 });

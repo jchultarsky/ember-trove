@@ -1261,9 +1261,32 @@ async fn list_attachments(
     Ok(Json(attachments))
 }
 
+/// A multipart field's bytes. `most` is a token's limit (#488): reading
+/// stops at it, so a refused file is never held whole.
+async fn read_upload(
+    mut field: axum::extract::multipart::Field<'_>,
+    most: Option<usize>,
+) -> Result<Bytes, ApiError> {
+    let failed = |e| ApiError::Validation(format!("read multipart field: {e}"));
+    let Some(most) = most else {
+        return field.bytes().await.map_err(failed);
+    };
+    let mut data = Vec::new();
+    while let Some(chunk) = field.chunk().await.map_err(failed)? {
+        if data.len() + chunk.len() > most {
+            return Err(ApiError::Validation(
+                common::api_token::UPLOAD_TOO_LARGE.to_string(),
+            ));
+        }
+        data.extend_from_slice(&chunk);
+    }
+    Ok(Bytes::from(data))
+}
+
 async fn upload_attachment(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path(id): Path<Uuid>,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<Attachment>), ApiError> {
@@ -1319,10 +1342,10 @@ async fn upload_attachment(
         )));
     }
 
-    let data: Bytes = field
-        .bytes()
-        .await
-        .map_err(|e| ApiError::Validation(format!("read multipart field: {e}")))?;
+    let most = caller
+        .is_some()
+        .then_some(common::api_token::MAX_UPLOAD_BYTES);
+    let data = read_upload(field, most).await?;
     let size_bytes = data.len() as i64;
 
     // Generate a unique S3 key: <node_id>/<uuid>/<filename>
@@ -1351,12 +1374,16 @@ async fn upload_attachment(
         }
     };
 
+    let mut metadata = json!({ "filename": filename, "content_type": content_type });
+    if caller.is_some() {
+        metadata["via_token"] = json!(true);
+    }
     log_activity(
         &state,
         NodeId(id),
         &claims,
         ActivityAction::AttachmentUploaded,
-        json!({ "filename": filename, "content_type": content_type }),
+        metadata,
     )
     .await;
     Ok((StatusCode::CREATED, Json(attachment)))

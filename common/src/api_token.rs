@@ -99,7 +99,23 @@ pub enum Scope {
     /// (`favorite::token_sees`), and never the node-wide pin flag.
     #[serde(rename = "favorites:write")]
     FavoritesWrite,
+    /// List a node's attachments and download one (#488, owner decision
+    /// 2026-12-15). Its own scope: a file can hold far more than a note,
+    /// so neither `nodes:read` nor `files:write` opens it.
+    #[serde(rename = "files:read")]
+    FilesRead,
+    /// Upload a file to a node the owner may edit (#488), up to
+    /// [`MAX_UPLOAD_BYTES`]. Never read, replace or delete one.
+    #[serde(rename = "files:write")]
+    FilesWrite,
 }
+
+/// The largest file a token may upload (#488): below the app's own limit
+/// of 50 MB, so a leaked token fills the store more slowly.
+pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
+
+/// The refusal of a token's upload past [`MAX_UPLOAD_BYTES`].
+pub const UPLOAD_TOO_LARGE: &str = "a token may upload a file of up to 10 MB";
 
 impl Scope {
     pub const ALL: &'static [Scope] = &[
@@ -115,6 +131,8 @@ impl Scope {
         Scope::EventsWrite,
         Scope::ProjectsClose,
         Scope::FavoritesWrite,
+        Scope::FilesRead,
+        Scope::FilesWrite,
     ];
 
     #[must_use]
@@ -132,6 +150,8 @@ impl Scope {
             Scope::EventsWrite => "events:write",
             Scope::ProjectsClose => "projects:close",
             Scope::FavoritesWrite => "favorites:write",
+            Scope::FilesRead => "files:read",
+            Scope::FilesWrite => "files:write",
         }
     }
 
@@ -153,9 +173,11 @@ impl Scope {
             Scope::EdgesWrite => "link nodes",
             Scope::PeopleWrite => "add people",
             Scope::EventsRead => "read events",
-            Scope::EventsWrite => "add events",
+            Scope::EventsWrite => "add events or debriefs",
             Scope::ProjectsClose => "close Projects",
             Scope::FavoritesWrite => "manage Favorites",
+            Scope::FilesRead => "read files",
+            Scope::FilesWrite => "upload files",
         }
     }
 
@@ -209,8 +231,17 @@ impl Scope {
                  on them."
             }
             Scope::EventsWrite => {
-                "Add events, and name one of your people on an event. A token can't change \
-                 or delete an event."
+                "Add events, name one of your people on an event, write the debrief note of \
+                 a call, and mark a call \"No debrief needed\" or take that mark off. Tasks in \
+                 a debrief need tasks:write too. A token can't change or delete an event."
+            }
+            Scope::FilesRead => {
+                "List the files attached to a node you can read, and download them. Nothing \
+                 can be changed."
+            }
+            Scope::FilesWrite => {
+                "Attach a file of up to 10 MB to a node you can edit. Activity says the token \
+                 did it. A token can't delete a file, and reading one needs files:read."
             }
             Scope::ProjectsClose => {
                 "Close a Project you can edit, as complete or cancelled; it needs nodes:write \
@@ -232,7 +263,7 @@ impl Scope {
 /// the router matched it) and the scope it needs. Anything else is refused.
 ///
 /// SECURITY: only add a route here after asking what it answers. The
-/// export, people (but their directory), companies, events, attachments, webhooks, permissions,
+/// export, people (but their directory), companies, webhooks, permissions,
 /// admin, metrics, backups, auth and token routes are left out on purpose.
 pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("GET", "/nodes", Scope::NodesRead),
@@ -289,6 +320,19 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("GET", "/nodes/{id}/events", Scope::EventsRead),
     ("POST", "/events", Scope::EventsWrite),
     ("PUT", "/events/{id}/people/{person_id}", Scope::EventsWrite),
+    // The debrief (#487, owner decision 2026-12-15): what a token's may
+    // hold is `debrief_refusal`. The mark is the owner's own screen state.
+    ("POST", "/nodes/{node_id}/debrief", Scope::EventsWrite),
+    ("PUT", "/events/{id}/no-debrief-needed", Scope::EventsWrite),
+    (
+        "DELETE",
+        "/events/{id}/no-debrief-needed",
+        Scope::EventsWrite,
+    ),
+    // Files (#488): delete stays closed to every token.
+    ("GET", "/nodes/{id}/attachments", Scope::FilesRead),
+    ("GET", "/attachments/{id}/download", Scope::FilesRead),
+    ("POST", "/nodes/{id}/attachments", Scope::FilesWrite),
     // favorites:write (#472): the owner's node favorites only, decided in
     // the routes (`favorite::token_sees`).
     ("GET", "/favorites", Scope::FavoritesWrite),
@@ -333,6 +377,52 @@ pub fn state_change_refusal(
         "this token's scopes don't include closing a project (complete or cancelled); \
          it needs projects:close",
     )
+}
+
+/// Why a token's debrief is refused, from its scopes and the request
+/// alone, or `None` when it may go on (#487).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DebriefRefusal {
+    /// Names no call: that is a plain note, which is `notes:write`'s.
+    NoCall,
+    /// Holds a Brief, which has its own route, version check and scope.
+    Brief,
+    /// Holds tasks, which need `tasks:write`.
+    Tasks,
+}
+
+impl DebriefRefusal {
+    #[must_use]
+    pub fn says(self) -> &'static str {
+        match self {
+            DebriefRefusal::NoCall => "a token's debrief must name its call (event_id)",
+            DebriefRefusal::Brief => {
+                "a token's debrief can't carry a Brief; save it with PUT /nodes/{id}/brief, \
+                 which needs nodes:write"
+            }
+            DebriefRefusal::Tasks => {
+                "this token's scopes don't include adding tasks; a debrief with tasks needs \
+                 tasks:write"
+            }
+        }
+    }
+}
+
+#[must_use]
+pub fn debrief_refusal(
+    scopes: &[Scope],
+    req: &crate::debrief::DebriefRequest,
+) -> Option<DebriefRefusal> {
+    if req.event_id.is_none() {
+        return Some(DebriefRefusal::NoCall);
+    }
+    if req.brief.is_some() {
+        return Some(DebriefRefusal::Brief);
+    }
+    if !(req.we_owe.is_empty() && req.they_owe.is_empty()) && !scopes.contains(&Scope::TasksWrite) {
+        return Some(DebriefRefusal::Tasks);
+    }
+    None
 }
 
 /// How a change made with a token says so on a page (#412): with the
@@ -1006,7 +1096,7 @@ mod tests {
             ("PUT", "/api/nodes/{node_id}/people/{membership_id}"),
             ("DELETE", "/api/nodes/{node_id}/people/{membership_id}"),
             ("POST", "/api/people/{id}/merge"),
-            ("GET", "/api/attachments/{id}/download"),
+            ("DELETE", "/api/attachments/{id}"),
             ("GET", "/api/webhooks"),
             ("GET", "/api/nodes/{id}/permissions"),
             ("GET", "/api/admin/users"),
@@ -1047,6 +1137,65 @@ mod tests {
             "/api/nodes/{id}/project-state"
         ));
         assert_eq!(Scope::parse("projects:close"), Some(Scope::ProjectsClose));
+    }
+
+    #[test]
+    fn a_tokens_debrief_names_its_call_and_holds_no_brief_and_tasks_only_by_scope() {
+        let req = |v: serde_json::Value| -> crate::debrief::DebriefRequest {
+            serde_json::from_value(v).unwrap()
+        };
+        let id = uuid::Uuid::from_u128(1);
+        let events = [Scope::EventsWrite];
+        let both = [Scope::EventsWrite, Scope::TasksWrite];
+        let note = req(serde_json::json!({"event_id": id, "note": "n", "today": "2026-12-15"}));
+        assert_eq!(debrief_refusal(&events, &note), None);
+        let no_call = req(serde_json::json!({"note": "n", "today": "2026-12-15"}));
+        assert_eq!(
+            debrief_refusal(&both, &no_call),
+            Some(DebriefRefusal::NoCall)
+        );
+        let brief = req(
+            serde_json::json!({"event_id": id, "note": "n", "today": "2026-12-15",
+            "brief": {"headline": "h"}}),
+        );
+        assert_eq!(debrief_refusal(&both, &brief), Some(DebriefRefusal::Brief));
+        for tasks in [
+            serde_json::json!({"event_id": id, "today": "2026-12-15",
+                "we_owe": [{"title": "t"}]}),
+            serde_json::json!({"event_id": id, "today": "2026-12-15",
+                "they_owe": [{"title": "t", "on": {"person": id}}]}),
+        ] {
+            let tasks = req(tasks);
+            assert_eq!(
+                debrief_refusal(&events, &tasks),
+                Some(DebriefRefusal::Tasks)
+            );
+            assert_eq!(debrief_refusal(&both, &tasks), None);
+        }
+        assert!(DebriefRefusal::Tasks.says().contains("tasks:write"));
+    }
+
+    #[test]
+    fn files_have_two_scopes_that_nothing_else_implies_and_no_delete() {
+        let read = [
+            ("GET", "/api/nodes/{id}/attachments"),
+            ("GET", "/api/attachments/{id}/download"),
+        ];
+        let up = ("POST", "/api/nodes/{id}/attachments");
+        for s in Scope::ALL {
+            for (m, p) in read {
+                assert_eq!(token_may_call(&[*s], m, p), *s == Scope::FilesRead, "{s:?}");
+            }
+            assert_eq!(
+                token_may_call(&[*s], up.0, up.1),
+                *s == Scope::FilesWrite,
+                "{s:?}"
+            );
+            assert!(!token_may_call(&[*s], "DELETE", "/api/attachments/{id}"));
+        }
+        assert_eq!(Scope::parse("files:read"), Some(Scope::FilesRead));
+        assert_eq!(Scope::parse("files:write"), Some(Scope::FilesWrite));
+        assert!(UPLOAD_TOO_LARGE.contains(&format!("{} MB", MAX_UPLOAD_BYTES / 1024 / 1024)));
     }
 
     #[test]
@@ -1108,9 +1257,20 @@ mod tests {
                 Scope::EventsRead => assert!(*m == "GET", "{m} {p}"),
                 Scope::EventsWrite => assert!(
                     (*m == "POST" && *p == "/events")
-                        || (*m == "PUT" && *p == "/events/{id}/people/{person_id}"),
+                        || (*m == "PUT" && *p == "/events/{id}/people/{person_id}")
+                        || (*m == "POST" && *p == "/nodes/{node_id}/debrief")
+                        || (["PUT", "DELETE"].contains(m)
+                            && *p == "/events/{id}/no-debrief-needed"),
                     "{m} {p}"
                 ),
+                Scope::FilesRead => assert!(
+                    *m == "GET"
+                        && ["/nodes/{id}/attachments", "/attachments/{id}/download"].contains(p),
+                    "{m} {p}"
+                ),
+                Scope::FilesWrite => {
+                    assert!(*m == "POST" && *p == "/nodes/{id}/attachments", "{m} {p}");
+                }
                 Scope::TasksWrite => assert!(
                     (*m == "POST" && ["/nodes/{node_id}/tasks", "/tasks"].contains(p))
                         || (*m == "PATCH" && *p == "/tasks/{id}"),

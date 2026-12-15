@@ -11,6 +11,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - **A token's row says what it can't do** (#485), such as "Can't: close
   Projects", so a missing scope is seen before a call is refused. Renew
   can add the scope.
+- **Tokens can write a call's debrief** (#487). With `events:write`,
+  `POST /nodes/{id}/debrief` takes a note on a named call, marked as made
+  with a token, and `PUT` / `DELETE /events/{id}/no-debrief-needed` says
+  that a call needs none. Tasks in a debrief also need `tasks:write`; a
+  Brief keeps its own route.
+- **Tokens can attach and read files** (#488), with two new scopes that
+  are off by default: `files:write` uploads a file of up to 10 MB to a
+  node, and `files:read` lists and downloads them. Neither implies the
+  other. Activity says when a token attached the file.
+
+### Security
+
+- Tokens you have already made hold neither file scope; only a renewal
+  adds one. **A token that holds `events:write` can now write debriefs**
+  and set "No debrief needed", without a renewal. No token can delete a
+  file.
 
 ## [3.75.0] - 2026-12-15
 

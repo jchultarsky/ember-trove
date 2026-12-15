@@ -25327,15 +25327,22 @@ mod debrief_tests {
         };
         let p = plan(&request(PartyRef::Person(ada), Some(brief)), Some(call)).unwrap();
         let made = PgDebriefRepo::new(pool.clone())
-            .record(node, &actor("ann"), p)
+            .record(
+                node,
+                &actor("ann"),
+                p,
+                Some(&common::note::ViaToken {
+                    id: uuid::Uuid::from_u128(7),
+                    name: "Muse".into(),
+                }),
+            )
             .await
             .unwrap();
-        assert!(
-            made.note
-                .unwrap()
-                .body
-                .starts_with("**Debrief: Check-in call")
-        );
+        let note = made.note.unwrap();
+        assert!(note.body.starts_with("**Debrief: Check-in call"));
+        // Sent with a token (#487): the note says so, like any a token adds.
+        assert!(note.via_token);
+        assert_eq!(note.via_token_name.as_deref(), Some("Muse"));
         assert_eq!(made.we_owe.len(), 1);
         assert_eq!(made.we_owe[0].due_date, Some(day(12)));
         assert_eq!(made.they_owe[0].status, common::task::TaskStatus::Waiting);
@@ -25505,7 +25512,7 @@ mod debrief_tests {
         };
         let repo = PgDebriefRepo::new(pool.clone());
         let p = plan(&request(PartyRef::Person(anns), Some(brief())), None).unwrap();
-        let err = repo.record(node, &actor("bob"), p).await.unwrap_err();
+        let err = repo.record(node, &actor("bob"), p, None).await.unwrap_err();
         assert!(matches!(err, EmberTroveError::NotFound(_)), "{err:?}");
         assert_eq!(counts(&pool, node).await, (0, 0, 0, 0));
 
@@ -25520,9 +25527,12 @@ mod debrief_tests {
             None,
         )
         .unwrap();
-        repo.record(node, &actor("ann"), first).await.unwrap();
+        repo.record(node, &actor("ann"), first, None).await.unwrap();
         let stale = plan(&request(PartyRef::Person(anns), Some(brief())), None).unwrap();
-        let err = repo.record(node, &actor("ann"), stale).await.unwrap_err();
+        let err = repo
+            .record(node, &actor("ann"), stale, None)
+            .await
+            .unwrap_err();
         assert!(
             matches!(err, EmberTroveError::PreconditionFailed(_)),
             "{err:?}"

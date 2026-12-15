@@ -1101,7 +1101,13 @@ cargo check && cargo clippy -- -D warnings
   transaction opens.
 - A party not the caller's own fails `set_on` (404) and the whole
   debrief rolls back (`a_debrief_that_fails_anywhere_writes_nothing`).
-- Not in `api_token::ROUTES`: a debrief is the owner's own act.
+- **With a token** (#487, owner decision 2026-12-15): `events:write`, held
+  to `common::api_token::debrief_refusal`, decided from the scopes and
+  the request before any lookup: the call is named (else it is a plain
+  note, `notes:write`'s), no Brief (422: it has its own route and
+  version), tasks only with `tasks:write` (403). The note carries the
+  token's mark. `debriefed` is never settable: it means a note links the
+  call.
 - Each task made is told with `dispatch_task_event(EVENT_TASK_CREATED)`.
 
 ## Debriefed and "No debrief needed" (#460; migration 079)
@@ -2323,7 +2329,7 @@ cargo check && cargo clippy -- -D warnings
   the token holds, or it is 403 before the handler runs. A new route is
   closed to tokens until it is added there, after asking what it
   answers. Never add the export, people, companies, events,
-  attachments, webhooks, permissions, admin, metrics, backups, auth,
+  attachments (they have `files:read`), webhooks, permissions, admin, metrics, backups, auth,
   usage or token routes to `nodes:read`.
   `nodes_read_only_reads_and_notes_write_only_adds_notes` holds each
   scope to what it says.
@@ -2441,7 +2447,9 @@ cargo check && cargo clippy -- -D warnings
   2026-12-06): `nodes:create` (`POST /nodes`), `edges:write` (`POST
   /edges`), `people:write` (`POST /people`, `POST /nodes/{node_id}/people`),
   `events:read` (`GET /events`, `/events/{id}`, `/nodes/{id}/events`),
-  `events:write` (`POST /events`, `PUT /events/{id}/people/{person_id}`).
+  `events:write` (`POST /events`, `PUT /events/{id}/people/{person_id}`;
+  since #487 also `POST /nodes/{node_id}/debrief` and `PUT`/`DELETE
+  /events/{id}/no-debrief-needed`, the owner's own review mark).
   Every route keeps its own checks; the gate only lets it run.
   `each_create_scope_opens_its_routes_and_no_change_or_delete` holds the
   closed list (delete, rename, convert, home replace, person edit,
@@ -2450,6 +2458,15 @@ cargo check && cargo clippy -- -D warnings
     (`node_created(.., via_token)`), so Activity says "via an API
     token". Links, people, memberships and events have no History and
     no mark.
+- **Files** (#488, owner decision 2026-12-15; no migration):
+  `files:read` (`GET /nodes/{id}/attachments`, `GET
+  /attachments/{id}/download`) and `files:write` (`POST
+  /nodes/{id}/attachments`). **SECURITY: neither implies the other, and
+  no other scope implies either**: a file can hold far more than a note.
+  Each route keeps its own checks. A token's upload is held to
+  `MAX_UPLOAD_BYTES` (10 MB; the app's is 50) while it is read
+  (`read_upload`), so a refused file is never held whole. Activity says
+  `"via_token": true`. Delete stays closed to every token.
 - **`tasks:write` adds and changes tasks, nothing more** (owner
   decision 2026-12-06; no migration). Routes: `POST
   /nodes/{node_id}/tasks`, `POST /tasks`, `PATCH /tasks/{id}`, each with
