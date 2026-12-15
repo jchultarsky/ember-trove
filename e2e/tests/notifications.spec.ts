@@ -89,6 +89,33 @@ test('a task due today is in the bell, leads to its row, and is then read', asyn
   ).toHaveAttribute('data-read', 'true');
 });
 
+// #485: what is parked stays out of the day, and is back when it is active.
+test('a parked project is not in the bell until it is active again', async ({ page, request }) => {
+  const stamp = Date.now();
+  const project = await createProject(request, `${MARK}parked ${stamp}`);
+  const title = `${MARK}renew ${stamp}`;
+  await addTask(request, project.id, { title, due_date: localISO(0) });
+  const told = async () => {
+    const resp = await request.get(`/api/notifications?today=${localISO(0)}`);
+    expect(resp.ok()).toBeTruthy();
+    return (await resp.text()).includes(title);
+  };
+  const declare = async (state: string) =>
+    expect(
+      (await request.put(`/api/nodes/${project.id}/project-state`, { data: { state } })).ok(),
+    ).toBeTruthy();
+
+  expect(await told()).toBe(true);
+  await declare('parked');
+  expect(await told()).toBe(false);
+  await page.goto('/tasks/my-day');
+  await expect(page.locator('main')).toBeVisible();
+  const panel = await openBell(page);
+  await expect(panel.getByTestId('notification').filter({ hasText: title })).toHaveCount(0);
+  await declare('active');
+  expect(await told()).toBe(true);
+});
+
 test('dismiss takes an item off, mark all reads the rest, and Escape closes the panel', async ({
   page,
   request,

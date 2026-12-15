@@ -95,6 +95,36 @@ test('the review lists who owes us, what is overdue and the week ahead', async (
   await expect(page.getByTestId('review-quiet')).toBeVisible();
 });
 
+// #485: parking a project takes its tasks out of the review; its events
+// still take place.
+test('a parked project has no tasks in the review, and keeps its events', async ({ page, request }) => {
+  const stamp = Date.now();
+  const parked = await createProject(request, `${MARK}parked ${stamp}`);
+  const active = await createProject(request, `${MARK}active ${stamp}`);
+  const ada = await (
+    await request.post('/api/people', { data: { display_name: `${MARK}Ada ${stamp}` } })
+  ).json();
+  const owedParked = await waitingOn(request, parked.id, `quote ${stamp}`, ada.id, localISO(-10));
+  const owedActive = await waitingOn(request, active.id, `nda ${stamp}`, ada.id, localISO(-10));
+  const dueParked = await addTask(request, parked.id, { title: `draft ${stamp}`, due_date: localISO(4) });
+  const dueActive = await addTask(request, active.id, { title: `deck ${stamp}`, due_date: localISO(4) });
+  const made = await request.post('/api/events', {
+    data: { title: `call ${stamp}`, on_day: localISO(2), at_time: null, label: 'call', body: null, node_id: parked.id },
+  });
+  expect(made.ok()).toBeTruthy();
+  const put = await request.put(`/api/nodes/${parked.id}/project-state`, { data: { state: 'parked' } });
+  expect(put.ok()).toBeTruthy();
+
+  await page.goto('/review');
+  const owed = page.getByTestId('review-they-owe');
+  await expect(owed.locator(`[data-task-id="${owedActive.id}"]`)).toBeVisible();
+  await expect(owed.locator(`[data-task-id="${owedParked.id}"]`)).toHaveCount(0);
+  const ahead = page.getByTestId('review-ahead');
+  await expect(ahead.locator(`[data-task-id="${dueActive.id}"]`)).toBeVisible();
+  await expect(ahead.locator(`[data-task-id="${dueParked.id}"]`)).toHaveCount(0);
+  await expect(ahead.getByTestId('review-event').filter({ hasText: `call ${stamp}` })).toBeVisible();
+});
+
 test('a failed read of the tasks leaves the week ahead on screen', async ({ page, request }) => {
   const stamp = Date.now();
   const project = await createProject(request, `${MARK}p ${stamp}`);
