@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.75.0] - 2026-12-15
+
 ### Added
 
 - **Renew can change a token's scopes** (#481), so `projects:close` can
