@@ -15618,6 +15618,8 @@ async fn favorites_need_their_own_scope_and_the_pin_stays_closed() {
 #[derive(Default)]
 struct StubDebriefRepo {
     calls: std::sync::Mutex<Vec<(NodeId, String, common::debrief::Plan)>>,
+    /// The token each call was made with, by name (`None`: a session).
+    via: std::sync::Mutex<Vec<Option<String>>>,
 }
 
 #[async_trait]
@@ -15627,7 +15629,9 @@ impl crate::repo::debrief::DebriefRepo for StubDebriefRepo {
         node: NodeId,
         actor: &crate::repo::activity::ActivityActor,
         plan: common::debrief::Plan,
+        via: Option<&common::note::ViaToken>,
     ) -> Result<crate::repo::debrief::Recorded, EmberTroveError> {
+        self.via.lock().unwrap().push(via.map(|v| v.name.clone()));
         self.calls
             .lock()
             .unwrap()
@@ -15758,6 +15762,89 @@ async fn a_debrief_is_checked_in_order_and_a_hidden_call_reads_as_missing() {
     );
     assert_eq!(plan.tasks.len(), 2);
     assert_eq!(plan.tasks[1].waiting.as_ref().map(|w| w.1), Some(day(7)));
+}
+
+/// #487: a `debriefs:write` token writes a debrief through the full
+/// router, with the session's checks, and the repo is told the token;
+/// it also marks and unmarks "No debrief needed" for its owner alone.
+/// `events:write` reaches none of the three (403 before the handler).
+#[tokio::test]
+async fn a_debriefs_token_writes_a_debrief_and_its_mark_and_events_write_does_not() {
+    use common::api_token::Scope;
+    let events = Arc::new(StubEventRepo::default());
+    events.rows.lock().unwrap().push(stored_event(
+        Uuid::from_u128(0xdeb1),
+        "someone-else",
+        &common::event::EventInput {
+            title: "Check-in call".into(),
+            on_day: common::when::ymd(2026, 12, 7).unwrap(),
+            at_time: None,
+            label: Some("call".into()),
+            body: None,
+            node_id: Some(NodeId(Uuid::from_u128(AZ_MY_PROJECT))),
+        },
+    ));
+    let debriefs = Arc::new(StubDebriefRepo::default());
+    let state_with = |scopes: &[Scope]| {
+        let tokens = StubTokenRepo::default();
+        tokens.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+        AppState {
+            api_tokens: Arc::new(tokens),
+            events: events.clone(),
+            debriefs: debriefs.clone(),
+            ..test_state()
+        }
+    };
+    let node = Uuid::from_u128(AZ_MY_PROJECT);
+    let path = format!("/nodes/{node}/debrief");
+    let mark = format!("/events/{}/no-debrief-needed", Uuid::from_u128(0xdeb1));
+    let body = serde_json::json!({
+        "event_id": Uuid::from_u128(0xdeb1),
+        "note": "Pilot agreed.",
+        "we_owe": [{ "title": "Send quote" }],
+        "today": "2026-12-09",
+    })
+    .to_string();
+
+    // events:write (and every scope but debriefs:write) is refused at the gate.
+    let other = state_with(&[Scope::EventsWrite, Scope::NotesWrite, Scope::TasksWrite]);
+    let (status, _) = token_call_with(other.clone(), "POST", &path, TOKEN_A, &body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for method in ["PUT", "DELETE"] {
+        let (status, _) = token_call_on(other.clone(), method, &mark, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
+    }
+    assert!(debriefs.calls.lock().unwrap().is_empty());
+    assert!(events.marks.lock().unwrap().is_empty());
+
+    // debriefs:write: the debrief goes through, marked with the token.
+    let deb = state_with(&[Scope::DebriefsWrite]);
+    let (status, text) = token_call_with(deb.clone(), "POST", &path, TOKEN_A, &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{text}");
+    assert_eq!(debriefs.calls.lock().unwrap()[0].1, "test-sub");
+    assert!(
+        debriefs.via.lock().unwrap()[0].is_some(),
+        "the repo is told the token"
+    );
+    // The session's checks still apply: a node the owner can't edit.
+    let foreign = format!("/nodes/{}/debrief", Uuid::from_u128(AZ_FOREIGN_NODE));
+    let (status, _) = token_call_with(deb.clone(), "POST", &foreign, TOKEN_A, &body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(debriefs.calls.lock().unwrap().len(), 1);
+
+    // The mark, for the token's owner alone.
+    for method in ["PUT", "DELETE"] {
+        let (status, _) = token_call_on(deb.clone(), method, &mark, TOKEN_A).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{method}");
+    }
+    let marks = events.marks.lock().unwrap().clone();
+    assert_eq!(
+        marks
+            .iter()
+            .map(|m| (m.1.as_str(), m.2))
+            .collect::<Vec<_>>(),
+        vec![("test-sub", true), ("test-sub", false)]
+    );
 }
 
 #[tokio::test]

@@ -6,6 +6,23 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **API tokens can write a call's debrief** (#487), with a new scope,
+  `debriefs:write`: `POST /api/nodes/{id}/debrief` (the app's own
+  debrief, with the same checks), and `PUT` / `DELETE
+  /api/events/{id}/no-debrief-needed`. An agent can now clear the weekly
+  review's "Calls not debriefed", or dismiss an event that is no call.
+  The note and the Brief a token writes say so, as for `notes:write`
+  and `nodes:write`.
+
+### Security
+
+- `debriefs:write` is its own scope, not part of `events:write`: a
+  debrief writes notes, tasks and a Brief on a Project at once, and a
+  token that only adds events must not. A token still can't change or
+  delete an event, a note or a task.
+
 ## [3.75.0] - 2026-12-15
 
 ### Added

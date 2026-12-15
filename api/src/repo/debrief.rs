@@ -12,7 +12,7 @@ use common::brief::ProjectBrief;
 use common::debrief::Plan;
 use common::error::EmberTroveError;
 use common::id::NodeId;
-use common::note::Note;
+use common::note::{Note, ViaToken};
 use common::task::Task;
 use sqlx::PgPool;
 
@@ -32,11 +32,14 @@ pub trait DebriefRepo: Send + Sync {
     /// Carry out `plan` on `node`, as `actor` (the caller, never anyone
     /// else: the note and the tasks are theirs, and a party must be one
     /// of their own). The route has checked their rights on the node.
+    /// Made with a token (`debriefs:write`, #487), `via` marks the note
+    /// and the Brief with it, as `notes:write` and `nodes:write` do.
     async fn record(
         &self,
         node: NodeId,
         actor: &ActivityActor,
         plan: Plan,
+        via: Option<&ViaToken>,
     ) -> Result<Recorded, EmberTroveError>;
 }
 
@@ -62,6 +65,7 @@ impl DebriefRepo for PgDebriefRepo {
         node: NodeId,
         actor: &ActivityActor,
         plan: Plan,
+        via: Option<&ViaToken>,
     ) -> Result<Recorded, EmberTroveError> {
         let owner = actor.subject_id.as_str();
         // The Brief's mentions, read before the transaction opens: a scan
@@ -82,13 +86,13 @@ impl DebriefRepo for PgDebriefRepo {
         let mut made = Recorded::default();
         if let (Some((fields, expected)), Some((mentioned, unreal))) = (&plan.brief, &brief_scan) {
             let (brief, _) = super::brief::save_on(
-                &mut tx, node, fields, *expected, actor, None, mentioned, unreal,
+                &mut tx, node, fields, *expected, actor, via, mentioned, unreal,
             )
             .await?;
             made.brief = Some(brief);
         }
         if let Some(req) = &plan.note {
-            let note = super::note::insert_note(&mut tx, node, owner, req, None).await?;
+            let note = super::note::insert_note(&mut tx, node, owner, req, via).await?;
             // The call it debriefs (#460, D3a). The route checked the
             // event is on this node.
             if let Some(call) = plan.call {

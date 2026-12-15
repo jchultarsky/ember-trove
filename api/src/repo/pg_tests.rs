@@ -25327,7 +25327,7 @@ mod debrief_tests {
         };
         let p = plan(&request(PartyRef::Person(ada), Some(brief)), Some(call)).unwrap();
         let made = PgDebriefRepo::new(pool.clone())
-            .record(node, &actor("ann"), p)
+            .record(node, &actor("ann"), p, None)
             .await
             .unwrap();
         assert!(
@@ -25488,6 +25488,44 @@ mod debrief_tests {
         ));
     }
 
+    /// #487: a debrief made with a token marks its note and its Brief
+    /// with the token, as `notes:write` and `nodes:write` do; the tasks
+    /// carry no mark (they have no column for one).
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_tokens_debrief_marks_its_note_and_its_brief(pool: PgPool) {
+        let node = NodeId(insert_raw_node(&pool, "ann", "project", "P", "").await);
+        own(&pool, node, "ann").await;
+        let ada = person(&pool, "ann", "Ada").await;
+        let brief = BriefInput {
+            headline: None,
+            pitch: "Renewal in March".into(),
+            points: vec![],
+            expected_updated_at: None,
+        };
+        let via = common::note::ViaToken {
+            id: uuid::Uuid::from_u128(0x487),
+            name: "assistant".into(),
+        };
+        let p = plan(&request(PartyRef::Person(ada), Some(brief)), None).unwrap();
+        let made = PgDebriefRepo::new(pool.clone())
+            .record(node, &actor("ann"), p, Some(&via))
+            .await
+            .unwrap();
+        let note = made.note.unwrap();
+        assert!(note.via_token);
+        assert_eq!(note.via_token_name.as_deref(), Some("assistant"));
+        let (n, b): (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT (SELECT via_token_name FROM node_notes WHERE node_id = $1), \
+                    (SELECT via_token_name FROM project_briefs WHERE node_id = $1)",
+        )
+        .bind(node.0)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(n.as_deref(), Some("assistant"));
+        assert_eq!(b.as_deref(), Some("assistant"));
+    }
+
     /// SECURITY: another account's person is refused in its insert, and
     /// the Brief, the note and the first task go with it. So does a Brief
     /// edited from a version that is no longer there.
@@ -25505,7 +25543,7 @@ mod debrief_tests {
         };
         let repo = PgDebriefRepo::new(pool.clone());
         let p = plan(&request(PartyRef::Person(anns), Some(brief())), None).unwrap();
-        let err = repo.record(node, &actor("bob"), p).await.unwrap_err();
+        let err = repo.record(node, &actor("bob"), p, None).await.unwrap_err();
         assert!(matches!(err, EmberTroveError::NotFound(_)), "{err:?}");
         assert_eq!(counts(&pool, node).await, (0, 0, 0, 0));
 
@@ -25520,9 +25558,12 @@ mod debrief_tests {
             None,
         )
         .unwrap();
-        repo.record(node, &actor("ann"), first).await.unwrap();
+        repo.record(node, &actor("ann"), first, None).await.unwrap();
         let stale = plan(&request(PartyRef::Person(anns), Some(brief())), None).unwrap();
-        let err = repo.record(node, &actor("ann"), stale).await.unwrap_err();
+        let err = repo
+            .record(node, &actor("ann"), stale, None)
+            .await
+            .unwrap_err();
         assert!(
             matches!(err, EmberTroveError::PreconditionFailed(_)),
             "{err:?}"

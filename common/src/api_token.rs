@@ -99,6 +99,13 @@ pub enum Scope {
     /// (`favorite::token_sees`), and never the node-wide pin flag.
     #[serde(rename = "favorites:write")]
     FavoritesWrite,
+    /// Write a call's debrief on a Project the owner may edit (the note,
+    /// the tasks, the Brief, all in one step), and mark or unmark a call
+    /// "No debrief needed" (#487). Its own scope: a debrief writes notes,
+    /// tasks and a Brief at once, more than `events:write` says, and a
+    /// token that adds events must not also write on Projects.
+    #[serde(rename = "debriefs:write")]
+    DebriefsWrite,
 }
 
 impl Scope {
@@ -115,6 +122,7 @@ impl Scope {
         Scope::EventsWrite,
         Scope::ProjectsClose,
         Scope::FavoritesWrite,
+        Scope::DebriefsWrite,
     ];
 
     #[must_use]
@@ -132,6 +140,7 @@ impl Scope {
             Scope::EventsWrite => "events:write",
             Scope::ProjectsClose => "projects:close",
             Scope::FavoritesWrite => "favorites:write",
+            Scope::DebriefsWrite => "debriefs:write",
         }
     }
 
@@ -205,6 +214,13 @@ impl Scope {
                  in order. A token sees and changes node favorites only: never your web links, \
                  and never a node's pin on the dashboard."
             }
+            Scope::DebriefsWrite => {
+                "Write the debrief of a call on a Project you can edit: its note, the tasks \
+                 we and they owe, and a change to the Brief, in one step. Mark a call \
+                 \"No debrief needed\" or take the mark off. The note and the Brief say the \
+                 token wrote them. A token can't change or delete an event, a note or a task \
+                 this way."
+            }
         }
     }
 }
@@ -276,6 +292,20 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("POST", "/favorites", Scope::FavoritesWrite),
     ("DELETE", "/favorites/{id}", Scope::FavoritesWrite),
     ("PATCH", "/favorites/reorder", Scope::FavoritesWrite),
+    // debriefs:write (#487): the debrief route, under its own checks, and
+    // the caller's own "No debrief needed" mark. Never an event's change
+    // or delete.
+    ("POST", "/nodes/{node_id}/debrief", Scope::DebriefsWrite),
+    (
+        "PUT",
+        "/events/{id}/no-debrief-needed",
+        Scope::DebriefsWrite,
+    ),
+    (
+        "DELETE",
+        "/events/{id}/no-debrief-needed",
+        Scope::DebriefsWrite,
+    ),
 ];
 
 /// Why a token's `PUT /nodes/{id}` is refused, from the request alone, or
@@ -979,6 +1009,35 @@ mod tests {
     }
 
     #[test]
+    fn debriefs_write_opens_the_debrief_and_the_mark_and_nothing_of_an_event() {
+        let deb = [Scope::DebriefsWrite];
+        for (m, p) in [
+            ("POST", "/api/nodes/{node_id}/debrief"),
+            ("PUT", "/api/events/{id}/no-debrief-needed"),
+            ("DELETE", "/api/events/{id}/no-debrief-needed"),
+        ] {
+            assert!(token_may_call(&deb, m, p), "{m} {p}");
+            // events:write (and every other scope) does not reach them.
+            for s in Scope::ALL.iter().filter(|s| **s != Scope::DebriefsWrite) {
+                assert!(!token_may_call(&[*s], m, p), "{s:?} {m} {p}");
+            }
+        }
+        // Nothing else of an event, a note or a task opens with it.
+        for (m, p) in [
+            ("PUT", "/api/events/{id}"),
+            ("DELETE", "/api/events/{id}"),
+            ("POST", "/api/events"),
+            ("PUT", "/api/notes/{id}"),
+            ("DELETE", "/api/tasks/{id}"),
+            ("PATCH", "/api/tasks/{id}"),
+            ("PUT", "/api/nodes/{node_id}/brief"),
+        ] {
+            assert!(!token_may_call(&deb, m, p), "{m} {p}");
+        }
+        assert_eq!(Scope::parse("debriefs:write"), Some(Scope::DebriefsWrite));
+    }
+
+    #[test]
     fn favorites_write_opens_the_favorites_and_never_the_pin() {
         let fav = [Scope::FavoritesWrite];
         for (m, p) in [
@@ -1064,6 +1123,17 @@ mod tests {
                             ("PATCH", "/favorites/reorder"),
                         ]
                         .contains(&(*m, *p)),
+                    "{m} {p}"
+                ),
+                // The debrief and the caller's own mark (#487); never an
+                // event's change or delete.
+                Scope::DebriefsWrite => assert!(
+                    [
+                        ("POST", "/nodes/{node_id}/debrief"),
+                        ("PUT", "/events/{id}/no-debrief-needed"),
+                        ("DELETE", "/events/{id}/no-debrief-needed"),
+                    ]
+                    .contains(&(*m, *p)),
                     "{m} {p}"
                 ),
             }

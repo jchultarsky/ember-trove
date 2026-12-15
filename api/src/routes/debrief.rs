@@ -10,8 +10,10 @@
 //!   tasks are the caller's; a party is the caller's own, matched by id and
 //!   caller in its insert (another account's is a 404 and rolls the whole
 //!   debrief back); the Brief carries its version (412).
-//! - Not open to API tokens (`common::api_token::ROUTES` doesn't list it):
-//!   a debrief is the owner's own act.
+//! - Open to API tokens under `debriefs:write` only (#487), with the same
+//!   checks as a session. A token's note and Brief carry its mark (the
+//!   Brief then supersedes, as every token save does); its tasks carry
+//!   none, as with `tasks:write`.
 //! - The text is user content: never logged. A refusal names a field and
 //!   a limit, never a value.
 
@@ -31,7 +33,10 @@ use common::{
 use uuid::Uuid;
 
 use crate::{
-    auth::permissions::{missing, require_editor},
+    auth::{
+        api_token::TokenCaller,
+        permissions::{missing, require_editor},
+    },
     error::ApiError,
     repo::activity::ActivityActor,
     routes::{capability::require_capability, events::reach},
@@ -49,6 +54,7 @@ pub fn node_router() -> Router<AppState> {
 async fn debrief(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<TokenCaller>>,
     Path(node_id): Path<Uuid>,
     Json(req): Json<DebriefRequest>,
 ) -> Result<(StatusCode, Json<DebriefSaved>), ApiError> {
@@ -78,9 +84,15 @@ async fn debrief(
         on_day: s.event.on_day,
     });
     let planned = plan(&req, call).map_err(|e| ApiError::Validation(e.to_string()))?;
+    let via = caller.map(|Extension(c)| c.via());
     let made = state
         .debriefs
-        .record(node, &ActivityActor::from_claims(&claims), planned)
+        .record(
+            node,
+            &ActivityActor::from_claims(&claims),
+            planned,
+            via.as_ref(),
+        )
         .await?;
     // A task made here is told as any task made: to its author's hooks,
     // while they can see the Project.

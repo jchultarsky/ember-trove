@@ -1101,7 +1101,13 @@ cargo check && cargo clippy -- -D warnings
   transaction opens.
 - A party not the caller's own fails `set_on` (404) and the whole
   debrief rolls back (`a_debrief_that_fails_anywhere_writes_nothing`).
-- Not in `api_token::ROUTES`: a debrief is the owner's own act.
+- Open to tokens under `debriefs:write` only (#487; it was the
+  owner's own act until then), with the session's checks. A token's
+  note and Brief are marked with it (`record(.., via)` passes it to
+  `insert_note` and `brief::save_on`); the tasks carry no mark, as
+  with `tasks:write`. `PUT`/`DELETE /events/{id}/no-debrief-needed` are
+  on the same scope. Not on `events:write`: a debrief writes notes,
+  tasks and a Brief.
 - Each task made is told with `dispatch_task_event(EVENT_TASK_CREATED)`.
 
 ## Debriefed and "No debrief needed" (#460; migration 079)
