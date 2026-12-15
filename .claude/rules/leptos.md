@@ -750,6 +750,8 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   tasks failed. Nothing on the page writes: a row is a link to where the
   thing changes (`/nodes/{id}?task=`). Don't add a route that answers the
   whole page, and don't group, sort or threshold in the view.
+  A task of a parked or closed Project (`MyDayTask::set_aside`) is in no
+  section (#485); its Project's events and milestones are.
   - **Calls not debriefed** (slice 2) is a read of its own (`/events`
     over `review::calls_window`), decided by `calls_to_debrief`. Its two
     controls are the only writes on the page: the shared
