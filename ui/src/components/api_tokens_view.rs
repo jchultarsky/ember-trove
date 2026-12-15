@@ -8,7 +8,7 @@
 
 use common::api_token::{
     CreateToken, DEFAULT_DAYS, EXPIRY_DAYS, MAX_NAME, MAX_NOTE, Scope, TokenStatus, TokenSummary,
-    expires_soon, expiry_hint, lifetime_days, normalize, renewable,
+    expires_soon, expiry_hint, lifetime_days, normalize, renewable, ticked,
 };
 use common::when::{Duration, Timestamp};
 use leptos::prelude::*;
@@ -139,29 +139,7 @@ fn CreateForm(on_created: Callback<String>) -> impl IntoView {
                     prop:value=move || note.get()
                     on:input=move |ev| note.set(event_target_value(&ev)) />
             </label>
-            <fieldset class="space-y-1">
-                <legend class=LABEL_CLASS>"What it may do"</legend>
-                {Scope::ALL.iter().map(|s| {
-                    let s = *s;
-                    view! {
-                        <label class="flex items-start gap-2 text-sm">
-                            <input type="checkbox" class="mt-1"
-                                prop:checked=move || scopes.get().contains(&s)
-                                on:change=move |ev| {
-                                    let on = event_target_checked(&ev);
-                                    scopes.update(|v| {
-                                        v.retain(|x| *x != s);
-                                        if on { v.push(s); }
-                                    });
-                                } />
-                            <span>
-                                <span class="font-mono text-xs">{s.as_str()}</span>
-                                <span class="block text-xs text-stone-500 dark:text-stone-400">{s.describes()}</span>
-                            </span>
-                        </label>
-                    }
-                }).collect_view()}
-            </fieldset>
+            <ScopeChoices scopes=scopes />
             <fieldset class="space-y-1">
                 <legend class=LABEL_CLASS>"Expires after"</legend>
                 <div class="flex flex-wrap gap-3 text-sm">
@@ -324,6 +302,35 @@ fn TokenList(
     .into_any()
 }
 
+/// The scope checkboxes, for a new token and for a renewal (#481).
+/// Ticking `nodes:write` also ticks `projects:close` (`ticked`; owner
+/// decision, 2026-12-15), which can be unticked on its own.
+#[component]
+fn ScopeChoices(scopes: RwSignal<Vec<Scope>>) -> impl IntoView {
+    view! {
+        <fieldset class="space-y-1" data-testid="token-scopes">
+            <legend class=LABEL_CLASS>"What it may do"</legend>
+            {Scope::ALL.iter().map(|s| {
+                let s = *s;
+                view! {
+                    <label class="flex items-start gap-2 text-sm">
+                        <input type="checkbox" class="mt-1"
+                            prop:checked=move || scopes.get().contains(&s)
+                            on:change=move |ev| {
+                                let on = event_target_checked(&ev);
+                                scopes.update(|v| *v = ticked(v, s, on));
+                            } />
+                        <span>
+                            <span class="font-mono text-xs">{s.as_str()}</span>
+                            <span class="block text-xs text-stone-500 dark:text-stone-400">{s.describes()}</span>
+                        </span>
+                    </label>
+                }
+            }).collect_view()}
+        </fieldset>
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asking {
     No,
@@ -370,13 +377,25 @@ fn TokenRow(
     let status = token.status;
     // A renewal lives as long as the token was made to.
     let days = lifetime_days(token.created_at, token.expires_at);
+    // A renewal may change the scopes (#481): the only way to, so a
+    // secret never gains a power. Sent only when changed.
+    let mut had = token.scopes.clone();
+    had.sort();
+    let had = StoredValue::new(had);
+    let renew_scopes = RwSignal::new(had.get_value());
     let act = move |what: Asking| {
         asking.set(Asking::No);
         wasm_bindgen_futures::spawn_local(async move {
             let done = match what {
                 Asking::Revoke => api::revoke_token(id).await.map(|_| "Revoked."),
                 Asking::Delete => api::delete_token(id).await.map(|()| "Deleted."),
-                Asking::Renew => match api::renew_token(id, days).await {
+                Asking::Renew => match api::renew_token(id, days, {
+                    let mut chosen = renew_scopes.get_untracked();
+                    chosen.sort();
+                    (chosen != had.get_value()).then_some(chosen)
+                })
+                .await
+                {
                     Ok(made) => {
                         on_renewed.try_run(made.secret);
                         Ok("Renewed. Store the new token now: the old one has stopped.")
@@ -432,16 +451,28 @@ fn TokenRow(
                         />
                     }.into_any(),
                     Asking::Renew => view! {
+                        <div class="space-y-2" data-testid="renew-scopes">
+                        <ScopeChoices scopes=renew_scopes />
                         <InlineConfirm
                             question=format!(
-                                "Make a new secret for \u{201c}{name_r}\u{201d}, good for {days} days? \
-                                 The current one stops at once.",
+                                "Make a new secret for \u{201c}{name_r}\u{201d}, good for {days} days, \
+                                 with the scopes ticked above? The current one stops at once.",
                                 name_r = name_r.clone(),
                             )
                             commit="Renew"
-                            on_confirm=Callback::new(move |()| act(Asking::Renew))
-                            on_cancel=Callback::new(move |()| asking.set(Asking::No))
+                            on_confirm=Callback::new(move |()| {
+                                if renew_scopes.get_untracked().is_empty() {
+                                    push_toast(ToastLevel::Error, "A token needs at least one scope.");
+                                } else {
+                                    act(Asking::Renew);
+                                }
+                            })
+                            on_cancel=Callback::new(move |()| {
+                                renew_scopes.set(had.get_value());
+                                asking.set(Asking::No);
+                            })
                         />
+                        </div>
                     }.into_any(),
                     Asking::No if status == TokenStatus::Active => view! {
                         <span class="inline-flex gap-2">
