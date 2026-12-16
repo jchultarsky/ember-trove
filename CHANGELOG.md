@@ -6,6 +6,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.77.0] - 2026-12-16
+
+### Changed
+
+- **A failed upload says which file and why.** A file over 50 MB is
+  refused before it is sent, and the Attachments section names each file
+  that didn't go with its reason ("film.mp4 (the file is over the 50 MB
+  limit)") instead of "1 file(s) failed to upload". The editor's image
+  upload does the same. The API's refusal names the limit too.
+
+### Documentation
+
+- The roadmap's current state covers everything up to 3.76.0, and its
+  backlog no longer lists work that has shipped.
+
 ## [3.76.0] - 2026-12-15
 
 ### Added

@@ -3,7 +3,34 @@
 Living document: current state, backlog, and the decisions behind the architecture.
 Keep it current as part of each change (see `POLICY.md` §10).
 
-## Current state (2026-11-30)
+## Current state (2026-12-16)
+
+v3.77.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
+slices (prep, Agenda, waiting on, debrief, park with a handover, weekly
+review) are built. Work now follows issues from daily use. No issue is
+open; tower-http 0.7 (#101) waits on reqwest.
+
+- **v3.77.0 shipped 2026-12-16** (PR #493; no migration): a failed upload
+  says which file and why; a file over 50 MB is not sent.
+- **v3.76.0 shipped 2026-12-15** (#485, #487, #488; no migration): the
+  bell and the weekly review leave out the tasks of parked and closed
+  Projects (`MyDayTask::set_aside`); a token's row says what it can't do;
+  debriefs and "No debrief needed" with `events:write`; `files:read` and
+  `files:write`, 10 MB for a token. Skipped by the owner: jump moves in
+  Focus.
+- **v3.75.0 shipped 2026-12-15** (#481, #482; no migration): Renew can
+  change a token's scopes, the only way to; the Agenda's Today lists
+  everything in My Day.
+- **v3.74.0 shipped 2026-12-14** (#472, #473, #478; no migration): Move to
+  top and bottom in Favorites, `favorites:write`, and a parked Project's
+  tasks in a closed fold on My Day.
+- **v3.73.0 shipped 2026-12-14** (#470): Admin → Usage counts token calls
+  by route and outcome, with no token named.
+- **v3.72.0 shipped 2026-12-13** (#465): a token parks, re-opens and, with
+  `projects:close`, closes a Project.
+- **v3.71.0 shipped 2026-12-13** (#467; migrations 081 and 082, backup
+  format 28): decisions on My Day, tasks on the Agenda's later days, the
+  undated sweep in the review, a suggested due date.
 
 - **Readiness, slice 5: the debrief** (#457; no migration, no backup
   change). `POST /nodes/{id}/debrief` writes the Brief, a note and the
@@ -99,9 +126,9 @@ Keep it current as part of each change (see `POLICY.md` §10).
   browser's day (no sweep: Trove stores no time zone); only marks are
   stored (`notification_marks`, migration 074, 30 days, purged, not backed
   up). Deferred: notifications about other people's actions, email/push.
-- **Idea, not approved: be ready when a quiet customer project returns**
-  (brainstorm of 2026-12-06): prep → call → debrief → park. Owner: "not
-  yet, no rush". Build nothing of it until asked.
+- **Be ready when a quiet customer project returns** (brainstorm of
+  2026-12-06): prep → call → debrief → park. Approved on 2026-12-08 and
+  built as the readiness slices above.
 - **v3.48.0 shipped: usage counters** (PR #411; migration 067; owner decision of
   2026-12-05: anonymous is fine). Pages by route, steps between pages
   and a short list of actions, per day, no account. Admin → Usage. The
@@ -1525,9 +1552,8 @@ release entries above and in git history.
   - **Further local-auth work.** Zero-AWS login already ships (Keycloak via
     `./scripts/dev-local.sh`, PR #43). Anything more, such as running e2e
     against Keycloak instead of the bypass, waits.
-  - **The ontology session** (typed relations / entities beyond People).
-    People's owner-based authorization model is the starting point when it
-    resumes.
+  - ~~The ontology session~~: it became the rewrite (#204, S0 to S13),
+    shipped by v3.42.0.
 - **Blocked upstream:** tower-http 0.7 (#101) waits for reqwest to move off
   0.6, or the bump duplicates the crate.
 - **Kept deferred:** block references / transclusion; arrow-key spatial
@@ -1553,7 +1579,7 @@ release entries above and in git history.
   (baseline 25.96% on 2026-07-17, post-"trust the suite"; previously 17 under an 18.7%
   baseline, 2026-06-05). The floor sits ~2 points under the baseline so it never blocks the
   existing suite but catches a regression; raise deliberately as the suite grows. (2026-06-05,
-  raised 2026-07-17)
+  raised 2026-07-17; the floor is 69% since 2026-12-09, see POLICY §13)
 - **`cargo-deny` added for licenses + bans + sources only** (2026-06-05). Advisories stay with
   `cargo audit` (`.cargo/audit.toml` is the single source of truth) so the two never diverge —
   cargo-deny runs only the non-overlapping checks, resolving the earlier "avoid overlap"

@@ -755,6 +755,13 @@ pub fn NodeEditor(node: Option<NodeId>) -> impl IntoView {
             );
             return;
         };
+        if crate::api::over_limit(&file) {
+            push_toast(
+                ToastLevel::Error,
+                format!("Image not uploaded: {}.", common::attachment::TOO_LARGE),
+            );
+            return;
+        }
         // Claim a unique placeholder ID before entering the async block.
         let uid = upload_counter.get_untracked() + 1;
         upload_counter.set(uid);
@@ -843,7 +850,8 @@ pub fn NodeEditor(node: Option<NodeId>) -> impl IntoView {
                 }
             }
             if let Err(e) = result {
-                push_toast(ToastLevel::Error, format!("Image upload failed: {e}"));
+                let why = e.explained().unwrap_or_else(|| e.to_string());
+                push_toast(ToastLevel::Error, format!("Image upload failed: {why}"));
             }
             let _ = img_uploading.try_set(false);
         });
