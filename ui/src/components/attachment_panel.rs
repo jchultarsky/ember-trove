@@ -108,12 +108,18 @@ pub fn AttachmentPanel(node_id: NodeId) -> impl IntoView {
         error_msg.set(None);
 
         wasm_bindgen_futures::spawn_local(async move {
-            let mut failed = 0usize;
+            // Each file that didn't go, and why when that is known.
+            let mut failed: Vec<(String, Option<String>)> = Vec::new();
             for (idx, file) in files.into_iter().enumerate() {
+                if api::over_limit(&file) {
+                    failed.push((file.name(), Some(common::attachment::TOO_LARGE.to_string())));
+                    let _ = upload_progress.try_set(Some((idx + 1, total)));
+                    continue;
+                }
                 let form_data = match web_sys::FormData::new() {
                     Ok(fd) => fd,
                     Err(_) => {
-                        failed += 1;
+                        failed.push((file.name(), None));
                         let _ = upload_progress.try_set(Some((idx + 1, total)));
                         continue;
                     }
@@ -123,12 +129,12 @@ pub fn AttachmentPanel(node_id: NodeId) -> impl IntoView {
                     .append_with_blob_and_filename("file", blob, &file.name())
                     .is_err()
                 {
-                    failed += 1;
+                    failed.push((file.name(), None));
                     let _ = upload_progress.try_set(Some((idx + 1, total)));
                     continue;
                 }
-                if api::upload_attachment(node_id, form_data).await.is_err() {
-                    failed += 1;
+                if let Err(e) = api::upload_attachment(node_id, form_data).await {
+                    failed.push((file.name(), e.explained()));
                 }
                 // The uploads go on if the page is left; its signals don't
                 // (#281): `try_` access from here on.
@@ -139,8 +145,7 @@ pub fn AttachmentPanel(node_id: NodeId) -> impl IntoView {
             if let Some(Some(el)) = file_input_ref.try_get_untracked() {
                 el.set_value("");
             }
-            if failed > 0 {
-                let message = format!("{failed} file(s) failed to upload.");
+            if let Some(message) = common::attachment::not_uploaded_words(&failed) {
                 // Said even when the panel is gone.
                 if error_msg.try_set(Some(message.clone())).is_some() {
                     crate::components::toast::push_toast(

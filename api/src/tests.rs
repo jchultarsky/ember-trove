@@ -15962,6 +15962,54 @@ async fn a_token_marks_no_debrief_needed_for_its_owner() {
 
 // ── Files with a token (#488) ────────────────────────────────────────────────
 
+fn upload_request(node: u128) -> axum::http::request::Builder {
+    Request::post(format!("/nodes/{}/attachments", Uuid::from_u128(node)))
+        .header("content-type", "multipart/form-data; boundary=b")
+}
+
+/// The multipart body of a text file of `size` bytes.
+fn upload_body(size: usize) -> Body {
+    let mut body = b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\
+        Content-Type: text/plain\r\n\r\n"
+        .to_vec();
+    body.resize(body.len() + size, b'x');
+    body.extend_from_slice(b"\r\n--b--\r\n");
+    Body::from(body)
+}
+
+/// A file past the app's limit is refused in words that name the limit,
+/// and the proxy's limit is the same number.
+#[tokio::test]
+async fn an_upload_past_the_limit_says_which_limit() {
+    use common::attachment::{MAX_BYTES, TOO_LARGE};
+    let send = |size: usize| async move {
+        let resp = claims_app("/nodes", crate::routes::nodes::router())
+            .oneshot(
+                upload_request(AZ_MY_PROJECT)
+                    .body(upload_body(size))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = resp.status();
+        (status, body_json(resp).await["error"].clone())
+    };
+    let (status, why) = send(MAX_BYTES + 1).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(why.as_str().unwrap().ends_with(TOO_LARGE), "{why}");
+    // A token's lower limit is not the app's: this one reaches the store.
+    let (status, why) = send(common::api_token::MAX_UPLOAD_BYTES + 1).await;
+    assert!(status.is_server_error(), "{status} {why}");
+
+    let proxy = format!("client_max_body_size {}m;", MAX_BYTES / 1024 / 1024);
+    for conf in [
+        include_str!("../../deploy/nginx.prod.conf"),
+        include_str!("../../deploy/nginx.conf"),
+    ] {
+        assert!(conf.contains(&proxy));
+    }
+}
+
 /// An upload of `size` bytes to `node`, with a token of `scopes`.
 async fn token_upload(
     scopes: &[common::api_token::Scope],
@@ -15972,16 +16020,10 @@ async fn token_upload(
     repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
     let mut state = test_state();
     state.api_tokens = Arc::new(repo);
-    let mut body = b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\
-        Content-Type: text/plain\r\n\r\n"
-        .to_vec();
-    body.resize(body.len() + size, b'x');
-    body.extend_from_slice(b"\r\n--b--\r\n");
-    let req = Request::post(format!("/nodes/{}/attachments", Uuid::from_u128(node)))
+    let req = upload_request(node)
         .header("x-forwarded-for", "127.0.0.1")
         .header("authorization", format!("Bearer {TOKEN_A}"))
-        .header("content-type", "multipart/form-data; boundary=b")
-        .body(Body::from(body))
+        .body(upload_body(size))
         .unwrap();
     let resp = build_router(state).unwrap().oneshot(req).await.unwrap();
     let status = resp.status();
