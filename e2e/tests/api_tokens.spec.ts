@@ -391,6 +391,87 @@ test('a people:read token finds a person by name or address and is told nothing 
   }
 });
 
+test('people:details reads a whole person and people:edit saves one at its version (#494)', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const made = await request.post('/api/people', {
+    data: {
+      display_name: `${PEOPLE}Bea ${stamp}`,
+      phones: [{ label: 'cell', value: '+1 555 0142', preferred: true }],
+      notes: 'met at the fair',
+    },
+  });
+  expect(made.ok()).toBeTruthy();
+  const bea = await made.json();
+
+  // The older people scopes open neither route.
+  const old = asToken(
+    await makeToken(page, 'e2e tok people old', { peopleRead: true, also: ['people:write'] }),
+  );
+  const refusedRead = await request.get(`/api/people/${bea.id}`, old);
+  expect(refusedRead.status()).toBe(403);
+  expect((await refusedRead.json()).error).toContain('people:details');
+  const refusedSave = await request.put(`/api/people/${bea.id}`, { ...old, data: bea });
+  expect(refusedSave.status()).toBe(403);
+  expect((await refusedSave.json()).error).toContain('people:edit');
+
+  const token = asToken(
+    await makeToken(page, 'e2e tok people full', { also: ['people:details', 'people:edit'] }),
+  );
+  const read = await request.get(`/api/people/${bea.id}`, token);
+  expect(read.status()).toBe(200);
+  const card = await read.json();
+  expect(card.phones[0].value).toBe('+1 555 0142');
+  expect(card.notes).toBe('met at the fair');
+
+  const whole = {
+    display_name: card.display_name,
+    company: 'Fair & Co',
+    position: null,
+    emails: [],
+    phones: card.phones,
+    addresses: [],
+    notes: card.notes,
+    birthday: { month: 3, day: 9 },
+  };
+  // No version, or a part left out: refused, nothing written.
+  expect((await request.put(`/api/people/${bea.id}`, { ...token, data: whole })).status()).toBe(422);
+  const { addresses: _left, ...partial } = whole;
+  expect(
+    (
+      await request.put(`/api/people/${bea.id}`, {
+        ...token,
+        data: { ...partial, expected_updated_at: card.updated_at },
+      })
+    ).status(),
+  ).toBe(422);
+
+  const saved = await request.put(`/api/people/${bea.id}`, {
+    ...token,
+    data: { ...whole, expected_updated_at: card.updated_at },
+  });
+  expect(saved.status(), await saved.text()).toBe(200);
+  expect((await saved.json()).company).toBe('Fair & Co');
+  // The version it read is now stale.
+  const again = await request.put(`/api/people/${bea.id}`, {
+    ...token,
+    data: { ...whole, expected_updated_at: card.updated_at },
+  });
+  expect(again.status()).toBe(412);
+
+  // The list, delete and merge stay closed to it.
+  for (const [m, url] of [
+    ['GET', '/api/people'],
+    ['DELETE', `/api/people/${bea.id}`],
+    ['POST', `/api/people/${bea.id}/merge`],
+  ] as const) {
+    const res = await request.fetch(url, { method: m, ...token, data: m === 'POST' ? {} : undefined });
+    expect(res.status(), `${m} ${url}`).toBe(403);
+  }
+});
+
 test('a tasks:write token adds and changes a task and deletes none', async ({ page, request }) => {
   const project = await createProject(request, `${NOTE_NODES}${Date.now()}`);
   const secret = await makeToken(page, 'e2e tok tasks', { tasksWrite: true });

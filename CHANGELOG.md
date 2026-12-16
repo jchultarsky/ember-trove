@@ -6,6 +6,26 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Tokens can read and change a whole person** (#494), with two new
+  scopes that are off unless ticked. `people:details` opens
+  `GET /people/{id}`: phones, postal addresses, the birthday and the
+  notes, which `people:read` never shows. `people:edit` opens
+  `PUT /people/{id}`, which replaces the whole person and must carry the
+  `updated_at` the token read. Existing tokens gain nothing: neither
+  `people:read` nor `people:write` implies them, and a token gets one
+  only by a renewal. The list of people, delete and merge stay closed.
+
+### Security
+
+- Opening the full People record to tokens (#494) reverses part of the
+  decision of 2026-12-06 ("never a phone number, a postal address, a
+  birthday or the notes"), for tokens that are given `people:details`
+  only. A person has no Versions or History, so a save made with
+  `people:edit` can't be taken back and is not marked as a token's; the
+  token's log line and last use are its only trace.
+
 ## [3.77.0] - 2026-12-16
 
 ### Changed

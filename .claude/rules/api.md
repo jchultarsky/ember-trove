@@ -2484,8 +2484,8 @@ cargo check && cargo clippy -- -D warnings
   in SQL). Routes: `GET /people/directory`, `POST
   /people/directory/search {q}`, `GET /people/directory/{id}`
   (`routes/people.rs`; open to a session too, owner only, no admin
-  bypass). `/people` itself, a person's card and every other People
-  route stay closed to every token.
+  bypass). `/people` itself and every other People route stay closed to
+  every token; a person's card only with `people:details` (#494, below).
   - **SECURITY: its own scope**, not part of `nodes:read`: a leaked
     reader of notes must not also read contacts.
   - **Fields**: `common::person_directory::DirectoryEntry` (id, name,
@@ -2508,6 +2508,28 @@ cargo check && cargo clippy -- -D warnings
     a number one digit at a time. The text is in the body.
   - Linked companies are not in an entry (Companies stay closed): a
     person whose line a link replaced (S10b) has `company: null`.
+
+- **`people:details` and `people:edit`** (#494, 2026-12-16; no
+  migration): `GET /people/{id}` (the whole `Person`) and
+  `PUT /people/{id}`. This narrows the 2026-12-06 rule above: the card
+  is closed to `people:read` and `people:write`, and open to a token
+  only with these.
+  - **SECURITY: scopes of their own, off unless ticked.** Never fold
+    them into `people:read` or `people:write`: a scope's meaning must
+    not grow under a secret already handed out (#481), and the tokens
+    page promised `people:read` shows no phone, address, birthday or
+    notes. `a_persons_full_record_and_its_save_need_their_own_scopes`.
+  - **A token's save is refused from the request alone** by
+    `common::api_token::person_save_refusal` (422, before any lookup, so
+    a foreign id answers the same): no `expected_updated_at`, or a body
+    that leaves out `addresses` or `birthday` (`PersonBody::is_legacy`:
+    those would keep what is stored). `emails` and `phones` left out are
+    cleared, as for the app.
+  - **No mark and no undo**: People have no History and no Versions.
+    The audit is the token's log line and last use.
+  - Still closed to every token: `/people`, `/people/search`, delete,
+    merge, mentions, usages, companies, events, birthdays. Adding one
+    is a decision.
 
 - **`favorites:write`** (#472, owner decision 2026-12-14): the four
   `/favorites` routes, owner only as for a session. **A token works with

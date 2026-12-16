@@ -13,6 +13,10 @@
 //!   editor can't put their own contacts onto someone else's node, since
 //!   that would leak them to the node owner.
 //! - Contact details are never logged.
+//! - A token reads one person in full only with `people:details`, and
+//!   replaces one only with `people:edit` (#494): scopes of their own,
+//!   which neither `people:read` nor `people:write` implies. The list,
+//!   the search, delete, merge and a person's other routes stay closed.
 //! - S10b: a person's links to companies are the caller's own at both
 //!   ends, with no admin bypass. They never ride on a membership: an
 //!   account a Project is shared with sees a member's name and role only.
@@ -47,7 +51,10 @@ use common::event::MAX_WINDOW_DAYS;
 use uuid::Uuid;
 
 use crate::{
-    auth::permissions::{require_editor, require_viewer, subject_scope},
+    auth::{
+        api_token::TokenCaller,
+        permissions::{require_editor, require_viewer, subject_scope},
+    },
     error::ApiError,
     routes::capability::refuse_unless,
     state::AppState,
@@ -314,12 +321,23 @@ async fn get_person(
 /// the caller's people lists refuses the save, as on create. One the
 /// person already had never does: people who shared an address before the
 /// rule stay editable (owner decision, 2026-11-18).
+///
+/// With a token (`people:edit`, #494) the save must say which version it
+/// read and carry the whole person (`api_token::person_save_refusal`),
+/// decided from the request alone, before any lookup: a person has no
+/// Versions to take a wrong save back from.
 async fn update_person(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    token: Option<Extension<TokenCaller>>,
     Path(id): Path<Uuid>,
     Json(body): Json<PersonBody>,
 ) -> Result<Response, ApiError> {
+    if token.is_some()
+        && let Some(why) = common::api_token::person_save_refusal(&body)
+    {
+        return Err(ApiError::Validation(why.into()));
+    }
     let id = PersonId(id);
     // An older tab leaves out what it never saw (the address list before
     // #155, the birthday before S11b): keep what is stored of those.

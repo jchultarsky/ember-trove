@@ -14432,6 +14432,175 @@ async fn a_people_read_token_reads_the_directory_and_nothing_more_of_a_person() 
     }
 }
 
+// ── people:details and people:edit (#494) ────────────────────────────────────
+
+/// SECURITY: the full record and its save are scopes of their own. A
+/// token made for the directory, or to add people, gains nothing.
+#[tokio::test]
+async fn a_persons_full_record_and_its_save_need_their_own_scopes() {
+    use common::api_token::Scope;
+    let ada = Uuid::from_u128(AZ_PERSON);
+    let whole = r#"{"display_name":"Ada","addresses":[],"birthday":null,
+        "expected_updated_at":"1970-01-01T00:00:00Z"}"#;
+    let state_for = |scopes: &[Scope]| {
+        let repo = StubTokenRepo::default();
+        repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+        let mut state = test_state();
+        state.api_tokens = Arc::new(repo);
+        state
+    };
+
+    // The old people scopes open neither route, and the refusal names
+    // the scope that would.
+    let old = state_for(&[Scope::PeopleRead, Scope::PeopleWrite, Scope::NodesRead]);
+    let (status, body) =
+        token_call_on(old.clone(), "GET", &format!("/people/{ada}"), TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.contains("it needs people:details"), "{body}");
+    let (status, body) =
+        token_call_with(old, "PUT", &format!("/people/{ada}"), TOKEN_A, whole).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.contains("it needs people:edit"), "{body}");
+
+    // people:details reads one person in full, the owner's own only.
+    let details = state_for(&[Scope::PeopleDetails]);
+    let (status, body) =
+        token_call_on(details.clone(), "GET", &format!("/people/{ada}"), TOKEN_A).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let card: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(card["display_name"], "Ada");
+    for told in ["phones", "addresses", "birthday", "notes", "updated_at"] {
+        assert!(card.get(told).is_some(), "{told} missing: {body}");
+    }
+    // Another account's id, or nobody's, is the same 404.
+    let (status, _) = token_call_on(
+        details.clone(),
+        "GET",
+        &format!("/people/{}", Uuid::new_v4()),
+        TOKEN_A,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // It changes nothing, and opens nothing else of People.
+    for (m, uri) in [
+        ("PUT", format!("/people/{ada}")),
+        ("DELETE", format!("/people/{ada}")),
+        ("GET", "/people".to_string()),
+        ("POST", "/people".to_string()),
+        ("POST", "/people/search".to_string()),
+        ("GET", "/people/directory".to_string()),
+        ("GET", format!("/people/{ada}/mentions")),
+        ("GET", format!("/people/{ada}/companies")),
+        ("GET", format!("/people/{ada}/events")),
+        (
+            "GET",
+            "/people/birthdays?from=2026-01-01&to=2026-01-31".to_string(),
+        ),
+        ("POST", format!("/people/{ada}/merge")),
+    ] {
+        let (status, answer) = token_call_with(details.clone(), m, &uri, TOKEN_A, whole).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}: {answer}");
+    }
+
+    // people:edit saves, and reads, deletes and merges nothing.
+    let edit = state_for(&[Scope::PeopleEdit]);
+    let (status, body) = token_call_with(
+        edit.clone(),
+        "PUT",
+        &format!("/people/{ada}"),
+        TOKEN_A,
+        whole,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (m, uri) in [
+        ("GET", format!("/people/{ada}")),
+        ("DELETE", format!("/people/{ada}")),
+        ("POST", format!("/people/{ada}/merge")),
+        ("POST", "/people".to_string()),
+        ("GET", "/people/directory".to_string()),
+    ] {
+        let (status, answer) = token_call_with(edit.clone(), m, &uri, TOKEN_A, whole).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}: {answer}");
+    }
+}
+
+/// A token's save of a person always states the version it read and
+/// carries the whole person; both are refused from the request alone, so
+/// the answer is the same for a person who is not the caller's.
+#[tokio::test]
+async fn a_tokens_save_of_a_person_is_refused_without_a_version_or_a_whole_person() {
+    use common::api_token::Scope;
+    let repo = StubTokenRepo::default();
+    repo.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::PeopleEdit],
+    );
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo);
+    let ada = Uuid::from_u128(AZ_PERSON);
+    let stranger = Uuid::new_v4();
+
+    for body in [
+        // No version.
+        r#"{"display_name":"Ada","addresses":[],"birthday":null}"#,
+        // Parts left out, which would keep what is stored.
+        r#"{"display_name":"Ada","expected_updated_at":"1970-01-01T00:00:00Z"}"#,
+    ] {
+        let mut answers = vec![];
+        for id in [ada, stranger] {
+            let (status, answer) = token_call_with(
+                state.clone(),
+                "PUT",
+                &format!("/people/{id}"),
+                TOKEN_A,
+                body,
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+            answers.push(answer);
+        }
+        assert_eq!(answers[0], answers[1]);
+    }
+
+    // A version that is no longer the person's is the usual 412.
+    let stale = r#"{"display_name":"Ada","addresses":[],"birthday":null,
+        "expected_updated_at":"2026-12-16T10:00:00Z"}"#;
+    let (status, answer) = token_call_with(
+        state.clone(),
+        "PUT",
+        &format!("/people/{ada}"),
+        TOKEN_A,
+        stale,
+    )
+    .await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{answer}");
+
+    // Someone else's person, at any version, is a missing one.
+    let whole = r#"{"display_name":"Ada","addresses":[],"birthday":null,
+        "expected_updated_at":"1970-01-01T00:00:00Z"}"#;
+    let (status, _) =
+        token_call_with(state, "PUT", &format!("/people/{stranger}"), TOKEN_A, whole).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The app's own save is as it was: an older tab's body, with no version
+/// and parts left out, still goes through.
+#[tokio::test]
+async fn a_session_save_of_a_person_is_not_held_to_the_tokens_rule() {
+    let ada = Uuid::from_u128(AZ_PERSON);
+    let (status, body) = people_call(
+        "PUT",
+        &format!("/people/{ada}"),
+        serde_json::json!({ "display_name": "Ada" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 #[tokio::test]
 async fn a_token_without_people_read_has_no_directory() {
     use common::api_token::Scope;
@@ -14878,7 +15047,7 @@ async fn a_token_refused_a_read_of_people_is_pointed_to_the_directory() {
     let person = Uuid::new_v4();
     for (method, uri) in [
         ("GET", "/people".to_string()),
-        ("GET", format!("/people/{person}")),
+        ("GET", format!("/people/{person}/mentions")),
         ("POST", "/people/search".to_string()),
         ("POST", "/people/lookup".to_string()),
     ] {
@@ -14890,6 +15059,10 @@ async fn a_token_refused_a_read_of_people_is_pointed_to_the_directory() {
             "{method} {uri}: {answer}"
         );
     }
+    // One person in full is people:details' since #494: past the gate
+    // (nobody has this id, so the route's own 404).
+    let (status, answer) = token_call(&repo, "GET", &format!("/people/{person}"), TOKEN_A).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
     // A node's members are open to people:read since #451: past the gate.
     let (status, answer) =
         token_call(&repo, "GET", &format!("/nodes/{node}/people"), TOKEN_A).await;

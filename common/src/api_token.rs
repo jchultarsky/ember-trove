@@ -108,6 +108,21 @@ pub enum Scope {
     /// [`MAX_UPLOAD_BYTES`]. Never read, replace or delete one.
     #[serde(rename = "files:write")]
     FilesWrite,
+    /// Read one of the owner's people in full, by id (#494): phones,
+    /// postal addresses, the birthday and the notes included. Its own
+    /// scope, never part of `people:read`: a token made to match a name
+    /// to an address was promised it reads no more than the directory,
+    /// and a scope's meaning never grows under a secret already handed
+    /// out (#481's rule).
+    #[serde(rename = "people:details")]
+    PeopleDetails,
+    /// Replace one of the owner's people (#494), always at the version
+    /// it read ([`person_save_refusal`]). Its own scope, never part of
+    /// `people:write`, which only adds: a person has no Versions and no
+    /// History, so a wrong save can't be taken back. Never delete or
+    /// merge one.
+    #[serde(rename = "people:edit")]
+    PeopleEdit,
 }
 
 /// The largest file a token may upload (#488): below the app's own limit
@@ -133,6 +148,8 @@ impl Scope {
         Scope::FavoritesWrite,
         Scope::FilesRead,
         Scope::FilesWrite,
+        Scope::PeopleDetails,
+        Scope::PeopleEdit,
     ];
 
     #[must_use]
@@ -152,6 +169,8 @@ impl Scope {
             Scope::FavoritesWrite => "favorites:write",
             Scope::FilesRead => "files:read",
             Scope::FilesWrite => "files:write",
+            Scope::PeopleDetails => "people:details",
+            Scope::PeopleEdit => "people:edit",
         }
     }
 
@@ -178,6 +197,8 @@ impl Scope {
             Scope::FavoritesWrite => "manage Favorites",
             Scope::FilesRead => "read files",
             Scope::FilesWrite => "upload files",
+            Scope::PeopleDetails => "read a person\u{2019}s full record",
+            Scope::PeopleEdit => "change people",
         }
     }
 
@@ -204,8 +225,8 @@ impl Scope {
             Scope::PeopleRead => {
                 "Look up your People: each one's name, company, position and email addresses, \
                  to match a name or an address to the right person. Never a phone number, a \
-                 postal address, a birthday or the notes. Also who is on a node you can read, \
-                 by name and role only. Nothing can be changed."
+                 postal address, a birthday or the notes (those need people:details). Also who \
+                 is on a node you can read, by name and role only. Nothing can be changed."
             }
             Scope::TasksWrite => {
                 "Add tasks to Projects you can edit, and change them: title, notes, due \
@@ -222,9 +243,9 @@ impl Scope {
                  app. A token can't remove or convert a link."
             }
             Scope::PeopleWrite => {
-                "Add people to your People, and put one of your people on a node you own. A \
-                 token can't change or delete a person, or change or remove someone's place \
-                 on a node."
+                "Add people to your People, with any of their details, and put one of your \
+                 people on a node you own. A token can't delete a person, or change or remove \
+                 someone's place on a node; changing a person needs people:edit."
             }
             Scope::EventsRead => {
                 "Read your calendar's events and a node's events, with the people you named \
@@ -242,6 +263,19 @@ impl Scope {
             Scope::FilesWrite => {
                 "Attach a file of up to 10 MB to a node you can edit. Activity says the token \
                  did it. A token can't delete a file, and reading one needs files:read."
+            }
+            Scope::PeopleDetails => {
+                "Read one of your people in full, by id: phone numbers, postal addresses, the \
+                 birthday and your notes about them, as well as what people:read shows. With \
+                 people:read, which lists the ids, a token can read your whole People \
+                 registry. Nothing can be changed."
+            }
+            Scope::PeopleEdit => {
+                "Change one of your people: the save replaces the whole person, at the \
+                 version the token read (which needs people:details, or the answer to its own \
+                 creation). A person has no Versions and no History: a wrong save can't be \
+                 taken back, and nothing marks it as a token's. A token can't delete or merge \
+                 people."
             }
             Scope::ProjectsClose => {
                 "Close a Project you can edit, as complete or cancelled; it needs nodes:write \
@@ -263,7 +297,7 @@ impl Scope {
 /// the router matched it) and the scope it needs. Anything else is refused.
 ///
 /// SECURITY: only add a route here after asking what it answers. The
-/// export, people (but their directory), companies, webhooks, permissions,
+/// export, the list of people (but their directory), companies, webhooks, permissions,
 /// admin, metrics, backups, auth and token routes are left out on purpose.
 pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("GET", "/nodes", Scope::NodesRead),
@@ -315,6 +349,11 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("POST", "/edges", Scope::EdgesWrite),
     ("POST", "/people", Scope::PeopleWrite),
     ("POST", "/nodes/{node_id}/people", Scope::PeopleWrite),
+    // One person in full, and a save of one (#494): each its own scope,
+    // off unless the owner ticks it. The list, the search, delete, merge
+    // and a person's other routes stay closed.
+    ("GET", "/people/{id}", Scope::PeopleDetails),
+    ("PUT", "/people/{id}", Scope::PeopleEdit),
     ("GET", "/events", Scope::EventsRead),
     ("GET", "/events/{id}", Scope::EventsRead),
     ("GET", "/nodes/{id}/events", Scope::EventsRead),
@@ -359,6 +398,28 @@ pub fn body_save_refusal(req: &crate::node::UpdateNodeRequest) -> Option<&'stati
     }
     if req.expected_updated_at.is_none() {
         return Some("a token's save must carry expected_updated_at, the version it read");
+    }
+    None
+}
+
+/// Why a token's `PUT /people/{id}` is refused, from the request alone, or
+/// `None` when it may go on (#494). The save replaces the whole person,
+/// so a token says which version it read (an agent has no tab to excuse a
+/// save without one), and sends the parts an older tab may leave out:
+/// left out, they would keep what is stored, and the token would believe
+/// it had cleared them.
+#[must_use]
+pub fn person_save_refusal(body: &crate::person::PersonBody) -> Option<&'static str> {
+    if body.expected_updated_at.is_none() {
+        return Some(
+            "a token's save of a person must carry expected_updated_at, the updated_at it read",
+        );
+    }
+    if body.is_legacy() {
+        return Some(
+            "a token's save replaces the whole person: send addresses (a list) and birthday \
+             (null for none) too",
+        );
     }
     None
 }
@@ -466,7 +527,7 @@ pub fn scope_for(method: &str, pattern: &str) -> Option<Scope> {
 /// call it" read as "there is no way in".
 pub const PEOPLE_DIRECTORY_HINT: &str = "To find a person, people:read opens \
      GET /api/people/directory, POST /api/people/directory/search {\"q\": ...} \
-     and GET /api/people/directory/{id}";
+     and GET /api/people/directory/{id}; people:details opens GET /api/people/{id}";
 
 /// [`PEOPLE_DIRECTORY_HINT`] for a read of people that no token may make:
 /// a `GET` of `/people`, of a person or of a node's people, or a `POST`
@@ -839,7 +900,6 @@ mod tests {
         for (method, path) in [
             ("GET", "/api/people"),
             ("GET", "/people/"),
-            ("GET", "/api/people/{id}"),
             ("GET", "/api/people/{id}/companies"),
             ("POST", "/api/people/search"),
             ("POST", "/api/people/lookup"),
@@ -861,8 +921,10 @@ mod tests {
             ("POST", "/api/people"),
             ("POST", "/api/nodes/{node_id}/people"),
             ("GET", "/api/nodes/{node_id}/people"),
-            // Not a read, or not about people.
+            // Its own scopes' (#494): the refusal names the scope.
+            ("GET", "/api/people/{id}"),
             ("PUT", "/api/people/{id}"),
+            // Not a read, or not about people.
             ("DELETE", "/api/people/{id}"),
             ("GET", "/api/companies"),
             ("GET", "/api/recent"),
@@ -1075,11 +1137,13 @@ mod tests {
             ("GET", "/api/export"),
             ("GET", "/api/nodes/{id}/export"),
             ("GET", "/api/people"),
-            ("GET", "/api/people/{id}"),
             ("POST", "/api/people/search"),
             ("GET", "/api/people/{id}/mentions"),
+            ("GET", "/api/people/{id}/usages"),
+            ("GET", "/api/people/{id}/companies"),
+            ("GET", "/api/people/{id}/events"),
             ("GET", "/api/people/birthdays"),
-            ("PUT", "/api/people/{id}"),
+            ("PATCH", "/api/people/{id}"),
             ("DELETE", "/api/tasks/{id}"),
             ("POST", "/api/tasks/{id}/restore"),
             ("PUT", "/api/tasks/reorder"),
@@ -1271,6 +1335,10 @@ mod tests {
                 Scope::FilesWrite => {
                     assert!(*m == "POST" && *p == "/nodes/{id}/attachments", "{m} {p}");
                 }
+                // One person by id, read or replaced (#494): never the
+                // list, a search, a delete or a merge.
+                Scope::PeopleDetails => assert!(*m == "GET" && *p == "/people/{id}", "{m} {p}"),
+                Scope::PeopleEdit => assert!(*m == "PUT" && *p == "/people/{id}", "{m} {p}"),
                 Scope::TasksWrite => assert!(
                     (*m == "POST" && ["/nodes/{node_id}/tasks", "/tasks"].contains(p))
                         || (*m == "PATCH" && *p == "/tasks/{id}"),
@@ -1483,5 +1551,77 @@ mod tests {
             !expires_soon(now - Duration::days(1), now),
             "expired is not soon"
         );
+    }
+    #[test]
+    fn a_persons_full_record_and_its_save_are_scopes_of_their_own() {
+        // #494. SECURITY: a token made for the directory, or to add
+        // people, gains nothing: neither old scope opens the new routes.
+        assert_eq!(
+            scope_for("GET", "/api/people/{id}"),
+            Some(Scope::PeopleDetails)
+        );
+        assert_eq!(
+            scope_for("PUT", "/api/people/{id}"),
+            Some(Scope::PeopleEdit)
+        );
+        let old = [Scope::PeopleRead, Scope::PeopleWrite];
+        assert!(!token_may_call(&old, "GET", "/api/people/{id}"));
+        assert!(!token_may_call(&old, "PUT", "/api/people/{id}"));
+        // Nor does either new one open the other, or what the old open.
+        assert!(!token_may_call(
+            &[Scope::PeopleDetails],
+            "PUT",
+            "/api/people/{id}"
+        ));
+        assert!(!token_may_call(
+            &[Scope::PeopleEdit],
+            "GET",
+            "/api/people/{id}"
+        ));
+        for s in [Scope::PeopleDetails, Scope::PeopleEdit] {
+            assert!(!token_may_call(&[s], "GET", "/api/people/directory"));
+            assert!(!token_may_call(&[s], "POST", "/api/people"));
+            assert!(!token_may_call(&[s], "DELETE", "/api/people/{id}"));
+            assert!(!token_may_call(&[s], "POST", "/api/people/{id}/merge"));
+            assert_eq!(Scope::parse(s.as_str()), Some(s));
+        }
+        // Ticking one ticks nothing else.
+        assert_eq!(
+            ticked(&[], Scope::PeopleEdit, true),
+            vec![Scope::PeopleEdit]
+        );
+    }
+
+    #[test]
+    fn a_tokens_save_of_a_person_states_its_version_and_the_whole_person() {
+        use crate::person::PersonBody;
+        let read = |json: &str| serde_json::from_str::<PersonBody>(json).unwrap();
+        let whole = read(
+            r#"{"display_name":"Ada","addresses":[],"birthday":null,
+                "expected_updated_at":"2026-12-16T10:00:00Z"}"#,
+        );
+        assert_eq!(person_save_refusal(&whole), None);
+        // No version: refused, whatever else it holds.
+        let said = person_save_refusal(&read(
+            r#"{"display_name":"Ada","addresses":[],"birthday":null}"#,
+        ))
+        .unwrap();
+        assert!(said.contains("expected_updated_at"), "{said}");
+        // A part an older tab leaves out would keep what is stored.
+        for partial in [
+            r#"{"display_name":"Ada","birthday":null,
+                "expected_updated_at":"2026-12-16T10:00:00Z"}"#,
+            r#"{"display_name":"Ada","addresses":[],
+                "expected_updated_at":"2026-12-16T10:00:00Z"}"#,
+        ] {
+            let said = person_save_refusal(&read(partial)).unwrap();
+            assert!(
+                said.contains("addresses") && said.contains("birthday"),
+                "{said}"
+            );
+        }
+        // A refusal names fields, never a value.
+        let said = person_save_refusal(&read(r#"{"display_name":"Ada Zed"}"#)).unwrap();
+        assert!(!said.contains("Zed"), "{said}");
     }
 }
