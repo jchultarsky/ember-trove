@@ -6,6 +6,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.78.0] - 2026-12-16
+
+### Added
+
+- **Tokens can read a person's full card and change a person** (#494),
+  with two new scopes. `people:details` opens `GET /api/people/{id}`:
+  phones, postal addresses, birthday and notes too. `people:edit` opens
+  the new `PATCH /api/people/{id}`, which changes only the fields it
+  names, at a required `expected_updated_at`. A person's creation already
+  takes every field, and the README says so now.
+
+### Security
+
+- The two are scopes of their own (owner decision, 2026-12-16), so no
+  token made earlier gains phones, addresses, birthdays or notes. The
+  `PUT`, which erases what it leaves out, stays closed to tokens, as do
+  deleting and merging people and the list of cards. A change answers the
+  new version and none of the card, so `people:edit` alone reads nothing.
+
 ## [3.77.0] - 2026-12-16
 
 ### Changed
