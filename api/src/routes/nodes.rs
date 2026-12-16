@@ -69,7 +69,7 @@ pub fn router() -> Router<AppState> {
             "/{id}/attachments",
             get(list_attachments)
                 .post(upload_attachment)
-                .layer(DefaultBodyLimit::max(50 * 1024 * 1024)), // 50 MiB upload cap
+                .layer(DefaultBodyLimit::max(common::attachment::MAX_BYTES)),
         )
         .route(
             "/{id}/permissions",
@@ -1261,18 +1261,28 @@ async fn list_attachments(
     Ok(Json(attachments))
 }
 
+/// A multipart read that failed, in words: a body past the route's limit
+/// says which limit, anything else what the parser said.
+fn upload_refused(e: axum::extract::multipart::MultipartError) -> ApiError {
+    ApiError::Validation(if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        common::attachment::TOO_LARGE.to_string()
+    } else {
+        format!("multipart error: {e}")
+    })
+}
+
 /// A multipart field's bytes. `most` is a token's limit (#488): reading
-/// stops at it, so a refused file is never held whole.
+/// stops at it, so a refused file is never held whole. The app's own limit
+/// is the route's body limit.
 async fn read_upload(
     mut field: axum::extract::multipart::Field<'_>,
     most: Option<usize>,
 ) -> Result<Bytes, ApiError> {
-    let failed = |e| ApiError::Validation(format!("read multipart field: {e}"));
     let Some(most) = most else {
-        return field.bytes().await.map_err(failed);
+        return field.bytes().await.map_err(upload_refused);
     };
     let mut data = Vec::new();
-    while let Some(chunk) = field.chunk().await.map_err(failed)? {
+    while let Some(chunk) = field.chunk().await.map_err(upload_refused)? {
         if data.len() + chunk.len() > most {
             return Err(ApiError::Validation(
                 common::api_token::UPLOAD_TOO_LARGE.to_string(),
@@ -1296,7 +1306,7 @@ async fn upload_attachment(
     let field = multipart
         .next_field()
         .await
-        .map_err(|e| ApiError::Validation(format!("multipart error: {e}")))?
+        .map_err(upload_refused)?
         .ok_or_else(|| ApiError::Validation("no file field in request".to_string()))?;
 
     let filename = sanitize_filename(field.file_name().unwrap_or("upload"));

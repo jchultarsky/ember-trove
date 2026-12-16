@@ -25,7 +25,18 @@ pub async fn upload_attachment(
             .map_err(|e| UiError::Parse(e.to_string()))
     })
     .await?;
+    // The proxy refuses a body past the limit with its own page: say it in
+    // the API's words.
+    if resp.status() == 413 {
+        return Err(UiError::api(413, common::attachment::TOO_LARGE));
+    }
     parse_json(resp).await
+}
+
+/// Whether `file` is past the limit, so it is refused before it is sent.
+#[must_use]
+pub fn over_limit(file: &web_sys::File) -> bool {
+    file.size() > common::attachment::MAX_BYTES as f64
 }
 
 pub async fn delete_attachment(id: AttachmentId) -> Result<(), UiError> {
