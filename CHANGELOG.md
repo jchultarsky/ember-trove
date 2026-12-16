@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.78.0] - 2026-12-16
+
 ### Added
 
 - **Tokens can read a person's full card and change a person** (#494),
