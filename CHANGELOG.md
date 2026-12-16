@@ -6,6 +6,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.77.0] - 2026-12-16
+
 ### Changed
 
 - **A failed upload says which file and why.** A file over 50 MB is

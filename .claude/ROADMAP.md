@@ -5,11 +5,13 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-12-16)
 
-v3.76.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
+v3.77.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
 slices (prep, Agenda, waiting on, debrief, park with a handover, weekly
 review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101) waits on reqwest.
 
+- **v3.77.0 shipped 2026-12-16** (PR #493; no migration): a failed upload
+  says which file and why; a file over 50 MB is not sent.
 - **v3.76.0 shipped 2026-12-15** (#485, #487, #488; no migration): the
   bell and the weekly review leave out the tasks of parked and closed
   Projects (`MyDayTask::set_aside`); a token's row says what it can't do;
