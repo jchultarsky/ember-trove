@@ -14432,6 +14432,103 @@ async fn a_people_read_token_reads_the_directory_and_nothing_more_of_a_person() 
     }
 }
 
+/// #494 (owner decision 2026-12-16): a person's card and a change to one
+/// are two scopes. A change is made at the version that was read, keeps
+/// what it doesn't name, and answers none of the card.
+#[tokio::test]
+async fn a_token_reads_a_card_and_changes_a_person_only_with_each_scope() {
+    use common::api_token::Scope;
+    let app = |scopes: &[Scope]| {
+        let repo = StubTokenRepo::default();
+        repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+        let mut state = test_state();
+        state.api_tokens = Arc::new(repo);
+        state
+    };
+    let ada = format!("/people/{}", Uuid::from_u128(AZ_PERSON));
+    let nobody = format!("/people/{}", Uuid::new_v4());
+    let at = Timestamp::UNIX_EPOCH.rfc3339();
+    let change = serde_json::json!({"expected_updated_at": at, "position": "Countess"}).to_string();
+
+    // Every other scope together opens neither, and is told which would.
+    let rest: Vec<Scope> = Scope::ALL
+        .iter()
+        .copied()
+        .filter(|s| !matches!(s, Scope::PeopleDetails | Scope::PeopleEdit))
+        .collect();
+    for (m, scope) in [("GET", "people:details"), ("PATCH", "people:edit")] {
+        let (status, body) = token_call_with(app(&rest), m, &ada, TOKEN_A, &change).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m}: {body}");
+        assert!(body.contains(scope), "{m}: {body}");
+    }
+
+    let details = app(&[Scope::PeopleDetails]);
+    let (status, body) = token_call_on(details.clone(), "GET", &ada, TOKEN_A).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let card: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(card["birthday"]["month"], 12);
+    for key in ["phones", "addresses", "notes", "updated_at"] {
+        assert!(card.get(key).is_some(), "{key}: {body}");
+    }
+    let (status, _) = token_call_on(details.clone(), "GET", &nobody, TOKEN_A).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = token_call_with(details, "PATCH", &ada, TOKEN_A, &change).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let edit = app(&[Scope::PeopleEdit]);
+    let (status, body) = token_call_with(edit.clone(), "PATCH", &ada, TOKEN_A, &change).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let saved: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let mut keys: Vec<&String> = saved.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["id", "updated_at"], "{body}");
+    let (status, _) = token_call_with(edit.clone(), "PATCH", &nobody, TOKEN_A, &change).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let later = Timestamp::now().rfc3339();
+    for (body, want) in [
+        (
+            serde_json::json!({"expected_updated_at": later, "position": "x"}),
+            StatusCode::PRECONDITION_FAILED,
+        ),
+        (
+            serde_json::json!({"position": "x"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            serde_json::json!({"expected_updated_at": at}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            serde_json::json!({"expected_updated_at": at, "phone": "1"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            serde_json::json!({"expected_updated_at": at, "display_name": null}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (status, answer) =
+            token_call_with(edit.clone(), "PATCH", &ada, TOKEN_A, &body.to_string()).await;
+        assert_eq!(status, want, "{body}: {answer}");
+    }
+
+    // The replace, the delete, the merge and the list stay closed.
+    let both = app(Scope::ALL);
+    for (m, uri) in [
+        ("PUT", ada.clone()),
+        ("DELETE", ada.clone()),
+        ("POST", format!("{ada}/merge")),
+        ("GET", "/people".to_string()),
+    ] {
+        let (status, body) = token_call_on(both.clone(), m, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}: {body}");
+        if m == "PUT" {
+            assert!(body.contains("PATCH /api/people/{id}"), "{body}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_token_without_people_read_has_no_directory() {
     use common::api_token::Scope;
@@ -14878,7 +14975,7 @@ async fn a_token_refused_a_read_of_people_is_pointed_to_the_directory() {
     let person = Uuid::new_v4();
     for (method, uri) in [
         ("GET", "/people".to_string()),
-        ("GET", format!("/people/{person}")),
+        ("GET", format!("/people/{person}/mentions")),
         ("POST", "/people/search".to_string()),
         ("POST", "/people/lookup".to_string()),
     ] {

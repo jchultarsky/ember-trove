@@ -727,3 +727,43 @@ test('files:write attaches a file, files:read gets it back, and neither deletes'
   const upload = audit.find((e: { action: string }) => e.action === 'attachment_uploaded');
   expect(upload?.metadata?.via_token).toBe(true);
 });
+
+test('people:details reads a full card and people:edit changes only what it names', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const phone = { label: 'cell', value: '+1 555 0199', preferred: true };
+  const made = await request.post('/api/people', {
+    data: {
+      display_name: `${PEOPLE}Card ${stamp}`,
+      company: 'Analytical Engines',
+      phones: [phone],
+      notes: 'met at the salon',
+      birthday: { month: 12, day: 10, year: null },
+    },
+  });
+  expect(made.ok()).toBeTruthy();
+  const url = `/api/people/${(await made.json()).id}`;
+  const token = asToken(
+    await makeToken(page, 'e2e tok card', { also: ['people:details', 'people:edit'] }),
+  );
+  const reader = asToken(await makeToken(page, 'e2e tok no card'));
+  expect((await request.get(url, reader)).status()).toBe(403);
+
+  const card = await (await request.get(url, token)).json();
+  expect(card.phones).toEqual([phone]);
+  expect(card.notes).toBe('met at the salon');
+
+  const change = { expected_updated_at: card.updated_at, position: 'Countess' };
+  const saved = await request.patch(url, { ...token, data: change });
+  expect(saved.status()).toBe(200);
+  expect(Object.keys(await saved.json()).sort()).toEqual(['id', 'updated_at']);
+  const after = await (await request.get(url, token)).json();
+  expect(after).toEqual({ ...card, position: 'Countess', updated_at: after.updated_at });
+
+  // The version it read is gone now, and the replace and delete are closed.
+  expect((await request.patch(url, { ...token, data: change })).status()).toBe(412);
+  expect((await request.put(url, { ...token, data: card })).status()).toBe(403);
+  expect((await request.delete(url, token)).status()).toBe(403);
+});

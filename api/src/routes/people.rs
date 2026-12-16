@@ -35,7 +35,8 @@ use common::{
     ontology::Capability,
     person::{
         DuplicateMatch, DuplicateWarning, MembershipInput, MembershipUpdate, MembershipView,
-        Person, PersonBody, PersonUsage, RoleCount, Stored, normalize, normalize_membership,
+        Person, PersonBody, PersonPatch, PersonSaved, PersonUsage, RoleCount, Stored, normalize,
+        normalize_membership,
     },
     person_directory::{self, Directory, DirectoryEntry, DirectorySearch},
     person_merge::{MergePlan, MergeRequest},
@@ -70,7 +71,10 @@ pub fn router() -> Router<AppState> {
         .route("/directory/{id}", get(directory_entry))
         .route(
             "/{id}",
-            get(get_person).put(update_person).delete(delete_person),
+            get(get_person)
+                .put(update_person)
+                .patch(patch_person)
+                .delete(delete_person),
         )
         .route("/{id}/usages", get(person_usages))
         .route("/{id}/mentions", get(person_mentions))
@@ -224,7 +228,7 @@ async fn save_unless_it_collides<F>(
     id: Option<PersonId>,
     input: &common::person::PersonInput,
     write: F,
-    saved: StatusCode,
+    answer: fn(Person) -> Response,
 ) -> Result<Response, ApiError>
 where
     F: std::future::Future<Output = Result<Person, EmberTroveError>>,
@@ -237,7 +241,7 @@ where
         return Ok(collides(matches));
     }
     match write.await {
-        Ok(person) => Ok((saved, Json(person)).into_response()),
+        Ok(person) => Ok(answer(person)),
         Err(EmberTroveError::AlreadyExists(_)) => Ok(collides(
             state
                 .people
@@ -291,14 +295,9 @@ async fn create_person(
 ) -> Result<Response, ApiError> {
     let input = normalize(body.resolve(Stored::default())).map_err(invalid)?;
     let write = state.people.create(&claims.sub, &input);
-    save_unless_it_collides(
-        &state,
-        &claims.sub,
-        None,
-        &input,
-        write,
-        StatusCode::CREATED,
-    )
+    save_unless_it_collides(&state, &claims.sub, None, &input, write, |p| {
+        (StatusCode::CREATED, Json(p)).into_response()
+    })
     .await
 }
 
@@ -335,7 +334,44 @@ async fn update_person(
     let expected = body.expected_updated_at;
     let input = normalize(body.resolve(stored)).map_err(invalid)?;
     let write = state.people.update(&claims.sub, id, &input, expected);
-    save_unless_it_collides(&state, &claims.sub, Some(id), &input, write, StatusCode::OK).await
+    save_unless_it_collides(&state, &claims.sub, Some(id), &input, write, |p| {
+        Json(p).into_response()
+    })
+    .await
+}
+
+/// `PATCH /people/{id}` (#494): change the named fields of a person, at
+/// the version that was read. What a `people:edit` token calls: it can't
+/// erase a field by leaving it out, as the PUT would.
+///
+/// The card is read, changed and written back **at the sender's
+/// version**, checked in the statement that writes: a save by anyone
+/// meanwhile is a 412 and nothing is written.
+///
+/// SECURITY: the caller's own people, no admin bypass; another account's
+/// id is the same 404 as a missing one. It answers the new version and
+/// no field of the card, so a token with `people:edit` alone reads none.
+async fn patch_person(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Path(id): Path<Uuid>,
+    Json(patch): Json<PersonPatch>,
+) -> Result<Response, ApiError> {
+    let expected = patch
+        .version()
+        .map_err(|e| ApiError::Validation(e.into()))?;
+    let id = PersonId(id);
+    let stored = state.people.get(&claims.sub, id).await?;
+    let input = normalize(patch.onto(&stored)).map_err(invalid)?;
+    let write = state.people.update(&claims.sub, id, &input, Some(expected));
+    save_unless_it_collides(&state, &claims.sub, Some(id), &input, write, |p| {
+        Json(PersonSaved {
+            id: p.id,
+            updated_at: p.updated_at,
+        })
+        .into_response()
+    })
+    .await
 }
 
 /// `?from=` of the merge preview: the person who would go.
