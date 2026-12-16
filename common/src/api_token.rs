@@ -108,6 +108,16 @@ pub enum Scope {
     /// [`MAX_UPLOAD_BYTES`]. Never read, replace or delete one.
     #[serde(rename = "files:write")]
     FilesWrite,
+    /// Read one person's whole card (#494, owner decision 2026-12-16):
+    /// phones, postal addresses, the birthday and the notes too. Its own
+    /// scope: `people:read` was limited to the matching fields, and a
+    /// token that holds it must not gain the rest.
+    #[serde(rename = "people:details")]
+    PeopleDetails,
+    /// Change fields of a person (#494), at the version that was read
+    /// (`common::person::PersonPatch`). Never delete or merge one.
+    #[serde(rename = "people:edit")]
+    PeopleEdit,
 }
 
 /// The largest file a token may upload (#488): below the app's own limit
@@ -133,6 +143,8 @@ impl Scope {
         Scope::FavoritesWrite,
         Scope::FilesRead,
         Scope::FilesWrite,
+        Scope::PeopleDetails,
+        Scope::PeopleEdit,
     ];
 
     #[must_use]
@@ -152,6 +164,8 @@ impl Scope {
             Scope::FavoritesWrite => "favorites:write",
             Scope::FilesRead => "files:read",
             Scope::FilesWrite => "files:write",
+            Scope::PeopleDetails => "people:details",
+            Scope::PeopleEdit => "people:edit",
         }
     }
 
@@ -178,6 +192,8 @@ impl Scope {
             Scope::FavoritesWrite => "manage Favorites",
             Scope::FilesRead => "read files",
             Scope::FilesWrite => "upload files",
+            Scope::PeopleDetails => "read people's full cards",
+            Scope::PeopleEdit => "change people",
         }
     }
 
@@ -222,9 +238,9 @@ impl Scope {
                  app. A token can't remove or convert a link."
             }
             Scope::PeopleWrite => {
-                "Add people to your People, and put one of your people on a node you own. A \
-                 token can't change or delete a person, or change or remove someone's place \
-                 on a node."
+                "Add people to your People, and put one of your people on a node you own. \
+                 Changing a person needs people:edit. A token can't delete a person, or \
+                 change or remove someone's place on a node."
             }
             Scope::EventsRead => {
                 "Read your calendar's events and a node's events, with the people you named \
@@ -242,6 +258,17 @@ impl Scope {
             Scope::FilesWrite => {
                 "Attach a file of up to 10 MB to a node you can edit. Activity says the token \
                  did it. A token can't delete a file, and reading one needs files:read."
+            }
+            Scope::PeopleDetails => {
+                "Read a person's full card: phone numbers, postal addresses, birthday and your \
+                 notes about them, beside the name, company, position and email addresses. To \
+                 find the person it needs people:read too. Nothing can be changed."
+            }
+            Scope::PeopleEdit => {
+                "Change the fields of a person in your People, at the version it read (which \
+                 needs people:details). Fields it doesn't name stay as they are. There is no \
+                 history of a person: a value it replaces is gone. A token can't delete or \
+                 merge people."
             }
             Scope::ProjectsClose => {
                 "Close a Project you can edit, as complete or cancelled; it needs nodes:write \
@@ -263,7 +290,7 @@ impl Scope {
 /// the router matched it) and the scope it needs. Anything else is refused.
 ///
 /// SECURITY: only add a route here after asking what it answers. The
-/// export, people (but their directory), companies, webhooks, permissions,
+/// export, the list of people (but its directory), companies, webhooks, permissions,
 /// admin, metrics, backups, auth and token routes are left out on purpose.
 pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("GET", "/nodes", Scope::NodesRead),
@@ -296,14 +323,19 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     // Park and make active; closing also needs `projects:close`, checked
     // by the route from the state asked for (`state_change_refusal`).
     ("PUT", "/nodes/{id}/project-state", Scope::NodesWrite),
-    // people:read: the directory only, never `/people` itself (the whole
-    // card) or a person's other routes.
+    // people:read: the directory only, never `/people` itself (whole
+    // cards) or a person's other routes.
     ("GET", "/people/directory", Scope::PeopleRead),
     ("POST", "/people/directory/search", Scope::PeopleRead),
     ("GET", "/people/directory/{id}", Scope::PeopleRead),
     // Who is on a node (#451, owner decision 2026-12-09): name and role
     // only, always, as a sharee sees them (the route redacts for a token).
     ("GET", "/nodes/{node_id}/people", Scope::PeopleRead),
+    // One person's card, and a change to one (#494). The PUT, which
+    // replaces the whole card, stays closed: a field a token left out
+    // would be erased, and a person has no versions to go back to.
+    ("GET", "/people/{id}", Scope::PeopleDetails),
+    ("PATCH", "/people/{id}", Scope::PeopleEdit),
     // tasks:write: create and update, under the routes' own rights checks.
     // Never delete, restore, reorder or the dependency routes.
     ("POST", "/nodes/{node_id}/tasks", Scope::TasksWrite),
@@ -460,14 +492,19 @@ pub fn scope_for(method: &str, pattern: &str) -> Option<Scope> {
 }
 
 /// What a token is told to call instead, when it asks for a person by a
-/// route no token may call (#451). `/people` and a person's routes give
-/// the whole card and stay closed; the directory is how a token finds a
-/// person, under `people:read`. A refusal that said only "no token may
+/// route not open to it (#451). `/people` gives whole cards and stays
+/// closed; the directory is how a token finds a person, under
+/// `people:read`. A refusal that said only "no token may
 /// call it" read as "there is no way in".
 pub const PEOPLE_DIRECTORY_HINT: &str = "To find a person, people:read opens \
      GET /api/people/directory, POST /api/people/directory/search {\"q\": ...} \
      and GET /api/people/directory/{id}";
 
+/// What a token is told to call instead of `PUT /people/{id}` (#494).
+pub const PEOPLE_EDIT_HINT: &str = "To change a person, people:edit opens \
+     PATCH /api/people/{id} with expected_updated_at and the fields to change";
+
+/// [`PEOPLE_EDIT_HINT`] for a person's PUT, and
 /// [`PEOPLE_DIRECTORY_HINT`] for a read of people that no token may make:
 /// a `GET` of `/people`, of a person or of a node's people, or a `POST`
 /// that searches or looks up people. `path` is the path as asked (a
@@ -481,6 +518,13 @@ pub fn instead(method: &str, path: &str) -> Option<&'static str> {
     let path = path.strip_suffix('/').unwrap_or(path);
     let of_people = path == "/people"
         || (path.starts_with("/people/") && !path.starts_with("/people/directory"));
+    if method == "PUT"
+        && path
+            .strip_prefix("/people/")
+            .is_some_and(|id| !id.contains('/'))
+    {
+        return Some(PEOPLE_EDIT_HINT);
+    }
     let reads = method == "GET"
         || (method == "POST" && (path.ends_with("/search") || path.ends_with("/lookup")));
     (of_people && reads).then_some(PEOPLE_DIRECTORY_HINT)
@@ -839,7 +883,8 @@ mod tests {
         for (method, path) in [
             ("GET", "/api/people"),
             ("GET", "/people/"),
-            ("GET", "/api/people/{id}"),
+            // A path as asked, which is no route pattern.
+            ("GET", "/api/people/6f1c0d3e-0000-4000-8000-000000000001"),
             ("GET", "/api/people/{id}/companies"),
             ("POST", "/api/people/search"),
             ("POST", "/api/people/lookup"),
@@ -862,7 +907,6 @@ mod tests {
             ("POST", "/api/nodes/{node_id}/people"),
             ("GET", "/api/nodes/{node_id}/people"),
             // Not a read, or not about people.
-            ("PUT", "/api/people/{id}"),
             ("DELETE", "/api/people/{id}"),
             ("GET", "/api/companies"),
             ("GET", "/api/recent"),
@@ -1075,7 +1119,6 @@ mod tests {
             ("GET", "/api/export"),
             ("GET", "/api/nodes/{id}/export"),
             ("GET", "/api/people"),
-            ("GET", "/api/people/{id}"),
             ("POST", "/api/people/search"),
             ("GET", "/api/people/{id}/mentions"),
             ("GET", "/api/people/birthdays"),
@@ -1198,6 +1241,34 @@ mod tests {
         assert!(UPLOAD_TOO_LARGE.contains(&format!("{} MB", MAX_UPLOAD_BYTES / 1024 / 1024)));
     }
 
+    /// #494: a person's card and a change to it are two scopes that no
+    /// other one implies, `people:read` and `people:write` included.
+    #[test]
+    fn a_persons_card_and_a_change_to_it_are_their_own_scopes() {
+        for s in Scope::ALL {
+            let one = [*s];
+            let may = |m, p| token_may_call(&one, m, p);
+            assert_eq!(may("GET", "/api/people/{id}"), *s == Scope::PeopleDetails);
+            assert_eq!(may("PATCH", "/api/people/{id}"), *s == Scope::PeopleEdit);
+            for (m, p) in [
+                ("PUT", "/api/people/{id}"),
+                ("DELETE", "/api/people/{id}"),
+                ("GET", "/api/people"),
+                ("POST", "/api/people/{id}/merge"),
+            ] {
+                assert!(!may(m, p), "{s:?} {m} {p}");
+            }
+        }
+        assert_eq!(Scope::parse("people:details"), Some(Scope::PeopleDetails));
+        assert_eq!(Scope::parse("people:edit"), Some(Scope::PeopleEdit));
+        assert_eq!(
+            instead("PUT", "/api/people/6f1c0d3e-0000-4000-8000-000000000001"),
+            Some(PEOPLE_EDIT_HINT)
+        );
+        assert_eq!(instead("PUT", "/api/people/x/companies/y"), None);
+        assert_eq!(instead("DELETE", "/api/people/x"), None);
+    }
+
     #[test]
     fn favorites_write_opens_the_favorites_and_never_the_pin() {
         let fav = [Scope::FavoritesWrite];
@@ -1254,6 +1325,13 @@ mod tests {
                     *m == "POST" && ["/people", "/nodes/{node_id}/people"].contains(p),
                     "{m} {p}"
                 ),
+                // One card, and a change to one; never the PUT (#494).
+                Scope::PeopleDetails => {
+                    assert!(*m == "GET" && *p == "/people/{id}", "{m} {p}");
+                }
+                Scope::PeopleEdit => {
+                    assert!(*m == "PATCH" && *p == "/people/{id}", "{m} {p}");
+                }
                 Scope::EventsRead => assert!(*m == "GET", "{m} {p}"),
                 Scope::EventsWrite => assert!(
                     (*m == "POST" && *p == "/events")

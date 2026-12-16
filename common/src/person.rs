@@ -244,6 +244,102 @@ impl PersonBody {
     }
 }
 
+/// The body of `PATCH /people/{id}` (#494): the fields to change, at the
+/// version that was read. A field left out stays as it is; `null` (or an
+/// empty list) clears it, but the name can't be cleared. A list given is
+/// the whole new list.
+///
+/// An unknown field is refused: dropped in silence, its sender would
+/// believe the change was made (#465).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PersonPatch {
+    /// The person's `updated_at` as the sender read it. Required: a
+    /// person has no versions, so a stale change must not land.
+    #[schema(value_type = String)]
+    pub expected_updated_at: Option<Timestamp>,
+    #[serde(default, deserialize_with = "crate::task::deser_double_opt")]
+    #[schema(value_type = Option<String>)]
+    pub display_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::task::deser_double_opt")]
+    #[schema(value_type = Option<String>)]
+    pub company: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::task::deser_double_opt")]
+    #[schema(value_type = Option<String>)]
+    pub position: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::task::deser_double_opt")]
+    #[schema(value_type = Option<Vec<ContactPoint>>)]
+    pub emails: Option<Option<Vec<ContactPoint>>>,
+    #[serde(default, deserialize_with = "crate::task::deser_double_opt")]
+    #[schema(value_type = Option<Vec<ContactPoint>>)]
+    pub phones: Option<Option<Vec<ContactPoint>>>,
+    #[serde(default, deserialize_with = "crate::task::deser_double_opt")]
+    #[schema(value_type = Option<Vec<ContactPoint>>)]
+    pub addresses: Option<Option<Vec<ContactPoint>>>,
+    #[serde(default, deserialize_with = "crate::task::deser_double_opt")]
+    #[schema(value_type = Option<String>)]
+    pub notes: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::task::deser_double_opt")]
+    #[schema(value_type = Option<Birthday>)]
+    pub birthday: Option<Option<Birthday>>,
+}
+
+/// The refusal of a [`PersonPatch`] with no version.
+pub const PATCH_NEEDS_VERSION: &str =
+    "send expected_updated_at: the person's updated_at as you read it";
+/// The refusal of a [`PersonPatch`] that names no field.
+pub const PATCH_IS_EMPTY: &str = "name at least one field to change";
+
+impl PersonPatch {
+    /// The version the change was made from, or why the request is refused
+    /// whoever it is about: decided from the request alone.
+    ///
+    /// # Errors
+    /// With no version, or with no field to change.
+    pub fn version(&self) -> Result<Timestamp, &'static str> {
+        let Some(at) = self.expected_updated_at else {
+            return Err(PATCH_NEEDS_VERSION);
+        };
+        let only_a_version = PersonPatch {
+            expected_updated_at: Some(at),
+            ..Self::default()
+        };
+        if *self == only_a_version {
+            return Err(PATCH_IS_EMPTY);
+        }
+        Ok(at)
+    }
+
+    /// The whole input to save: `stored` with the named fields changed.
+    #[must_use]
+    pub fn onto(self, stored: &Person) -> PersonInput {
+        let now = PersonInput::from(stored);
+        PersonInput {
+            display_name: self
+                .display_name
+                .map_or(now.display_name, Option::unwrap_or_default),
+            company: self.company.unwrap_or(now.company),
+            position: self.position.unwrap_or(now.position),
+            emails: self.emails.map_or(now.emails, Option::unwrap_or_default),
+            phones: self.phones.map_or(now.phones, Option::unwrap_or_default),
+            addresses: self
+                .addresses
+                .map_or(now.addresses, Option::unwrap_or_default),
+            notes: self.notes.unwrap_or(now.notes),
+            birthday: self.birthday.unwrap_or(now.birthday),
+        }
+    }
+}
+
+/// The answer of `PATCH /people/{id}`: the new version, to change the
+/// person again from, and none of the card. `people:edit` doesn't read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct PersonSaved {
+    pub id: PersonId,
+    #[schema(value_type = String)]
+    pub updated_at: Timestamp,
+}
+
 /// What a person holds now, for [`PersonBody::resolve`]: the parts an
 /// older tab's body leaves out.
 #[derive(Debug, Clone, Copy, Default)]
@@ -1639,5 +1735,85 @@ mod tests {
         assert_eq!(input.emails, p.emails);
         // And it's already normal: saving it unchanged changes nothing.
         assert_eq!(normalize(PersonInput::from(&p)), Ok(PersonInput::from(&p)));
+    }
+
+    fn patch(v: serde_json::Value) -> Result<PersonPatch, serde_json::Error> {
+        serde_json::from_value(v)
+    }
+
+    /// #494: a field left out stays, `null` clears, and a change must say
+    /// the version it was made from.
+    #[test]
+    fn a_patch_changes_only_the_fields_it_names() {
+        let at = Timestamp::UNIX_EPOCH;
+        let phone = ContactPoint {
+            label: "cell".into(),
+            value: "+1 555 0100".into(),
+            preferred: true,
+        };
+        let stored = Person {
+            id: PersonId(uuid::Uuid::from_u128(1)),
+            owner_id: "me".into(),
+            display_name: "Ada".into(),
+            company: Some("Engines".into()),
+            position: Some("Analyst".into()),
+            emails: vec![],
+            phones: vec![phone.clone()],
+            addresses: vec![],
+            notes: Some("met at the salon".into()),
+            birthday: Some(Birthday {
+                month: 12,
+                day: 10,
+                year: None,
+            }),
+            created_at: at,
+            updated_at: at,
+        };
+        let was = PersonInput::from(&stored);
+
+        let p = patch(serde_json::json!({"expected_updated_at": at, "position": "Countess"}))
+            .expect("reads");
+        assert_eq!(p.version(), Ok(at));
+        assert_eq!(
+            p.onto(&stored),
+            PersonInput {
+                position: Some("Countess".into()),
+                ..was.clone()
+            }
+        );
+
+        let p = patch(serde_json::json!({
+            "expected_updated_at": at, "company": null, "phones": null, "birthday": null, "notes": null
+        }))
+        .expect("reads");
+        assert_eq!(
+            p.onto(&stored),
+            PersonInput {
+                company: None,
+                phones: vec![],
+                birthday: None,
+                notes: None,
+                ..was
+            }
+        );
+        // The name can't be cleared: the save's own rule refuses it.
+        let p = patch(serde_json::json!({"expected_updated_at": at, "display_name": null}))
+            .expect("reads");
+        assert_eq!(normalize(p.onto(&stored)), Err(PersonError::NameRequired));
+    }
+
+    #[test]
+    fn a_patch_is_refused_with_no_version_no_field_or_an_unknown_one() {
+        let at = Timestamp::UNIX_EPOCH;
+        let no_version = patch(serde_json::json!({"company": "x"})).expect("reads");
+        assert_eq!(no_version.version(), Err(PATCH_NEEDS_VERSION));
+        let empty = patch(serde_json::json!({"expected_updated_at": at})).expect("reads");
+        assert_eq!(empty.version(), Err(PATCH_IS_EMPTY));
+        // A field it names is a change, a clearing one too.
+        let clears =
+            patch(serde_json::json!({"expected_updated_at": at, "notes": null})).expect("reads");
+        assert_eq!(clears.version(), Ok(at));
+        let typo = patch(serde_json::json!({"expected_updated_at": at, "phone": "1"}));
+        assert!(typo.is_err());
     }
 }

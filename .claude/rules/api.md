@@ -2479,6 +2479,20 @@ cargo check && cargo clippy -- -D warnings
   - **No mark on the task**: tasks have no History and no "via" column.
     The audit is the token's log line (token id, route, status) and its
     last use. Adding a mark needs a migration and a place to show it.
+- **`people:details` and `people:edit`** (#494, owner decision
+  2026-12-16; no migration): `GET /people/{id}` (the whole card) and
+  `PATCH /people/{id}`.
+  - **Scopes of their own**: widening `people:read` would hand phones,
+    addresses, birthdays and notes to every token that holds it.
+  - **The `PUT` stays closed**: it replaces the card, and a field a token
+    left out would be erased with no version to go back to. The `PATCH`
+    (`common::person::PersonPatch`) changes the named fields onto the
+    card as stored, requires `expected_updated_at` (checked in the
+    statement that writes), and refuses an unknown field (#465's lesson).
+  - It answers `PersonSaved` (id and version), never the card: else
+    `people:edit` alone would read it.
+  - Nothing marks a change as a token's: a person has no History. The
+    audit is the token's log line.
 - **`people:read` reads the People directory, nothing more** (owner
   decision 2026-12-06; no migration: scopes are a `TEXT[]` with no list
   in SQL). Routes: `GET /people/directory`, `POST
