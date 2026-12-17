@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Tooling
+
+- A Postgres test of two people being merged during a save no longer fails
+  on a slow CI runner: it asks the database what each side holds instead of
+  measuring how long one waited.
+
 ## [4.0.0] - 2026-12-17
 
 A major version for self-hosters who reach PostgreSQL over TLS with
