@@ -17385,6 +17385,29 @@ mod mentions {
         waiting
     }
 
+    /// Whether the transaction on `conn`, which holds a share of this
+    /// person's row, holds it with exactly one other. A row two
+    /// transactions hold names them both (a multixact in its `xmax`); one
+    /// held alone names its holder there, which is no multixact (an error,
+    /// or another one's members), so `conn`'s own id is looked for.
+    async fn shares_the_row_with_one_other(conn: &mut sqlx::PgConnection, person: Uuid) -> bool {
+        let mut look = match sqlx::Connection::begin(conn).await {
+            Ok(look) => look,
+            Err(_) => return false,
+        };
+        // A savepoint: the error of a row held alone must not end `conn`'s
+        // transaction.
+        sqlx::query_scalar(
+            "SELECT count(*) = 2 \
+                AND count(*) FILTER (WHERE m.xid = pg_current_xact_id()::xid) = 1 \
+             FROM pg_get_multixact_members((SELECT xmax FROM people WHERE id = $1)) m",
+        )
+        .bind(person)
+        .fetch_one(&mut *look)
+        .await
+        .unwrap_or(false)
+    }
+
     /// A body's save that mentions both people locks them in the order
     /// its scan meets them; the merge locks them in id order. Met the
     /// wrong way round, each holds the one the other waits for: the
@@ -17417,6 +17440,7 @@ mod mentions {
             .await
             .unwrap();
         // The merge takes `lo` and waits for `hi`.
+        let began = std::time::Instant::now();
         let merging = {
             let (people, token) = (PgPersonRepo::new(pool.clone()), plan.token.clone());
             tokio::spawn(async move { people.merge("alice", hi.id, lo.id, &token).await })
@@ -17429,8 +17453,24 @@ mod mentions {
             tokio::spawn(async move { save_body(&pool, node, "alice", &text).await })
         };
         assert_eq!(lock_waiters(&pool, 2).await, 2, "the save is not waiting");
+        // They have met head on: the save holds `hi`, beside the one held,
+        // while it waits for `lo`. Had it taken `lo` first, it would only
+        // queue behind the merge, and everything below would hold without
+        // anything being tested. Asked of the row's lock, not read from
+        // how long the save took: the merge's patience runs from its own
+        // wait, so on a slow machine most of it is gone before `held` is
+        // let go (CI, 2026-12-17).
+        assert!(
+            shares_the_row_with_one_other(&mut held, hi.id.0).await,
+            "the save and the merge did not meet head on: the save does not hold `hi`"
+        );
         held.commit().await.unwrap();
         let released = std::time::Instant::now();
+        // The merge's two goes wait 1.6 s each on this pool. On a machine so
+        // slow that most of the first was gone by now, the second can meet
+        // the save as well, and the merge then answers "try again", as it
+        // should. Otherwise its second go is carried out.
+        let slow_machine = released - began > std::time::Duration::from_millis(1000);
 
         let limit = std::time::Duration::from_secs(20);
         let saved = tokio::time::timeout(limit, saving)
@@ -17446,20 +17486,19 @@ mod mentions {
         drop(people);
         pool.close().await;
         assert!(
-            saved.is_ok() && merged.is_ok() && took < NO_DEADLOCK,
+            saved.is_ok()
+                && (merged.is_ok() || slow_machine && gave_way_or_went_through(&merged))
+                && took < NO_DEADLOCK,
             "save: {:?}\nmerge: {:?}\nafter {took:?}",
             saved.as_ref().map(|n| n.id),
             merged.as_ref().map(|p| p.id)
         );
-        assert_eq!(rows, [hi.id]);
-        // And they did meet: the save went on only once the merge had
-        // given way (1.6 s on this pool). Had the save taken `lo` first,
-        // it would have queued behind the merge and gone on at once, and
-        // everything above would hold without anything being tested.
-        assert!(
-            took > std::time::Duration::from_millis(1000),
-            "the save and the merge did not meet head on: the save went on after {took:?}"
-        );
+        let left = if merged.is_ok() {
+            vec![hi.id]
+        } else {
+            vec![hi.id, lo.id]
+        };
+        assert_eq!(sorted(rows), sorted(left));
     }
 
     /// A body mentions both people. A save that takes the kept person's

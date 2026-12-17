@@ -556,3 +556,17 @@ Append new entries as you learn them. Format: **Symptom → Cause → Fix → da
 - **Symptom:** the local gate is green, and CI's postgres job stops at compile with `used unwrap() on a Result value` in `api/src/repo/pg_tests.rs`.
 - **Cause:** `pg_tests` builds only with `--features pg-tests`, so the local clippy gate never lints it. `allow-unwrap-in-tests` covers `#[test]` functions, not a helper `fn` or closure in the module. This happened in #455 and again in #457.
 - **Fix:** put `#[allow(clippy::unwrap_used)]`, with a one-line reason, on the helper. Before pushing a change to `pg_tests.rs`, run `cargo clippy -p api --features pg-tests --all-targets -- -D warnings`.
+
+## A merge test fails on a slow CI runner: "did not meet head on" (2026-12-17)
+
+- **Symptom:** `a_save_that_mentions_both_people_is_not_ended_by_a_merge`
+  fails in "repo tests (postgres)" though nothing near it changed. The job
+  took 39 minutes, not its usual 4 to 9.
+- **Cause:** the test proved that two transactions had met by how long one
+  waited, from the moment the test let a row go. The merge's patience
+  (1.6 s there) runs from its own wait, which starts earlier, so a slow
+  setup had used most of it.
+- **Fix:** ask the database what is held (`shares_the_row_with_one_other`),
+  not the clock. A test may say "no longer than"; "at least this long" is a
+  race with the machine. To reproduce one, put a sleep where the runner was
+  slow.
