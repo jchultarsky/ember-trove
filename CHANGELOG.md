@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-17
+
+A major version for self-hosters who reach PostgreSQL over TLS with
+`sslmode=verify-ca` or `verify-full`: read the TLS entry below before
+upgrading. Nothing changes in the app itself.
+
 ### Security
 
 - **sqlx 0.9.1** (from 0.8.6). A query built as a string no longer compiles
@@ -31,7 +37,6 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - CI's `sqlx-cli` is 0.9.1, the library's version. The stored checksums of
   applied migrations are unchanged, so an existing database starts as
   before.
-
 - Dependabot no longer proposes tower-http 0.7. It waits until reqwest
   moves off 0.6, so the API doesn't build both; the rule in
   `.github/dependabot.yml` says when to remove it.

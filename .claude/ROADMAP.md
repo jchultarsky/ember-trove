@@ -3,15 +3,16 @@
 Living document: current state, backlog, and the decisions behind the architecture.
 Keep it current as part of each change (see `POLICY.md` §10).
 
-## Current state (2026-12-16)
+## Current state (2026-12-17)
 
-v3.78.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
+v4.0.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
 slices (prep, Agenda, waiting on, debrief, park with a handover, weekly
 review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
-- **sqlx 0.9.1, not released yet** (2026-12-17; no migration). Decision:
+- **v4.0.0 shipped 2026-12-17** (PR #499; no migration): sqlx 0.9.1. Major
+  for the stricter `verify-*` below; the app itself is unchanged. Decision:
   TLS by `tls-rustls-aws-lc-rs-native-roots`, so one TLS stack and no
   OpenSSL, with the host's CA store kept (`tls-rustls-aws-lc-rs` alone
   trusts a built-in list and would break a private CA installed on the
