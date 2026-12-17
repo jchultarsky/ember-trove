@@ -5,12 +5,14 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-12-17)
 
-v4.0.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
+v4.0.1 is live. The ontology rewrite (#204, S0 to S13) and the readiness
 slices (prep, Agenda, waiting on, debrief, park with a handover, weekly
 review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
+- **v4.0.1 shipped 2026-12-17** (PRs #500 to #502; no migration):
+  dependency updates and a merge test that no longer depends on timing.
 - **v4.0.0 shipped 2026-12-17** (PR #499; no migration): sqlx 0.9.1. Major
   for the stricter `verify-*` below; the app itself is unchanged. Decision:
   TLS by `tls-rustls-aws-lc-rs-native-roots`, so one TLS stack and no

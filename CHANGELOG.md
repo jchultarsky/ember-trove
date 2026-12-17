@@ -6,6 +6,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-12-17
+
+Library updates only. Nothing changes in the app itself, and there is no
+migration.
+
+### Changed
+
+- Dependencies: tokio 1.54.2, aws-lc-rs 1.20.0 and the AWS SDK crates for
+  S3, Cognito and SES.
+
+### Tooling
+
+- A Postgres test of two people being merged during a save no longer fails
+  on a slow CI runner: it asks the database what each side holds instead of
+  measuring how long one waited.
+
 ## [4.0.0] - 2026-12-17
 
 A major version for self-hosters who reach PostgreSQL over TLS with
