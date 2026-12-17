@@ -48,7 +48,7 @@ use common::{
     node::NodeType,
     plan::NextMilestone,
 };
-use sqlx::{PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{editable_by, node::sqlstate, owned_or_granted, parse_wire};
@@ -420,10 +420,10 @@ fn cut(mut rows: Vec<ListedRow>) -> (Vec<ListedRow>, bool) {
 /// Every event, all owners. A free function so the backup can run it on
 /// its one snapshot transaction (`backup::read_snapshot`).
 pub(crate) async fn list_all_on(conn: &mut PgConnection) -> Result<Vec<Event>, EmberTroveError> {
-    let rows: Vec<Row> = sqlx::query_as(&format!(
+    let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {} FROM events e ORDER BY e.created_at, e.id",
         cols("e")
-    ))
+    )))
     .fetch_all(conn)
     .await
     .map_err(internal("list all events"))?;
@@ -437,11 +437,11 @@ pub(crate) async fn insert_event(
     owner: &str,
     input: &EventInput,
 ) -> Result<Event, EmberTroveError> {
-    let row: Row = sqlx::query_as(&format!(
+    let row: Row = sqlx::query_as(AssertSqlSafe(format!(
         "INSERT INTO events AS e (owner_id, node_id, title, on_day, at_time, label, body) \
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING {}",
         cols("e")
-    ))
+    )))
     .bind(owner)
     .bind(input.node_id.map(|n| n.0))
     .bind(&input.title)
@@ -506,12 +506,12 @@ impl EventRepo for PgEventRepo {
             node_title: Option<String>,
             node_kind: Option<String>,
         }
-        let row: Option<Stored> = sqlx::query_as(&format!(
+        let row: Option<Stored> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {}, n.owner_id AS node_owner, n.title AS node_title, \
                     n.node_type::text AS node_kind \
              FROM events e LEFT JOIN nodes n ON n.id = e.node_id WHERE e.id = $1",
             cols("e")
-        ))
+        )))
         .bind(id.0)
         .fetch_optional(&self.pool)
         .await
@@ -550,7 +550,7 @@ impl EventRepo for PgEventRepo {
         // SECURITY: the subject is a person. A private event is matched
         // by its owner; one on a node by `owned_or_granted`, which has
         // no admin branch.
-        let rows: Vec<ListedRow> = sqlx::query_as(&format!(
+        let rows: Vec<ListedRow> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {cols}, n.title AS node_title, n.node_type::text AS node_kind, \
                     (e.node_id IS NULL OR {edits}) AS may_edit, \
                     {people} AS people, {review} \
@@ -566,7 +566,7 @@ impl EventRepo for PgEventRepo {
             review = review_cols(1),
             sees = owned_or_granted("n", "$1::text"),
             limit = LIST_LIMIT + 1,
-        ))
+        )))
         .bind(subject)
         .bind(from)
         .bind(to)
@@ -590,7 +590,7 @@ impl EventRepo for PgEventRepo {
     ) -> Result<EventList, EmberTroveError> {
         // Newest first for the cut, so a long History loses its oldest
         // days; then in calendar order, as every list is.
-        let rows: Vec<ListedRow> = sqlx::query_as(&format!(
+        let rows: Vec<ListedRow> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {cols}, n.title AS node_title, n.node_type::text AS node_kind, \
                     ($3 OR {edits}) AS may_edit, \
                     {people} AS people, {review} \
@@ -603,7 +603,7 @@ impl EventRepo for PgEventRepo {
             people = people_json(1),
             review = review_cols(1),
             limit = LIST_LIMIT + 1,
-        ))
+        )))
         .bind(subject)
         .bind(node.0)
         .bind(edits_all)
@@ -615,10 +615,10 @@ impl EventRepo for PgEventRepo {
         // Whether this reader may add one here: the write rule of
         // `POST /events` read for them (an editor, on a Project or an
         // Area), so the page offers it only where the call would pass.
-        let adds: Option<(String, bool)> = sqlx::query_as(&format!(
+        let adds: Option<(String, bool)> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT n.node_type::text, ($3 OR {edits}) FROM nodes n WHERE n.id = $2",
             edits = editable_by("n.id", 1),
-        ))
+        )))
         .bind(subject)
         .bind(node.0)
         .bind(edits_all)
@@ -651,7 +651,7 @@ impl EventRepo for PgEventRepo {
         // The calendar's rule of sight (`list`), and a row of the
         // subject's own naming this person. Newest first for the cut,
         // then in calendar order.
-        let rows: Vec<ListedRow> = sqlx::query_as(&format!(
+        let rows: Vec<ListedRow> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {cols}, n.title AS node_title, n.node_type::text AS node_kind, \
                     (e.node_id IS NULL OR {edits}) AS may_edit, \
                     {people} AS people, {review} \
@@ -669,7 +669,7 @@ impl EventRepo for PgEventRepo {
             review = review_cols(1),
             sees = owned_or_granted("n", "$1::text"),
             limit = LIST_LIMIT + 1,
-        ))
+        )))
         .bind(subject)
         .bind(person.0)
         .fetch_all(&self.pool)
@@ -694,18 +694,19 @@ impl EventRepo for PgEventRepo {
             return Ok(Vec::new());
         }
         let ids: Vec<Uuid> = nodes.iter().map(|n| n.0).collect();
-        let rows: Vec<(Uuid, String, Date, Option<TimeOfDay>)> = sqlx::query_as(&format!(
-            "SELECT DISTINCT ON (e.node_id) e.node_id, e.title, e.on_day, e.at_time \
+        let rows: Vec<(Uuid, String, Date, Option<TimeOfDay>)> =
+            sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT DISTINCT ON (e.node_id) e.node_id, e.title, e.on_day, e.at_time \
              FROM events e \
              WHERE e.node_id = ANY($1) AND e.on_day >= $2 AND {milestone} \
              ORDER BY e.node_id, e.on_day, e.at_time NULLS FIRST, e.created_at, e.id",
-            milestone = is_milestone_sql("e.label"),
-        ))
-        .bind(&ids)
-        .bind(from)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(internal("read the next milestones"))?;
+                milestone = is_milestone_sql("e.label"),
+            )))
+            .bind(&ids)
+            .bind(from)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(internal("read the next milestones"))?;
         Ok(rows
             .into_iter()
             .map(|(node, title, on_day, at_time)| {
@@ -753,14 +754,14 @@ impl EventRepo for PgEventRepo {
                 return Err(EmberTroveError::NotFound("node not found".to_string()));
             }
         }
-        let row: Option<Row> = sqlx::query_as(&format!(
+        let row: Option<Row> = sqlx::query_as(AssertSqlSafe(format!(
             "UPDATE events AS e SET node_id = $2, title = $3, on_day = $4, at_time = $5, \
                     label = $6, body = $7 \
              WHERE e.id = $1 AND e.updated_at = $8 AND {seen} \
              RETURNING {cols}",
             seen = still_as_seen(9, 10),
             cols = cols("e"),
-        ))
+        )))
         .bind(id.0)
         .bind(input.node_id.map(|n| n.0))
         .bind(&input.title)
@@ -796,10 +797,10 @@ impl EventRepo for PgEventRepo {
     }
 
     async fn delete(&self, id: EventId, seen: Seen<'_>) -> Result<(), EmberTroveError> {
-        let done = sqlx::query(&format!(
+        let done = sqlx::query(AssertSqlSafe(format!(
             "DELETE FROM events e WHERE e.id = $1 AND {}",
             still_as_seen(2, 3)
-        ))
+        )))
         .bind(id.0)
         .bind(seen.node.map(|n| n.0))
         .bind(seen.private_to)
@@ -896,10 +897,10 @@ impl EventRepo for PgEventRepo {
         event: EventId,
         subject: &str,
     ) -> Result<(bool, bool), EmberTroveError> {
-        sqlx::query_as(&format!(
+        sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {} FROM events e WHERE e.id = $2",
             review_cols(1)
-        ))
+        )))
         .bind(subject)
         .bind(event.0)
         .fetch_optional(&self.pool)

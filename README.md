@@ -51,7 +51,7 @@ Ember Trove is a web-based personal knowledge management (PKM) application where
 |-------------|-----------------------------------------|
 | Backend     | Rust · Axum 0.8 · Tokio                 |
 | Frontend    | Leptos 0.8 CSR/WASM · Tailwind CSS v4   |
-| Database    | PostgreSQL 16 · sqlx 0.8               |
+| Database    | PostgreSQL 16 · sqlx 0.9               |
 | File Store  | S3-compatible (SeaweedFS locally / Lightsail Object Storage / AWS S3) |
 | Auth        | OIDC — Amazon Cognito (prod) / bundled Keycloak (local dev) |
 | Markdown    | pulldown-cmark · ammonia               |
@@ -258,7 +258,7 @@ All API configuration is provided via environment variables.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `DATABASE_URL` | Always | PostgreSQL connection string |
+| `DATABASE_URL` | Always | PostgreSQL connection string. Across a network, end it with `?sslmode=verify-full` (and `&sslrootcert=/path/ca.crt` for a private CA): with no `sslmode`, TLS is used only if the server offers it, and its certificate is not checked. The server's certificate must be signed by the CA, not be the CA |
 | `COOKIE_KEY` | Always | 128 hex chars (64 bytes) for cookie encryption; must be a real random key (rejected if weak/all-identical) — `openssl rand -hex 64` |
 | `DATA_KEY` | No | 64 hex chars (32 bytes) that encrypt companies' account numbers at rest — `openssl rand -hex 32`. Unset: account numbers are switched off (nothing is stored unencrypted instead). A value that is set and malformed stops startup. **Keep a copy elsewhere**: backups hold the numbers encrypted and restore them only where the same key is set. Never reuse `COOKIE_KEY` |
 | `DATA_KEY_PREVIOUS` | No | Only while rotating the data key: the key being replaced. Numbers made with it are still read, and everything is written with `DATA_KEY`. Same format and checks; set without `DATA_KEY`, or equal to it, it stops startup. See [Rotating the data key](#rotating-the-data-key) |

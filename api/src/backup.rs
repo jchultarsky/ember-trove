@@ -1121,10 +1121,10 @@ pub(crate) async fn restore_into(
         .chain(extra_homes.iter().map(|e| ("edges_removed_042", e)))
     {
         // `table` is one of the two literals above, never input.
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO {table} (id, source_id, target_id, edge_type, label, created_at) \
              VALUES ($1, $2, $3, $4::edge_type, $5, $6)"
-        ))
+        )))
         .bind(edge.id.0)
         .bind(edge.source_id.0)
         .bind(edge.target_id.0)
@@ -1532,9 +1532,9 @@ pub(crate) async fn restore_into(
             _ => continue,
         };
         // SECURITY: `table` and `column` are the two literals above.
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO {table} ({column}, person_id) VALUES ($1, $2) ON CONFLICT DO NOTHING"
-        ))
+        )))
         .bind(id)
         .bind(m.person_id.0)
         .execute(&mut *conn)

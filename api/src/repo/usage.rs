@@ -9,7 +9,7 @@ use common::{
     EmberTroveError,
     usage::{EventTotal, KEPT_DAYS, PathTotal, REPORT_PATHS, Tally, UsageReport},
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 
 #[async_trait]
 pub trait UsageRepo: Send + Sync {
@@ -95,31 +95,31 @@ impl UsageRepo for PgUsageRepo {
             total: i64,
         }
         let since = "CURRENT_DATE - ($1::int - 1)";
-        let events = sqlx::query_as::<_, E>(&format!(
+        let events = sqlx::query_as::<_, E>(AssertSqlSafe(format!(
             "SELECT event, sum(count)::bigint AS total,
                     COALESCE(sum(count) FILTER (WHERE day > CURRENT_DATE - 7), 0)::bigint AS last_7,
                     count(*)::bigint AS days_used
              FROM usage_daily WHERE day >= {since}
              GROUP BY event ORDER BY total DESC, event"
-        ))
+        )))
         .bind(days)
         .fetch_all(&self.pool)
         .await
         .map_err(db("report events"))?;
-        let paths = sqlx::query_as::<_, P>(&format!(
+        let paths = sqlx::query_as::<_, P>(AssertSqlSafe(format!(
             "SELECT from_page, to_page, sum(count)::bigint AS total
              FROM usage_paths WHERE day >= {since}
              GROUP BY from_page, to_page ORDER BY total DESC, from_page, to_page
              LIMIT $2"
-        ))
+        )))
         .bind(days)
         .bind(i64::try_from(REPORT_PATHS).unwrap_or(50))
         .fetch_all(&self.pool)
         .await
         .map_err(db("report paths"))?;
-        let days_recorded: i64 = sqlx::query_scalar(&format!(
+        let days_recorded: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT count(DISTINCT day)::bigint FROM usage_daily WHERE day >= {since}"
-        ))
+        )))
         .bind(days)
         .fetch_one(&self.pool)
         .await

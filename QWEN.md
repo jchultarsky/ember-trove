@@ -10,7 +10,7 @@
 - **Edition**: `2024` across all three crates.
 - **Profile**: Custom `[profile.dist]` inherits `release` with `lto = "thin"`.
 - **UI build**: Must compile with `--target wasm32-unknown-unknown`. Excluded from default `cargo test`.
-- **Key deps**: Axum 0.8, sqlx 0.8, Leptos 0.8, Tailwind v4, AWS SDK (requires >= 1.91.1).
+- **Key deps**: Axum 0.8, sqlx 0.9, Leptos 0.8, Tailwind v4, AWS SDK (requires >= 1.91.1).
 
 ---
 

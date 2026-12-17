@@ -17,7 +17,7 @@ use common::{
     permission::{GrantPermissionRequest, PermissionRole},
     task::{CreateTaskRequest, Task},
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 #[async_trait]
@@ -142,9 +142,9 @@ fn not_found() -> EmberTroveError {
 pub(crate) async fn list_all_on<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
 ) -> Result<Vec<Capture>, EmberTroveError> {
-    let rows: Vec<Row> = sqlx::query_as(&format!(
+    let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM captures WHERE deleted_at IS NULL ORDER BY created_at, id"
-    ))
+    )))
     .fetch_all(ex)
     .await
     .map_err(db("list all captures"))?;
@@ -154,11 +154,11 @@ pub(crate) async fn list_all_on<'e, E: sqlx::PgExecutor<'e>>(
 #[async_trait]
 impl CaptureRepo for PgCaptureRepo {
     async fn list(&self, owner: &str) -> Result<Vec<Capture>, EmberTroveError> {
-        let rows: Vec<Row> = sqlx::query_as(&format!(
+        let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM captures \
              WHERE owner_id = $1 AND deleted_at IS NULL \
              ORDER BY created_at DESC, id"
-        ))
+        )))
         .bind(owner)
         .fetch_all(&self.pool)
         .await
@@ -172,10 +172,10 @@ impl CaptureRepo for PgCaptureRepo {
         body: &str,
         color: CaptureColor,
     ) -> Result<Capture, EmberTroveError> {
-        let row: Row = sqlx::query_as(&format!(
+        let row: Row = sqlx::query_as(AssertSqlSafe(format!(
             "INSERT INTO captures (owner_id, body, color) VALUES ($1, $2, $3) \
              RETURNING {COLUMNS}"
-        ))
+        )))
         .bind(owner)
         .bind(body)
         .bind(color.as_str())
@@ -192,11 +192,11 @@ impl CaptureRepo for PgCaptureRepo {
         body: &str,
         color: Option<CaptureColor>,
     ) -> Result<Capture, EmberTroveError> {
-        let row: Option<Row> = sqlx::query_as(&format!(
+        let row: Option<Row> = sqlx::query_as(AssertSqlSafe(format!(
             "UPDATE captures SET body = $3, color = COALESCE($4, color) \
              WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL \
              RETURNING {COLUMNS}"
-        ))
+        )))
         .bind(id.0)
         .bind(owner)
         .bind(body)
@@ -224,11 +224,11 @@ impl CaptureRepo for PgCaptureRepo {
     }
 
     async fn restore(&self, id: CaptureId, owner: &str) -> Result<Capture, EmberTroveError> {
-        let row: Option<Row> = sqlx::query_as(&format!(
+        let row: Option<Row> = sqlx::query_as(AssertSqlSafe(format!(
             "UPDATE captures SET deleted_at = NULL \
              WHERE id = $1 AND owner_id = $2 AND deleted_at IS NOT NULL \
              RETURNING {COLUMNS}"
-        ))
+        )))
         .bind(id.0)
         .bind(owner)
         .fetch_optional(&self.pool)

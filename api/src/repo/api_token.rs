@@ -13,7 +13,7 @@ use common::{
     },
     when::Timestamp,
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 /// What a request's token is, for the auth layer.
@@ -160,12 +160,12 @@ impl ApiTokenRepo for PgApiTokenRepo {
         hash: &[u8; 32],
     ) -> Result<TokenSummary, EmberTroveError> {
         let scopes: Vec<&str> = new.scopes.iter().map(Scope::as_str).collect();
-        let row = sqlx::query_as::<_, Row>(&format!(
+        let row = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "INSERT INTO api_tokens (id, owner_id, name, note, prefix, token_hash, scopes, created_at, expires_at)
              SELECT $1, $2, $3, $4, $5, $6, $7, now(), now() + make_interval(days => $8)
              WHERE (SELECT count(*) FROM api_tokens WHERE owner_id = $2 AND {ACTIVE}) < $9
              RETURNING {COLS}"
-        ))
+        )))
         .bind(id)
         .bind(owner)
         .bind(&new.name)
@@ -186,9 +186,9 @@ impl ApiTokenRepo for PgApiTokenRepo {
     }
 
     async fn list(&self, owner: &str) -> Result<Vec<TokenSummary>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, Row>(&format!(
+        let rows = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "SELECT {COLS} FROM api_tokens WHERE owner_id = $1 ORDER BY created_at DESC, id"
-        ))
+        )))
         .bind(owner)
         .fetch_all(&self.pool)
         .await
@@ -198,9 +198,9 @@ impl ApiTokenRepo for PgApiTokenRepo {
     }
 
     async fn get(&self, owner: &str, id: Uuid) -> Result<Option<TokenSummary>, EmberTroveError> {
-        let row = sqlx::query_as::<_, Row>(&format!(
+        let row = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "SELECT {COLS} FROM api_tokens WHERE id = $1 AND owner_id = $2"
-        ))
+        )))
         .bind(id)
         .bind(owner)
         .fetch_optional(&self.pool)
@@ -210,10 +210,10 @@ impl ApiTokenRepo for PgApiTokenRepo {
     }
 
     async fn revoke(&self, owner: &str, id: Uuid) -> Result<Option<TokenSummary>, EmberTroveError> {
-        let row = sqlx::query_as::<_, Row>(&format!(
+        let row = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, now())
              WHERE id = $1 AND owner_id = $2 RETURNING {COLS}"
-        ))
+        )))
         .bind(id)
         .bind(owner)
         .fetch_optional(&self.pool)
@@ -268,14 +268,14 @@ impl ApiTokenRepo for PgApiTokenRepo {
             .map_err(db("renew revoke"))?;
         // The old one no longer counts as active, so a renewal at the
         // limit still goes through; the bound is checked as for a create.
-        let row = sqlx::query_as::<_, Row>(&format!(
+        let row = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "INSERT INTO api_tokens (id, owner_id, name, note, prefix, token_hash, scopes, created_at, expires_at)
              SELECT $1, owner_id, name, note, $2, $3, COALESCE($8::text[], scopes), now(), now() + make_interval(days => $4)
              FROM api_tokens
              WHERE id = $5 AND owner_id = $6
                AND (SELECT count(*) FROM api_tokens WHERE owner_id = $6 AND {ACTIVE}) < $7
              RETURNING {COLS}"
-        ))
+        )))
         .bind(new_id)
         .bind(prefix)
         .bind(hash.as_slice())
@@ -297,9 +297,9 @@ impl ApiTokenRepo for PgApiTokenRepo {
     }
 
     async fn delete(&self, owner: &str, id: Uuid) -> Result<Deleted, EmberTroveError> {
-        let done = sqlx::query(&format!(
+        let done = sqlx::query(AssertSqlSafe(format!(
             "DELETE FROM api_tokens WHERE id = $1 AND owner_id = $2 AND NOT ({ACTIVE})"
-        ))
+        )))
         .bind(id)
         .bind(owner)
         .execute(&self.pool)

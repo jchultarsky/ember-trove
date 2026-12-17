@@ -20,7 +20,7 @@ use common::EmberTroveError;
 use common::id::{CompanyId, PersonId, TaskId};
 use common::task_waiting::{PartyRef, Waiting, WaitingParty, WaitingRecord};
 use common::when::Date;
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 #[async_trait]
@@ -169,7 +169,7 @@ impl TaskWaitingRepo for PgTaskWaitingRepo {
             return Ok(HashMap::new());
         }
         let ids: Vec<Uuid> = tasks.iter().map(|t| t.0).collect();
-        let rows: Vec<ReadRow> = sqlx::query_as(&format!(
+        let rows: Vec<ReadRow> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT w.task_id, w.since, w.owner_id, w.person_id, w.company_id, \
                     COALESCE(w.owner_id = $2 OR {sees}, false) AS told, \
                     COALESCE(p.display_name, c.name) AS name \
@@ -181,7 +181,7 @@ impl TaskWaitingRepo for PgTaskWaitingRepo {
              LEFT JOIN companies c ON c.id = w.company_id AND c.owner_id = w.owner_id \
              WHERE w.task_id = ANY($1)",
             sees = super::owned_or_granted("n", "w.owner_id"),
-        ))
+        )))
         .bind(&ids)
         .bind(reader)
         .fetch_all(&self.pool)
@@ -245,7 +245,7 @@ pub(crate) async fn set_on(
             COMPANY_NOT_FOUND,
         ),
     };
-    let written = sqlx::query(&sql)
+    let written = sqlx::query(AssertSqlSafe(sql))
         .bind(task.0)
         .bind(since)
         .bind(party)

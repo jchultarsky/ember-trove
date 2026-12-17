@@ -23,7 +23,7 @@ use common::{
     },
     project_state::{ProjectState, label_disagrees},
 };
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{editable_by, node::is_closed, parse_wire, task::still_to_do, visible_to};
@@ -307,7 +307,7 @@ async fn memberships_on_non_projects(
         "#,
         visible = visible_to("n", 1),
     );
-    let rows: Vec<MembershipRow> = sqlx::query_as(&sql)
+    let rows: Vec<MembershipRow> = sqlx::query_as(AssertSqlSafe(sql))
         .bind(owner)
         .bind(LIMIT)
         .fetch_all(&mut *conn)
@@ -555,7 +555,7 @@ async fn open_under_closed_projects(
     conn: &mut PgConnection,
     owner: &str,
 ) -> Result<RuleReport, EmberTroveError> {
-    let rows: Vec<StillOpenRow> = sqlx::query_as(&format!(
+    let rows: Vec<StillOpenRow> = sqlx::query_as(AssertSqlSafe(format!(
         r#"
         SELECT n.id, n.title, n.status = 'archived' AS archived, n.project_state,
                x.tasks, x.sub_projects,
@@ -580,7 +580,7 @@ async fn open_under_closed_projects(
         seen = visible_to("c", 1),
         theirs = editable_by("c.id", 1),
         closed = is_closed("n"),
-    ))
+    )))
     .bind(owner)
     .bind(still_to_do())
     .bind(LIMIT)
@@ -612,14 +612,14 @@ async fn open_under_closed_projects(
 /// The same rule across all data, for the admin view: how many closed
 /// projects, and nothing else. No reader, so every sub-Project counts.
 async fn open_under_closed_count(conn: &mut PgConnection) -> Result<u64, EmberTroveError> {
-    let n: i64 = sqlx::query_scalar(&format!(
+    let n: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT count(*) FROM nodes n \
          WHERE n.node_type = 'project' AND {closed} \
            AND (EXISTS (SELECT 1 {task}) OR EXISTS (SELECT 1 {sub}))",
         closed = is_closed("n"),
         task = has_task_to_do("n", 1),
         sub = has_open_sub_project("n"),
-    ))
+    )))
     .bind(still_to_do())
     .fetch_one(&mut *conn)
     .await
@@ -708,7 +708,7 @@ async fn edges_in_view(
         s_visible = visible_to("s", 1),
         t_visible = visible_to("t", 1),
     );
-    sqlx::query_as(&sql)
+    sqlx::query_as(AssertSqlSafe(sql))
         .bind(owner)
         .bind(edge_type)
         .fetch_all(&mut *conn)
@@ -786,14 +786,14 @@ async fn derived_from_areas(
     let homed: std::collections::HashSet<Uuid> = if sources.is_empty() {
         std::collections::HashSet::new()
     } else {
-        sqlx::query_scalar(&format!(
+        sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT DISTINCT e.target_id FROM edges e \
              JOIN nodes p ON p.id = e.source_id \
              WHERE e.edge_type = 'contains' AND e.target_id = ANY($1) \
                AND ({edits_child} OR {sees_home})",
             edits_child = editable_by("e.target_id", 2),
             sees_home = visible_to("p", 2),
-        ))
+        )))
         .bind(&sources)
         .bind(owner)
         .fetch_all(&mut *conn)

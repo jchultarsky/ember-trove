@@ -12,7 +12,7 @@ use common::{
     recent::{KEPT, RecentNode, SHOWN},
     when::Timestamp,
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 use super::visible_to;
@@ -80,13 +80,13 @@ impl PgRecentRepo {
         subject: &str,
         scope: Option<&str>,
     ) -> Result<Vec<RecentNode>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, Row>(&format!(
+        let rows = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "SELECT r.node_id, n.title, n.node_type::text AS node_type, r.viewed_at \
              FROM recent_nodes r JOIN nodes n ON n.id = r.node_id \
              WHERE r.subject_id = $1 AND {} \
              ORDER BY r.viewed_at DESC LIMIT $3",
             visible_to("n", 2)
-        ))
+        )))
         .bind(subject)
         .bind(scope)
         .bind(SHOWN as i64)
@@ -159,7 +159,7 @@ impl RecentRepo for PgRecentRepo {
         scope: Option<&str>,
     ) -> Result<Vec<RecentNode>, EmberTroveError> {
         let ids: Vec<Uuid> = nodes.iter().map(|n| n.0).collect();
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             "WITH base AS ( \
                  SELECT COALESCE(min(viewed_at), clock_timestamp()) AS t \
                  FROM recent_nodes WHERE subject_id = $1) \
@@ -171,7 +171,7 @@ impl RecentRepo for PgRecentRepo {
              WHERE {} \
              ON CONFLICT (subject_id, node_id) DO NOTHING",
             visible_to("n", 3)
-        ))
+        )))
         .bind(subject)
         .bind(&ids)
         .bind(scope)

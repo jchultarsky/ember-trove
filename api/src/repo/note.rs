@@ -5,7 +5,7 @@ use common::{
     id::{NodeId, NoteId},
     note::{CreateNoteRequest, FeedNote, Note, NoteSort, ReaderNote, UpdateNoteRequest, ViaToken},
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 /// Parsed filter for the notes feed (route maps `NoteFeedParams` → this).
@@ -276,14 +276,14 @@ pub(crate) async fn insert_note(
     via: Option<&ViaToken>,
 ) -> Result<Note, EmberTroveError> {
     let mentioned = common::mention::mentioned_ids(&req.body);
-    let row = sqlx::query_as::<_, NoteRow>(&format!(
+    let row = sqlx::query_as::<_, NoteRow>(AssertSqlSafe(format!(
         r#"
         INSERT INTO node_notes (node_id, owner_id, body, color, via_token_id, via_token_name)
         VALUES ($1, $2, $3, $4, $5, $6)
         RETURNING {cols}
         "#,
         cols = note_cols(""),
-    ))
+    )))
     .bind(node_id.0)
     .bind(owner_id)
     .bind(&req.body)
@@ -304,7 +304,7 @@ pub(crate) async fn insert_note(
 pub(crate) async fn list_all_on<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
 ) -> Result<Vec<Note>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, NoteRow>(&format!(
+    let rows = sqlx::query_as::<_, NoteRow>(AssertSqlSafe(format!(
         r#"
         SELECT {cols}
         FROM node_notes
@@ -312,7 +312,7 @@ pub(crate) async fn list_all_on<'e, E: sqlx::PgExecutor<'e>>(
         ORDER BY created_at ASC
         "#,
         cols = note_cols(""),
-    ))
+    )))
     .fetch_all(ex)
     .await
     .map_err(|e| EmberTroveError::Internal(format!("list_all notes failed: {e}")))?;
@@ -356,7 +356,7 @@ impl NoteRepo for PgNoteRepo {
         // characters, but the rule is the same as for a body).
         let mentioned = common::mention::mentioned_ids(&req.body);
         let mut tx = self.pool.begin().await.map_err(db_err)?;
-        let row = sqlx::query_as::<_, NoteRow>(&format!(
+        let row = sqlx::query_as::<_, NoteRow>(AssertSqlSafe(format!(
             r#"
             UPDATE node_notes
             SET body = $1, color = $2,
@@ -370,7 +370,7 @@ impl NoteRepo for PgNoteRepo {
             "#,
             may = author_may_write("node_notes", 4, 5),
             cols = note_cols(""),
-        ))
+        )))
         .bind(&req.body)
         .bind(&req.color)
         .bind(note_id.0)
@@ -393,11 +393,11 @@ impl NoteRepo for PgNoteRepo {
 
     async fn delete(&self, note_id: NoteId, actor: NoteActor<'_>) -> Result<(), EmberTroveError> {
         // Soft delete: tombstone the row so the undo toast can restore it.
-        let result = sqlx::query(&format!(
+        let result = sqlx::query(AssertSqlSafe(format!(
             "UPDATE node_notes SET deleted_at = now()
              WHERE id = $1 AND deleted_at IS NULL AND {may}",
             may = may_remove("node_notes", 2, 3),
-        ))
+        )))
         .bind(note_id.0)
         .bind(actor.subject)
         .bind(actor.admin)
@@ -415,7 +415,7 @@ impl NoteRepo for PgNoteRepo {
         note_id: NoteId,
         actor: NoteActor<'_>,
     ) -> Result<Note, EmberTroveError> {
-        let row = sqlx::query_as::<_, NoteRow>(&format!(
+        let row = sqlx::query_as::<_, NoteRow>(AssertSqlSafe(format!(
             r#"
             UPDATE node_notes SET deleted_at = NULL
             WHERE id = $1 AND deleted_at IS NOT NULL AND {may}
@@ -423,7 +423,7 @@ impl NoteRepo for PgNoteRepo {
             "#,
             may = may_remove("node_notes", 2, 3),
             cols = note_cols(""),
-        ))
+        )))
         .bind(note_id.0)
         .bind(actor.subject)
         .bind(actor.admin)
@@ -450,7 +450,7 @@ impl NoteRepo for PgNoteRepo {
         node_id: NodeId,
         reader: NoteActor<'_>,
     ) -> Result<Vec<ReaderNote>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, ReaderRow>(&format!(
+        let rows = sqlx::query_as::<_, ReaderRow>(AssertSqlSafe(format!(
             r#"
             SELECT {cols}, {flags}
             FROM node_notes
@@ -460,7 +460,7 @@ impl NoteRepo for PgNoteRepo {
             "#,
             cols = note_cols(""),
             flags = reader_flags("node_notes", 2, 3),
-        ))
+        )))
         .bind(node_id.0)
         .bind(reader.subject)
         .bind(reader.admin)
@@ -525,7 +525,7 @@ impl NoteRepo for PgNoteRepo {
         // rather than acting as a wildcard (it bypasses the filter otherwise).
         let q_escaped = filter.q.as_deref().map(escape_like);
 
-        let rows = sqlx::query_as::<_, FeedRow>(&sql)
+        let rows = sqlx::query_as::<_, FeedRow>(AssertSqlSafe(sql))
             .bind(owner_id)
             .bind(filter.node_id.map(|n| n.0))
             .bind(filter.from)

@@ -1,6 +1,6 @@
 # API / Backend Rules (auto-relevant for `api/`)
 
-Axum 0.8 + Tokio + sqlx 0.8 (PostgreSQL 16) + utoipa (OpenAPI). Post-edit gate:
+Axum 0.8 + Tokio + sqlx 0.9 (PostgreSQL 16) + utoipa (OpenAPI). Post-edit gate:
 
 ```
 cargo check && cargo clippy -- -D warnings
@@ -18,10 +18,22 @@ cargo check && cargo clippy -- -D warnings
 - **Static AND/OR tag SQL:** bypass empty filters with
   `array_length($n::uuid[], 1) IS NULL` and use a `HAVING` clause for the AND case.
 - **All SQL is parameterized** (sqlx bind params) — never string-format user input into queries.
+- **SECURITY: `AssertSqlSafe` is a claim you have checked** (sqlx 0.9,
+  2026-12-17). sqlx takes a `&'static str`; a built string compiles only
+  inside `AssertSqlSafe(…)`. Wrap one only when every value written into it
+  is a constant, a table alias, a placeholder's number, an enum's own wire
+  word, or a name picked by a `match` or from a fixed list. Anything from a
+  request, a row or an archive is bound. All uses in the app were read against that on
+  2026-12-17. A helper that takes SQL takes `impl SqlSafeStr`, not `&str`
+  with the assertion inside, so each caller answers for its own string
+  (the fixture helpers in `pg_tests` excepted).
+- **TLS to the database is rustls with aws-lc-rs and the host's CA store**
+  (`tls-rustls-aws-lc-rs-native-roots`). Don't add another sqlx `tls-*`
+  feature: with a ring one enabled too, sqlx picks ring.
 - **Migrations** live in `migrations/` (sequential `NNN_name.sql`), auto-applied at API
   startup via `sqlx::migrate!()`. Add a new numbered file; never edit an applied migration.
-- CI validates migrations against `postgres:16` with `sqlx-cli` **pinned to 0.8.6** to
-  match the `sqlx` dependency.
+- CI validates migrations against `postgres:16` with `sqlx-cli` **pinned to 0.9.1** to
+  match the `sqlx` dependency: bump both together.
 - **A migration's test stands on the schema before it** (2026-11-15):
   `#[sqlx::test(migrations = false)]`, then
   `apply_migrations(&pool, |v| v < N)`, seed, run N, compare, then
