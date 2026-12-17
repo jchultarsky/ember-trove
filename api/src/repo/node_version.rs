@@ -6,7 +6,7 @@ use common::{
     node_version::NodeVersion,
     note::ViaToken,
 };
-use sqlx::{FromRow, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgPool};
 use uuid::Uuid;
 
 #[async_trait]
@@ -94,9 +94,9 @@ impl PgNodeVersionRepo {
 pub(crate) async fn list_all_on<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
 ) -> Result<Vec<NodeVersion>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, NodeVersionRow>(&format!(
+    let rows = sqlx::query_as::<_, NodeVersionRow>(AssertSqlSafe(format!(
         "SELECT {BACKUP_COLS} FROM node_versions ORDER BY created_at ASC"
-    ))
+    )))
     .fetch_all(ex)
     .await
     .map_err(|e| EmberTroveError::Internal(format!("list_all node_versions failed: {e}")))?;
@@ -142,10 +142,10 @@ impl NodeVersionRepo for PgNodeVersionRepo {
     }
 
     async fn list(&self, node_id: NodeId, limit: i64) -> Result<Vec<NodeVersion>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, NodeVersionRow>(&format!(
+        let rows = sqlx::query_as::<_, NodeVersionRow>(AssertSqlSafe(format!(
             "SELECT {COLS} FROM node_versions WHERE node_id = $1
              ORDER BY created_at DESC LIMIT $2"
-        ))
+        )))
         .bind(node_id.0)
         .bind(limit)
         .fetch_all(&self.pool)
@@ -156,9 +156,9 @@ impl NodeVersionRepo for PgNodeVersionRepo {
     }
 
     async fn get(&self, id: NodeVersionId) -> Result<NodeVersion, EmberTroveError> {
-        sqlx::query_as::<_, NodeVersionRow>(&format!(
+        sqlx::query_as::<_, NodeVersionRow>(AssertSqlSafe(format!(
             "SELECT {COLS} FROM node_versions WHERE id = $1"
-        ))
+        )))
         .bind(id.0)
         .fetch_optional(&self.pool)
         .await

@@ -14,7 +14,7 @@ use common::{
     slug::slugify,
     tag::Tag,
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::activity::{ActivityActor, record_in};
@@ -633,7 +633,7 @@ async fn read_subtree(
     // UNION, not UNION ALL: a loop left in older data ends (as
     // `edge::closes_loop`). The locking clause names the table; it can't
     // name the CTE.
-    let rows: Vec<SubtreeRow> = sqlx::query_as(&format!(
+    let rows: Vec<SubtreeRow> = sqlx::query_as(AssertSqlSafe(format!(
         r#"
         WITH RECURSIVE sub(id) AS (
             SELECT $1::uuid
@@ -652,7 +652,7 @@ async fn read_subtree(
         editable = super::editable_by("n.id", 2),
         viewable = super::visible_to("n", 2),
         locking = if lock { "FOR NO KEY UPDATE OF n" } else { "" },
-    ))
+    )))
     .bind(master.0)
     .bind(actor)
     .bind(walk)
@@ -703,13 +703,13 @@ async fn read_subtree(
 
     // (id, node, title, owner): read only when the walk goes below.
     let mut tasks: Vec<(Uuid, Uuid, String, String)> = if walk {
-        sqlx::query_as(&format!(
+        sqlx::query_as(AssertSqlSafe(format!(
             "SELECT t.id, t.node_id, t.title, t.owner_id \
              FROM node_tasks t \
              WHERE t.node_id = ANY($1) AND t.deleted_at IS NULL AND t.status::text = ANY($2) \
              ORDER BY t.id {locking}",
             locking = if lock { "FOR UPDATE OF t" } else { "" },
-        ))
+        )))
         .bind(&ids)
         .bind(super::task::still_to_do())
         .fetch_all(&mut *conn)
@@ -824,14 +824,14 @@ impl PgNodeRepo {
         // and without it they alone could re-open under a closed master.
         // What the cascade *closes* never looks at `sees_all`.
         if changed && !state.is_terminal() {
-            let master_closed: bool = sqlx::query_scalar(&format!(
+            let master_closed: bool = sqlx::query_scalar(AssertSqlSafe(format!(
                 "SELECT EXISTS (SELECT 1 FROM edges e JOIN nodes p ON p.id = e.source_id \
                  WHERE e.target_id = $1 AND e.edge_type = 'contains' \
                    AND p.node_type = 'project' AND {closed} \
                    AND ($3::bool OR {visible}))",
                 closed = is_closed("p"),
                 visible = super::visible_to("p", 2),
-            ))
+            )))
             .bind(id.0)
             .bind(&actor.subject_id)
             .bind(sees_all)
@@ -913,11 +913,11 @@ impl PgNodeRepo {
         if let Some(plan) = cascade {
             let closing: Vec<Uuid> = plan.projects.iter().map(|p| p.id.0).collect();
             if !closing.is_empty() {
-                let done = sqlx::query(&format!(
+                let done = sqlx::query(AssertSqlSafe(format!(
                     "UPDATE nodes n SET project_state = $2, project_state_at = clock_timestamp() \
                      WHERE n.id = ANY($1) AND NOT {closed}",
                     closed = is_closed("n"),
-                ))
+                )))
                 .bind(&closing)
                 .bind(state.as_str())
                 .execute(&mut *tx)
@@ -1003,10 +1003,10 @@ impl PgNodeRepo {
                 .collect();
         }
 
-        let row = sqlx::query_as::<_, NodeRow>(&format!(
+        let row = sqlx::query_as::<_, NodeRow>(AssertSqlSafe(format!(
             "SELECT {cols} FROM nodes WHERE id = $1",
             cols = node_cols(""),
-        ))
+        )))
         .bind(id.0)
         .fetch_one(&mut *tx)
         .await?;
@@ -1048,7 +1048,7 @@ async fn visible_link_counts(
     if node_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows: Vec<(Uuid, i64)> = sqlx::query_as(&format!(
+    let rows: Vec<(Uuid, i64)> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT e.this, COUNT(*) FROM ( \
              SELECT source_id AS this, target_id AS other FROM edges WHERE source_id = ANY($1) \
              UNION ALL \
@@ -1056,7 +1056,7 @@ async fn visible_link_counts(
          ) e JOIN nodes o ON o.id = e.other \
          WHERE {} GROUP BY e.this",
         super::visible_to("o", 2)
-    ))
+    )))
     .bind(node_ids)
     .bind(subject)
     .fetch_all(pool)
@@ -1144,7 +1144,7 @@ pub(crate) async fn insert_node(
     // wrong (`nodes_project_state_only_on_projects`).
     let state = (req.node_type == NodeType::Project).then_some(ProjectState::Active.as_str());
 
-    let row = sqlx::query_as::<_, NodeRow>(&format!(
+    let row = sqlx::query_as::<_, NodeRow>(AssertSqlSafe(format!(
         r#"
         INSERT INTO nodes (owner_id, node_type, title, slug, body, metadata, status,
                            project_status, project_state)
@@ -1152,7 +1152,7 @@ pub(crate) async fn insert_node(
         RETURNING {cols}
         "#,
         cols = node_cols(""),
-    ))
+    )))
     .bind(owner_id)
     .bind(node_type_str)
     .bind(&req.title)
@@ -1193,10 +1193,10 @@ pub(crate) async fn insert_node(
 pub(crate) async fn list_all_on(
     conn: &mut sqlx::PgConnection,
 ) -> Result<Vec<Node>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, NodeRow>(&format!(
+    let rows = sqlx::query_as::<_, NodeRow>(AssertSqlSafe(format!(
         "SELECT {cols} FROM nodes ORDER BY created_at ASC",
         cols = node_cols(""),
-    ))
+    )))
     .fetch_all(&mut *conn)
     .await
     .map_err(|e| EmberTroveError::Internal(format!("list_all nodes failed: {e}")))?;
@@ -1288,7 +1288,7 @@ impl PgNodeRepo {
             return Err(EmberTroveError::NotFound(format!("node {id} not found")));
         };
 
-        let row = sqlx::query_as::<_, NodeRow>(&format!(
+        let row = sqlx::query_as::<_, NodeRow>(AssertSqlSafe(format!(
             r#"
             UPDATE nodes SET
                 title    = COALESCE($2, title),
@@ -1306,7 +1306,7 @@ impl PgNodeRepo {
             RETURNING {cols}
             "#,
             cols = node_cols(""),
-        ))
+        )))
         .bind(id.0)
         .bind(&req.title)
         .bind(&req.body)
@@ -1431,10 +1431,10 @@ impl NodeRepo for PgNodeRepo {
     }
 
     async fn get(&self, id: NodeId) -> Result<Node, EmberTroveError> {
-        let row = sqlx::query_as::<_, NodeRow>(&format!(
+        let row = sqlx::query_as::<_, NodeRow>(AssertSqlSafe(format!(
             "SELECT {cols} FROM nodes WHERE id = $1",
             cols = node_cols(""),
-        ))
+        )))
         .bind(id.0)
         .fetch_optional(&self.pool)
         .await
@@ -1448,10 +1448,10 @@ impl NodeRepo for PgNodeRepo {
     }
 
     async fn get_by_slug(&self, slug: &str) -> Result<Node, EmberTroveError> {
-        let row = sqlx::query_as::<_, NodeRow>(&format!(
+        let row = sqlx::query_as::<_, NodeRow>(AssertSqlSafe(format!(
             "SELECT {cols} FROM nodes WHERE slug = $1",
             cols = node_cols(""),
-        ))
+        )))
         .bind(slug)
         .fetch_optional(&self.pool)
         .await
@@ -1535,7 +1535,7 @@ impl NodeRepo for PgNodeRepo {
         }
 
         // Build count query with bindings.
-        let mut count_query = sqlx::query_scalar(&count_sql);
+        let mut count_query = sqlx::query_scalar(AssertSqlSafe(count_sql));
         if let Some(ref tag_id) = params.tag_id {
             count_query = count_query.bind(tag_id.0);
         }
@@ -1573,7 +1573,7 @@ impl NodeRepo for PgNodeRepo {
             param_idx + 1
         ));
 
-        let mut query = sqlx::query_as::<_, NodeRow>(&data_sql);
+        let mut query = sqlx::query_as::<_, NodeRow>(AssertSqlSafe(data_sql));
 
         if let Some(ref tag_id) = params.tag_id {
             query = query.bind(tag_id.0);
@@ -1669,8 +1669,9 @@ impl NodeRepo for PgNodeRepo {
         // task that stays, still to do, and is shown to `viewer`. The
         // states are the enum's own words, never request text.
         let ids: Vec<Uuid> = ids.iter().map(|id| id.0).collect();
-        let row: (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) = sqlx::query_as(&format!(
-            "SELECT
+        let row: (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) =
+            sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT
                (SELECT COUNT(*) FROM nodes WHERE id = ANY($1)),
                (SELECT COUNT(*) FROM node_tasks
                  WHERE node_id = ANY($1) AND deleted_at IS NULL),
@@ -1695,23 +1696,23 @@ impl NodeRepo for PgNodeRepo {
                    AND NOT (t.node_id = ANY($1))
                    AND t.status::text IN ({to_do})
                    AND {shown})",
-            live = live("src"),
-            visible = super::visible_to("src", 3),
-            // S5d: a task that stays and still waits for one of these.
-            // Shown to the reader only (§14): never a hidden task.
-            to_do = super::task::still_to_do()
-                .iter()
-                .map(|s| format!("'{s}'"))
-                .collect::<Vec<_>>()
-                .join(", "),
-            shown = super::task_dependency::shown_to("t", "tn", 3),
-        ))
-        .bind(&ids)
-        .bind(caller)
-        .bind(viewer)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|e| EmberTroveError::Internal(format!("node deletion preview failed: {e}")))?;
+                live = live("src"),
+                visible = super::visible_to("src", 3),
+                // S5d: a task that stays and still waits for one of these.
+                // Shown to the reader only (§14): never a hidden task.
+                to_do = super::task::still_to_do()
+                    .iter()
+                    .map(|s| format!("'{s}'"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                shown = super::task_dependency::shown_to("t", "tn", 3),
+            )))
+            .bind(&ids)
+            .bind(caller)
+            .bind(viewer)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| EmberTroveError::Internal(format!("node deletion preview failed: {e}")))?;
         let n = |v: i64| u64::try_from(v).unwrap_or(0);
         Ok(NodeDeletionPreview {
             nodes: n(row.0),
@@ -1735,7 +1736,7 @@ impl NodeRepo for PgNodeRepo {
         // SECURITY: the route checks access to node `id` only; every linked
         // node must also be visible to the caller, or a link (e.g. a
         // pre-hotfix cross-owner wiki link) would expose its full body.
-        let rows = sqlx::query_as::<_, NodeRow>(&format!(
+        let rows = sqlx::query_as::<_, NodeRow>(AssertSqlSafe(format!(
             r#"
             SELECT {cols}
             FROM nodes n
@@ -1749,7 +1750,7 @@ impl NodeRepo for PgNodeRepo {
             "#,
             cols = node_cols("n."),
             visible = super::visible_to("n", 2),
-        ))
+        )))
         .bind(id.0)
         .bind(subject)
         .fetch_all(&self.pool)
@@ -1767,7 +1768,7 @@ impl NodeRepo for PgNodeRepo {
         // SECURITY: the route checks access to node `id` only; every linked
         // node must also be visible to the caller, or a link (e.g. a
         // pre-hotfix cross-owner wiki link) would expose its full body.
-        let rows = sqlx::query_as::<_, NodeRow>(&format!(
+        let rows = sqlx::query_as::<_, NodeRow>(AssertSqlSafe(format!(
             r#"
             SELECT {cols}
             FROM nodes n
@@ -1780,7 +1781,7 @@ impl NodeRepo for PgNodeRepo {
             "#,
             cols = node_cols("n."),
             visible = super::visible_to("n", 2),
-        ))
+        )))
         .bind(id.0)
         .bind(subject)
         .fetch_all(&self.pool)
@@ -1825,7 +1826,7 @@ impl NodeRepo for PgNodeRepo {
             "#,
             visible = super::visible_to("n", 1),
         );
-        let rows = sqlx::query_as::<_, HitRow>(&sql)
+        let rows = sqlx::query_as::<_, HitRow>(AssertSqlSafe(sql))
             .bind(subject)
             .bind(&pattern)
             .bind(q)
@@ -1863,7 +1864,7 @@ impl NodeRepo for PgNodeRepo {
             "SELECT n.id, n.title, n.slug FROM nodes n WHERE {visible} ORDER BY n.title",
             visible = super::visible_among_many("n", 1),
         );
-        let rows = sqlx::query_as::<_, TitleRow>(&sql)
+        let rows = sqlx::query_as::<_, TitleRow>(AssertSqlSafe(sql))
             .bind(subject)
             .fetch_all(&self.pool)
             .await
@@ -1892,14 +1893,14 @@ impl NodeRepo for PgNodeRepo {
 
         // One winner per title: the owner's own node first ((owner_id,
         // lower(title)) is unique), else the lowest-id shared node.
-        let rows = sqlx::query_as::<_, TitleIdRow>(&format!(
+        let rows = sqlx::query_as::<_, TitleIdRow>(AssertSqlSafe(format!(
             "SELECT DISTINCT ON (LOWER(n.title)) n.id, LOWER(n.title) AS lt
              FROM nodes n
              WHERE LOWER(n.title) = ANY($2)
                AND {visible}
              ORDER BY LOWER(n.title), (n.owner_id = $1) DESC, n.id",
             visible = super::visible_to("n", 1),
-        ))
+        )))
         .bind(owner_id)
         .bind(lowered_titles)
         .fetch_all(&self.pool)
@@ -1910,10 +1911,10 @@ impl NodeRepo for PgNodeRepo {
     }
 
     async fn list_all_for_owner(&self, owner_id: &str) -> Result<Vec<Node>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, NodeRow>(&format!(
+        let rows = sqlx::query_as::<_, NodeRow>(AssertSqlSafe(format!(
             "SELECT {cols} FROM nodes WHERE owner_id = $1 ORDER BY created_at ASC",
             cols = node_cols(""),
-        ))
+        )))
         .bind(owner_id)
         .fetch_all(&self.pool)
         .await
@@ -1942,7 +1943,7 @@ impl NodeRepo for PgNodeRepo {
     }
 
     async fn set_pinned(&self, id: NodeId, pinned: bool) -> Result<Node, EmberTroveError> {
-        let row = sqlx::query_as::<_, NodeRow>(&format!(
+        let row = sqlx::query_as::<_, NodeRow>(AssertSqlSafe(format!(
             r#"
             UPDATE nodes
             SET pinned = $2,
@@ -1951,7 +1952,7 @@ impl NodeRepo for PgNodeRepo {
             RETURNING {cols}
             "#,
             cols = node_cols(""),
-        ))
+        )))
         .bind(id.0)
         .bind(pinned)
         .fetch_optional(&self.pool)
@@ -2019,10 +2020,10 @@ impl NodeRepo for PgNodeRepo {
         if ids.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let rows: Vec<(Uuid, String)> = sqlx::query_as(&format!(
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT n.id, n.title FROM nodes n WHERE n.id = ANY($1) AND {visible}",
             visible = super::visible_to("n", 2),
-        ))
+        )))
         .bind(ids)
         .bind(subject)
         .fetch_all(&self.pool)
@@ -2079,7 +2080,7 @@ impl NodeRepo for PgNodeRepo {
             return Ok(Vec::new());
         }
         let ids: Vec<Uuid> = node_ids.iter().map(|n| n.0).collect();
-        let rows: Vec<(Uuid, i32)> = sqlx::query_as(&format!(
+        let rows: Vec<(Uuid, i32)> = sqlx::query_as(AssertSqlSafe(format!(
             r#"
             SELECT e.source_id, count(*)::int4
             FROM edges e
@@ -2095,7 +2096,7 @@ impl NodeRepo for PgNodeRepo {
             s_visible = super::visible_to("s", 2),
             t_visible = super::visible_to("t", 2),
             t_met = satisfies_dependency("t"),
-        ))
+        )))
         .bind(&ids)
         .bind(subject)
         .fetch_all(&self.pool)
@@ -2127,7 +2128,7 @@ impl NodeRepo for PgNodeRepo {
             area_title: String,
         }
         let a_visible = super::visible_to("a", 2);
-        let rows = sqlx::query_as::<_, Row>(&format!(
+        let rows = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             r#"
             WITH ranked AS (
                 SELECT
@@ -2147,7 +2148,7 @@ impl NodeRepo for PgNodeRepo {
             )
             SELECT project_id, area_id, area_title FROM ranked WHERE rn = 1
             "#
-        ))
+        )))
         .bind(&ids)
         .bind(subject)
         .fetch_all(&self.pool)

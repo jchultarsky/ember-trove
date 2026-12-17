@@ -18,7 +18,7 @@ use common::{
         PersonUsage, RoleCount,
     },
 };
-use sqlx::{PgPool, types::Json};
+use sqlx::{AssertSqlSafe, PgPool, types::Json};
 use uuid::Uuid;
 
 #[async_trait]
@@ -263,9 +263,9 @@ pub(crate) async fn list_all_on(
         note: Option<String>,
         created_at: Timestamp,
     }
-    let people = sqlx::query_as::<_, PersonRow>(&format!(
+    let people = sqlx::query_as::<_, PersonRow>(AssertSqlSafe(format!(
         "SELECT {PERSON_COLS} FROM people ORDER BY created_at, id"
-    ))
+    )))
     .fetch_all(&mut *conn)
     .await
     .map_err(internal("list all people"))?;
@@ -304,7 +304,7 @@ impl PersonRepo for PgPersonRepo {
             .map(str::trim)
             .filter(|q| !q.is_empty())
             .map(|q| super::escape_like(&q.to_lowercase()));
-        let rows = sqlx::query_as::<_, PersonRow>(&format!(
+        let rows = sqlx::query_as::<_, PersonRow>(AssertSqlSafe(format!(
             r#"
             SELECT {PERSON_COLS} FROM people
             WHERE owner_id = $1
@@ -320,7 +320,7 @@ impl PersonRepo for PgPersonRepo {
             ORDER BY lower(display_name), id
             LIMIT $3
             "#
-        ))
+        )))
         .bind(owner)
         .bind(pattern)
         .bind(limit)
@@ -331,9 +331,9 @@ impl PersonRepo for PgPersonRepo {
     }
 
     async fn get(&self, owner: &str, id: PersonId) -> Result<Person, EmberTroveError> {
-        sqlx::query_as::<_, PersonRow>(&format!(
+        sqlx::query_as::<_, PersonRow>(AssertSqlSafe(format!(
             "SELECT {PERSON_COLS} FROM people WHERE id = $1 AND owner_id = $2"
-        ))
+        )))
         .bind(id.0)
         .bind(owner)
         .fetch_optional(&self.pool)
@@ -345,14 +345,14 @@ impl PersonRepo for PgPersonRepo {
 
     async fn create(&self, owner: &str, p: &PersonInput) -> Result<Person, EmberTroveError> {
         let born = birthday_cols(p.birthday);
-        let row = sqlx::query_as::<_, PersonRow>(&format!(
+        let row = sqlx::query_as::<_, PersonRow>(AssertSqlSafe(format!(
             r#"
             INSERT INTO people (owner_id, display_name, company, position, emails, phones,
                                 addresses, notes, birth_month, birth_day, birth_year)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             RETURNING {PERSON_COLS}
             "#
-        ))
+        )))
         .bind(owner)
         .bind(&p.display_name)
         .bind(&p.company)
@@ -406,7 +406,7 @@ impl PersonRepo for PgPersonRepo {
         // The version is checked in the statement that writes, so a save
         // can't slip in between a check and the write. A save that sends
         // none passes, except over a person someone was merged into.
-        let saved = sqlx::query_as::<_, PersonRow>(&format!(
+        let saved = sqlx::query_as::<_, PersonRow>(AssertSqlSafe(format!(
             r#"
             UPDATE people SET
                 display_name = $3, company = $4, position = $5, emails = $6, phones = $7,
@@ -418,7 +418,7 @@ impl PersonRepo for PgPersonRepo {
                        ELSE updated_at = $10 END
             RETURNING {PERSON_COLS}
             "#
-        ))
+        )))
         .bind(id.0)
         .bind(owner)
         .bind(&p.display_name)

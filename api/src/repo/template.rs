@@ -6,7 +6,7 @@ use common::{
     node::NodeType,
     template::{CreateTemplateRequest, NodeTemplate, UpdateTemplateRequest},
 };
-use sqlx::{FromRow, PgPool};
+use sqlx::{AssertSqlSafe, FromRow, PgPool};
 use uuid::Uuid;
 
 #[async_trait]
@@ -111,11 +111,11 @@ pub(crate) async fn list_on<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
     subject: Option<&str>,
 ) -> Result<Vec<NodeTemplate>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, TemplateRow>(&format!(
+    let rows = sqlx::query_as::<_, TemplateRow>(AssertSqlSafe(format!(
         "SELECT {COLS} FROM node_templates \
          WHERE ($1::text IS NULL OR created_by = $1::text) \
          ORDER BY name",
-    ))
+    )))
     .bind(subject)
     .fetch_all(ex)
     .await
@@ -131,9 +131,9 @@ impl TemplateRepo for PgTemplateRepo {
     }
 
     async fn get(&self, id: TemplateId) -> Result<NodeTemplate, EmberTroveError> {
-        sqlx::query_as::<_, TemplateRow>(&format!(
+        sqlx::query_as::<_, TemplateRow>(AssertSqlSafe(format!(
             "SELECT {COLS} FROM node_templates WHERE id = $1",
-        ))
+        )))
         .bind(id.0)
         .fetch_optional(&self.pool)
         .await
@@ -147,11 +147,11 @@ impl TemplateRepo for PgTemplateRepo {
         created_by: &str,
         req: CreateTemplateRequest,
     ) -> Result<NodeTemplate, EmberTroveError> {
-        let row = sqlx::query_as::<_, TemplateRow>(&format!(
+        let row = sqlx::query_as::<_, TemplateRow>(AssertSqlSafe(format!(
             "INSERT INTO node_templates (name, description, node_type, body, created_by) \
              VALUES ($1, $2, $3, $4, $5) \
              RETURNING {COLS}",
-        ))
+        )))
         .bind(&req.name)
         .bind(req.description.as_deref())
         .bind(req.node_type.as_str())
@@ -169,12 +169,12 @@ impl TemplateRepo for PgTemplateRepo {
         id: TemplateId,
         req: UpdateTemplateRequest,
     ) -> Result<NodeTemplate, EmberTroveError> {
-        let row = sqlx::query_as::<_, TemplateRow>(&format!(
+        let row = sqlx::query_as::<_, TemplateRow>(AssertSqlSafe(format!(
             "UPDATE node_templates \
              SET name = $1, description = $2, node_type = $3, body = $4, updated_at = now() \
              WHERE id = $5 \
              RETURNING {COLS}",
-        ))
+        )))
         .bind(&req.name)
         .bind(req.description.as_deref())
         .bind(req.node_type.as_str())
@@ -229,12 +229,12 @@ impl TemplateRepo for PgTemplateRepo {
         .map_err(|e| EmberTroveError::Internal(format!("clear defaults failed: {e}")))?;
 
         // Step 2 — toggle the target template's own flag.
-        let row = sqlx::query_as::<_, TemplateRow>(&format!(
+        let row = sqlx::query_as::<_, TemplateRow>(AssertSqlSafe(format!(
             "UPDATE node_templates \
              SET is_default = NOT is_default, updated_at = now() \
              WHERE id = $1 AND created_by = $2 \
              RETURNING {COLS}",
-        ))
+        )))
         .bind(id.0)
         .bind(created_by)
         .fetch_optional(&mut *tx)

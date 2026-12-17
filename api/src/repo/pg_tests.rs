@@ -24,7 +24,7 @@ use common::{
     node::{CreateNodeRequest, Node, NodeType},
     task::{CreateTaskRequest, TaskStatus, UpdateTaskRequest},
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 
 use super::{
     edge::{EdgeRepo, PgEdgeRepo},
@@ -2830,10 +2830,12 @@ async fn a_large_group_that_shares_an_address_is_cut_with_exact_counts(pool: PgP
 async fn a_new_address_is_not_written_under_a_stale_snapshot(pool: PgPool) {
     for level in ["REPEATABLE READ", "SERIALIZABLE"] {
         let mut tx = pool.begin().await.expect("tx");
-        sqlx::query(&format!("SET TRANSACTION ISOLATION LEVEL {level}"))
-            .execute(&mut *tx)
-            .await
-            .expect("level");
+        sqlx::query(AssertSqlSafe(format!(
+            "SET TRANSACTION ISOLATION LEVEL {level}"
+        )))
+        .execute(&mut *tx)
+        .await
+        .expect("level");
         let err = sqlx::query(
             "INSERT INTO people (owner_id, display_name, emails) VALUES ('a', 'x', $1)",
         )
@@ -2849,10 +2851,12 @@ async fn a_new_address_is_not_written_under_a_stale_snapshot(pool: PgPool) {
         drop(tx);
         // A person with no address at all has nothing to check.
         let mut tx = pool.begin().await.expect("tx");
-        sqlx::query(&format!("SET TRANSACTION ISOLATION LEVEL {level}"))
-            .execute(&mut *tx)
-            .await
-            .expect("level");
+        sqlx::query(AssertSqlSafe(format!(
+            "SET TRANSACTION ISOLATION LEVEL {level}"
+        )))
+        .execute(&mut *tx)
+        .await
+        .expect("level");
         sqlx::query("INSERT INTO people (owner_id, display_name) VALUES ('a', 'no address')")
             .execute(&mut *tx)
             .await
@@ -3447,7 +3451,7 @@ async fn latest_of_finds_the_last_edit_past_a_status_change(pool: PgPool) {
 // Fixture helper; see `create_node`.
 #[allow(clippy::expect_used)]
 async fn raw_exec(pool: &PgPool, sql: &str, ids: &[uuid::Uuid]) {
-    let mut q = sqlx::query(sql);
+    let mut q = sqlx::query(AssertSqlSafe(sql));
     for id in ids {
         q = q.bind(id);
     }
@@ -5316,7 +5320,7 @@ async fn a_restore_keeps_each_captures_colour(pool: PgPool) {
 
 // ── The pool never hands out a connection inside a transaction ───────────────
 
-/// sqlx 0.8 leaves a connection inside a transaction when a request is
+/// sqlx 0.8 left a connection inside a transaction when a request is
 /// cancelled while `BEGIN` is in flight: its rollback guard checks a depth
 /// counter that isn't incremented yet. A raw `BEGIN` reproduces the same
 /// state (the server in a transaction, sqlx's depth 0). The pool's release
@@ -5638,12 +5642,15 @@ const PURGE_B: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
 // Fixture helpers (see `create_node`): a failed query fails the caller.
 #[allow(clippy::expect_used)]
 async fn sql(pool: &PgPool, q: &str) {
-    sqlx::query(q).execute(pool).await.expect(q);
+    sqlx::query(AssertSqlSafe(q)).execute(pool).await.expect(q);
 }
 
 #[allow(clippy::expect_used)]
 async fn scalar(pool: &PgPool, q: &str) -> i64 {
-    sqlx::query_scalar(q).fetch_one(pool).await.expect(q)
+    sqlx::query_scalar(AssertSqlSafe(q))
+        .fetch_one(pool)
+        .await
+        .expect(q)
 }
 
 /// Seed two accounts across every table that holds account data (#239).
@@ -7185,7 +7192,10 @@ async fn a_deletion_preview_counts_what_the_delete_destroys(pool: PgPool) {
             ('{d}', 'doomed', '{{}}', 'alice'), ('{s}', 'spared', '{{}}', 'alice')"
         ),
     ] {
-        sqlx::query(&q).execute(&pool).await.expect("seed");
+        sqlx::query(AssertSqlSafe(q))
+            .execute(&pool)
+            .await
+            .expect("seed");
     }
 
     let preview = repo
@@ -7236,9 +7246,9 @@ async fn a_deletion_preview_counts_what_the_delete_destroys(pool: PgPool) {
             } else {
                 " AND deleted_at IS NULL"
             };
-            sqlx::query_scalar::<_, i64>(&format!(
+            sqlx::query_scalar::<_, i64>(AssertSqlSafe(format!(
                 "SELECT COUNT(*) FROM {table} WHERE node_id = $1{trash}"
-            ))
+            )))
             .bind(node)
             .fetch_one(&pool)
             .await
@@ -7272,7 +7282,10 @@ async fn reorder_reaches_tasks_the_caller_may_edit_and_no_others(pool: PgPool) {
             ('{0}', 'bob', 'editor', 'alice'), ('{0}', 'carol', 'viewer', 'alice')",
         shared.0
     )] {
-        sqlx::query(&q).execute(&pool).await.expect("seed");
+        sqlx::query(AssertSqlSafe(q))
+            .execute(&pool)
+            .await
+            .expect("seed");
     }
     let on = |node: common::id::NodeId, owner: &'static str, title: &'static str| {
         let tasks = PgTaskRepo::new(pool.clone());
@@ -11693,7 +11706,7 @@ async fn an_older_archive_restores_its_repeating_tasks_as_one_time_tasks(pool: P
 async fn apply_migrations(pool: &PgPool, wanted: impl Fn(i64) -> bool) {
     for migration in sqlx::migrate!("../migrations").iter() {
         if wanted(migration.version) {
-            let ran = sqlx::raw_sql(&migration.sql).execute(pool).await;
+            let ran = sqlx::raw_sql(migration.sql.clone()).execute(pool).await;
             assert!(ran.is_ok(), "migration {}: {ran:?}", migration.version);
         }
     }
@@ -14098,10 +14111,10 @@ async fn the_sql_for_a_live_node_is_the_shared_rule(pool: PgPool) {
         }
     }
     expected.sort();
-    let found: Vec<String> = sqlx::query_scalar(&format!(
+    let found: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT n.title FROM nodes n WHERE {} ORDER BY n.title COLLATE \"C\"",
         super::node::live("n")
-    ))
+    )))
     .fetch_all(&pool)
     .await
     .expect("live nodes");
@@ -14583,9 +14596,9 @@ async fn the_sql_for_a_met_dependency_and_for_going_on_are_the_shared_rules(pool
     let titles = |predicate: String| {
         let pool = pool.clone();
         async move {
-            sqlx::query_scalar::<_, String>(&format!(
+            sqlx::query_scalar::<_, String>(AssertSqlSafe(format!(
                 "SELECT n.title FROM nodes n WHERE {predicate} ORDER BY n.title COLLATE \"C\""
-            ))
+            )))
             .fetch_all(&pool)
             .await
             .expect("titles")
@@ -15947,10 +15960,12 @@ mod mentions {
         let node = a_node(&pool, "alice", "Minutes").await;
         let note = a_note(&pool, node, "alice", "first words").await;
         for table in ["node_mentions", "note_mentions"] {
-            sqlx::query(&format!("ALTER TABLE {table} RENAME TO {table}_gone"))
-                .execute(&pool)
-                .await
-                .expect("break the sync");
+            sqlx::query(AssertSqlSafe(format!(
+                "ALTER TABLE {table} RENAME TO {table}_gone"
+            )))
+            .execute(&pool)
+            .await
+            .expect("break the sync");
         }
 
         assert!(save_body(&pool, node, "alice", &token(&ada)).await.is_err());
@@ -16987,10 +17002,12 @@ mod mentions {
             let ada = someone(&pool, "alice", "Ada").await;
             let abe = someone(&pool, "alice", "Abe").await;
             let mut held = pool.begin().await.unwrap();
-            sqlx::query(&format!("SELECT pg_advisory_xact_lock(hashtext({key}))"))
-                .execute(&mut *held)
-                .await
-                .unwrap();
+            sqlx::query(AssertSqlSafe(format!(
+                "SELECT pg_advisory_xact_lock(hashtext({key}))"
+            )))
+            .execute(&mut *held)
+            .await
+            .unwrap();
             let merging = {
                 let pool = pool.clone();
                 tokio::spawn(async move { merged(&pool, "alice", ada.id, abe.id).await })
@@ -20549,7 +20566,7 @@ mod company_link_tests {
 
     #[allow(clippy::expect_used)]
     async fn count(pool: &PgPool, sql: &str) -> i64 {
-        sqlx::query_scalar(sql)
+        sqlx::query_scalar(AssertSqlSafe(sql))
             .fetch_one(pool)
             .await
             .expect("count")
@@ -21530,7 +21547,7 @@ mod company_account_tests {
 
     #[allow(clippy::expect_used)]
     async fn count(pool: &PgPool, sql: &str) -> i64 {
-        sqlx::query_scalar(sql)
+        sqlx::query_scalar(AssertSqlSafe(sql))
             .fetch_one(pool)
             .await
             .expect("count")
@@ -22139,7 +22156,7 @@ mod event_tests {
 
     #[allow(clippy::expect_used)]
     async fn count(pool: &PgPool, sql: &str) -> i64 {
-        sqlx::query_scalar(sql)
+        sqlx::query_scalar(AssertSqlSafe(sql))
             .fetch_one(pool)
             .await
             .expect("count")
@@ -22183,7 +22200,7 @@ mod event_tests {
             crate::repo::event::is_milestone_sql("$1::text")
         );
         for label in labels {
-            let said: bool = sqlx::query_scalar(&sql)
+            let said: bool = sqlx::query_scalar(AssertSqlSafe(sql.as_str()))
                 .bind(label)
                 .fetch_one(&pool)
                 .await
@@ -22191,7 +22208,7 @@ mod event_tests {
             assert_eq!(said, common::plan::is_milestone(Some(label)), "{label:?}");
             // With spaces round it, as an archive may hold it.
             let spaced = format!("  {label} ");
-            let said: bool = sqlx::query_scalar(&sql)
+            let said: bool = sqlx::query_scalar(AssertSqlSafe(sql.as_str()))
                 .bind(&spaced)
                 .fetch_one(&pool)
                 .await
@@ -22202,7 +22219,7 @@ mod event_tests {
                 "{spaced:?}"
             );
         }
-        let null: bool = sqlx::query_scalar(&sql)
+        let null: bool = sqlx::query_scalar(AssertSqlSafe(sql))
             .bind(None::<String>)
             .fetch_one(&pool)
             .await

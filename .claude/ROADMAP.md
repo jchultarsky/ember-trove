@@ -3,13 +3,27 @@
 Living document: current state, backlog, and the decisions behind the architecture.
 Keep it current as part of each change (see `POLICY.md` §10).
 
-## Current state (2026-12-16)
+## Current state (2026-12-17)
 
-v3.78.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
+v4.0.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
 slices (prep, Agenda, waiting on, debrief, park with a handover, weekly
 review) are built. Work now follows issues from daily use. No issue is
-open; tower-http 0.7 (#101) waits on reqwest.
+open; tower-http 0.7 (#101, closed) waits on reqwest;
+Dependabot ignores it until then.
 
+- **v4.0.0 shipped 2026-12-17** (PR #499; no migration): sqlx 0.9.1. Major
+  for the stricter `verify-*` below; the app itself is unchanged. Decision:
+  TLS by `tls-rustls-aws-lc-rs-native-roots`, so one TLS stack and no
+  OpenSSL, with the host's CA store kept (`tls-rustls-aws-lc-rs` alone
+  trusts a built-in list and would break a private CA installed on the
+  host). Checked against 0.8.6 side by side: every `sslmode` with and
+  without TLS on the server (rustls refuses a self-signed CA certificate
+  served as the server's own under `verify-*`; OpenSSL did not: accepted,
+  it fails closed and production has no TLS inside its Compose network),
+  and 82 migrations with the same checksums
+  both ways round, so the image before it can start on the database after
+  it. `repo::pool_options`' transaction check stays, though sqlx 0.9 fixes
+  the leak it was written for.
 - **v3.78.0 shipped 2026-12-16** (#494, PR #495; no migration): token
   scopes `people:details` (one person's whole card) and `people:edit`
   (`PATCH /people/{id}`, only the fields it names, at a required version).

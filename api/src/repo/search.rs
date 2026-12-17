@@ -5,7 +5,7 @@ use common::{
     id::NodeId,
     search::{SearchQuery, SearchResponse, SearchResult},
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 #[async_trait]
@@ -276,7 +276,7 @@ impl PgSearchRepo {
         .await
         .map_err(|e| EmberTroveError::Internal(format!("list nodes count failed: {e}")))?;
 
-        let rows = sqlx::query_as::<_, SearchRow>(&format!(
+        let rows = sqlx::query_as::<_, SearchRow>(AssertSqlSafe(format!(
             r#"
                 SELECT
                     id,
@@ -308,7 +308,7 @@ impl PgSearchRepo {
                 LIMIT $7 OFFSET $8
                 "#,
             order = sort_clause(sort, false),
-        ))
+        )))
         .bind(type_filter)
         .bind(status_filter)
         .bind(tag_ids)
@@ -367,7 +367,7 @@ impl PgSearchRepo {
         // of parses to return 20 rows. The separate COUNT query that re-ran
         // the whole match is now only a fallback for a page past the end.
         let rows = sqlx::query_as::<_, SearchRow>(
-            &format!(
+            AssertSqlSafe(format!(
                 r#"
                 WITH valid_nodes AS (
                     SELECT id FROM nodes
@@ -482,7 +482,7 @@ impl PgSearchRepo {
                 tq = ts_query("$1", "$11"),
                 node_words = with_title_words("n.search_vec", "n.title", "$11"),
                 task_words = with_title_words("to_tsvector('english', nt.title)", "nt.title", "$11"),
-            ),
+            )),
         )
         .bind(typed.head)
         .bind(type_filter)
@@ -505,7 +505,7 @@ impl PgSearchRepo {
             Some(t) => t as u64,
             None if offset == 0 => 0,
             None => {
-                let count_row = sqlx::query_as::<_, CountRow>(&format!(
+                let count_row = sqlx::query_as::<_, CountRow>(AssertSqlSafe(format!(
                         r#"
                         WITH valid_nodes AS (
                             SELECT id FROM nodes
@@ -544,7 +544,7 @@ impl PgSearchRepo {
                         tq = ts_query("$1", "$9"),
                         node_words = with_title_words("n.search_vec", "n.title", "$9"),
                         task_words = with_title_words("to_tsvector('english', nt.title)", "nt.title", "$9"),
-                    ))
+                    )))
                     .bind(typed.head)
                     .bind(type_filter)
                     .bind(status_filter)
@@ -595,7 +595,7 @@ impl PgSearchRepo {
         // match everything); every `ILIKE $2` carries `ESCAPE '\'`.
         let like_pattern = format!("%{}%", super::escape_like(q));
 
-        let rows = sqlx::query_as::<_, SearchRow>(&format!(
+        let rows = sqlx::query_as::<_, SearchRow>(AssertSqlSafe(format!(
             r#"
                 WITH valid_nodes AS (
                     SELECT id FROM nodes
@@ -692,7 +692,7 @@ impl PgSearchRepo {
                 LIMIT $9 OFFSET $10
                 "#,
             order = sort_clause(sort, true),
-        ))
+        )))
         .bind(q)
         .bind(&like_pattern)
         .bind(type_filter)

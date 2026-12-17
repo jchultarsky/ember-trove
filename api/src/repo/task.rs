@@ -9,7 +9,7 @@ use common::{
         TaskSummary, UpdateTaskRequest,
     },
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 // ── Trait ─────────────────────────────────────────────────────────────────────
@@ -407,12 +407,12 @@ pub(crate) async fn cancel_open_on(
     if ids.is_empty() {
         return Ok(0);
     }
-    let done = sqlx::query(&format!(
+    let done = sqlx::query(AssertSqlSafe(format!(
         "UPDATE node_tasks \
          SET status = $3::task_status, completed_at = {COMPLETED_AT_AFTER}, \
              decision_since = NULL \
          WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL AND status::text = ANY($2::text[])"
-    ))
+    )))
     .bind(ids)
     .bind(still_to_do())
     .bind(TaskStatus::Cancelled.as_str())
@@ -437,7 +437,7 @@ pub(crate) async fn insert_task(
     let status = req.status.as_ref().map_or("open", |s| s.as_str());
     let priority = req.priority.as_ref().map_or("medium", |p| p.as_str());
 
-    let row = sqlx::query_as::<_, TaskRow>(&format!(
+    let row = sqlx::query_as::<_, TaskRow>(AssertSqlSafe(format!(
         r#"
         INSERT INTO node_tasks
             (node_id, owner_id, title, status, priority, focus_date, due_date, completed_at)
@@ -446,7 +446,7 @@ pub(crate) async fn insert_task(
                 CASE WHEN $4::task_status = 'done' THEN now() END)
         RETURNING {SELECT_COLS}
         "#
-    ))
+    )))
     .bind(node_id.0)
     .bind(owner_id)
     .bind(&req.title)
@@ -469,14 +469,14 @@ pub(crate) async fn insert_task(
 pub(crate) async fn list_all_on<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
 ) -> Result<Vec<Task>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, TaskRow>(&format!(
+    let rows = sqlx::query_as::<_, TaskRow>(AssertSqlSafe(format!(
         r#"
         SELECT {SELECT_COLS}
         FROM node_tasks
         WHERE deleted_at IS NULL
         ORDER BY created_at ASC
         "#
-    ))
+    )))
     .fetch_all(ex)
     .await
     .map_err(|e| EmberTroveError::Internal(format!("list_all tasks failed: {e}")))?;
@@ -504,7 +504,7 @@ impl TaskRepo for PgTaskRepo {
         node_id: NodeId,
         viewer: Option<&str>,
     ) -> Result<Vec<ListedTask>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, ListedRow>(&format!(
+        let rows = sqlx::query_as::<_, ListedRow>(AssertSqlSafe(format!(
             r#"
             SELECT {SELECT_COLS},
                    {blocked_by} AS blocked_by
@@ -514,7 +514,7 @@ impl TaskRepo for PgTaskRepo {
             ORDER BY sort_order ASC, created_at ASC
             "#,
             blocked_by = super::task_dependency::blocked_by_count("node_tasks.id", 2),
-        ))
+        )))
         .bind(node_id.0)
         .bind(viewer)
         .fetch_all(&self.pool)
@@ -534,9 +534,9 @@ impl TaskRepo for PgTaskRepo {
     }
 
     async fn get(&self, id: TaskId) -> Result<Task, EmberTroveError> {
-        let row = sqlx::query_as::<_, TaskRow>(&format!(
+        let row = sqlx::query_as::<_, TaskRow>(AssertSqlSafe(format!(
             r#"SELECT {SELECT_COLS} FROM node_tasks WHERE id = $1 AND deleted_at IS NULL"#
-        ))
+        )))
         .bind(id.0)
         .fetch_optional(&self.pool)
         .await
@@ -582,7 +582,7 @@ impl TaskRepo for PgTaskRepo {
         // refuses (S5c, migration 054).
         let move_to = req.node_id.flatten().map(|n| n.0);
 
-        let row = sqlx::query_as::<_, TaskRow>(&format!(
+        let row = sqlx::query_as::<_, TaskRow>(AssertSqlSafe(format!(
             r#"
             UPDATE node_tasks SET
                 title      = COALESCE($2, title),
@@ -596,7 +596,7 @@ impl TaskRepo for PgTaskRepo {
             WHERE id = $1 AND deleted_at IS NULL
             RETURNING {SELECT_COLS}
             "#
-        ))
+        )))
         .bind(id.0)
         .bind(&req.title)
         .bind(status_s)
@@ -648,9 +648,9 @@ impl TaskRepo for PgTaskRepo {
     }
 
     async fn get_deleted(&self, id: TaskId) -> Result<Task, EmberTroveError> {
-        let row = sqlx::query_as::<_, TaskRow>(&format!(
+        let row = sqlx::query_as::<_, TaskRow>(AssertSqlSafe(format!(
             r#"SELECT {SELECT_COLS} FROM node_tasks WHERE id = $1 AND deleted_at IS NOT NULL"#
-        ))
+        )))
         .bind(id.0)
         .fetch_optional(&self.pool)
         .await
@@ -661,13 +661,13 @@ impl TaskRepo for PgTaskRepo {
     }
 
     async fn restore(&self, id: TaskId) -> Result<Task, EmberTroveError> {
-        let row = sqlx::query_as::<_, TaskRow>(&format!(
+        let row = sqlx::query_as::<_, TaskRow>(AssertSqlSafe(format!(
             r#"
             UPDATE node_tasks SET deleted_at = NULL
             WHERE id = $1 AND deleted_at IS NOT NULL
             RETURNING {SELECT_COLS}
             "#
-        ))
+        )))
         .bind(id.0)
         .fetch_optional(&self.pool)
         .await
@@ -693,7 +693,7 @@ impl TaskRepo for PgTaskRepo {
         viewer: Option<&str>,
         date: Date,
     ) -> Result<Vec<MyDayTask>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, MyDayRow>(&format!(
+        let rows = sqlx::query_as::<_, MyDayRow>(AssertSqlSafe(format!(
             r#"
             SELECT
                 {feed_cols}
@@ -722,7 +722,7 @@ impl TaskRepo for PgTaskRepo {
             visible = super::visible_to("n", 3),
             on_a_node_they_see = ON_A_NODE_THEY_SEE,
             asks_for_attention = asks_for_attention(),
-        ))
+        )))
         .bind(owner_id)
         .bind(date)
         .bind(viewer)
@@ -740,7 +740,7 @@ impl TaskRepo for PgTaskRepo {
         from: Date,
         to: Date,
     ) -> Result<Vec<MyDayTask>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, MyDayRow>(&format!(
+        let rows = sqlx::query_as::<_, MyDayRow>(AssertSqlSafe(format!(
             r#"
             SELECT
                 {feed_cols}
@@ -763,7 +763,7 @@ impl TaskRepo for PgTaskRepo {
             // SECURITY: the reader is bound, never the viewer scope, so an
             // admin's calendar holds their own nodes only.
             follows_its_node = super::owned_or_granted("n", "$1::text"),
-        ))
+        )))
         .bind(reader)
         .bind(from)
         .bind(to)
@@ -784,7 +784,7 @@ impl TaskRepo for PgTaskRepo {
         // backlog; undated open tasks settle at the bottom.  Priority desc
         // (high → low) breaks ties.  created_at ASC keeps order stable
         // across re-fetches for items with no due date.
-        let rows = sqlx::query_as::<_, MyDayRow>(&format!(
+        let rows = sqlx::query_as::<_, MyDayRow>(AssertSqlSafe(format!(
             r#"
             SELECT
                 {feed_cols}
@@ -802,7 +802,7 @@ impl TaskRepo for PgTaskRepo {
             feed_cols = feed_cols(2),
             visible = super::visible_to("n", 2),
             on_a_node_they_see = ON_A_NODE_THEY_SEE,
-        ))
+        )))
         .bind(owner_id)
         .bind(viewer)
         .fetch_all(&self.pool)
@@ -892,7 +892,7 @@ impl TaskRepo for PgTaskRepo {
         }
 
         // Use a window function to rank tasks per node and fetch limit+1 to detect "has more".
-        let rows = sqlx::query_as::<_, SummaryRow>(&format!(
+        let rows = sqlx::query_as::<_, SummaryRow>(AssertSqlSafe(format!(
             r#"
             SELECT node_id, id, title, status::text AS status, priority::text AS priority,
                    due_date, rn
@@ -917,7 +917,7 @@ impl TaskRepo for PgTaskRepo {
             WHERE rn <= $2
             ORDER BY node_id, rn
             "#
-        ))
+        )))
         .bind(&ids)
         .bind(limit_per_node + 1) // fetch one extra to detect overflow
         .fetch_all(&self.pool)
@@ -997,7 +997,7 @@ impl TaskRepo for PgTaskRepo {
     }
 
     async fn list_all_for_owner(&self, owner_id: &str) -> Result<Vec<Task>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, TaskRow>(&format!(
+        let rows = sqlx::query_as::<_, TaskRow>(AssertSqlSafe(format!(
             r#"
             SELECT {SELECT_COLS}
             FROM node_tasks
@@ -1005,7 +1005,7 @@ impl TaskRepo for PgTaskRepo {
               AND deleted_at IS NULL
             ORDER BY created_at ASC
             "#
-        ))
+        )))
         .bind(owner_id)
         .fetch_all(&self.pool)
         .await
@@ -1041,7 +1041,7 @@ impl TaskRepo for PgTaskRepo {
             .execute(&mut *tx)
             .await
             .map_err(failed)?;
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             r#"
             UPDATE node_tasks
             SET sort_order = u.sort_order
@@ -1062,7 +1062,7 @@ impl TaskRepo for PgTaskRepo {
               )
             "#,
             edits_its_node = super::editable_by("node_tasks.node_id", 3),
-        ))
+        )))
         .bind(&ids)
         .bind(&orders)
         .bind(subject)

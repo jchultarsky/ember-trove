@@ -36,7 +36,7 @@ use common::{
     },
     id::{CompanyId, PersonId},
 };
-use sqlx::{PgConnection, PgPool, types::Json};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool, types::Json};
 use uuid::Uuid;
 
 use super::node::{DEADLOCK, LOCK_NOT_AVAILABLE, sqlstate};
@@ -203,9 +203,9 @@ async fn hold_company(
     company: CompanyId,
     what: &'static str,
 ) -> Result<CompanySummary, EmberTroveError> {
-    sqlx::query_as::<_, NamesRow>(&format!(
+    sqlx::query_as::<_, NamesRow>(AssertSqlSafe(format!(
         "SELECT {NAMES_COLS} FROM companies WHERE id = $1 AND owner_id = $2 FOR KEY SHARE"
-    ))
+    )))
     .bind(company.0)
     .bind(owner)
     .fetch_optional(&mut *conn)
@@ -524,9 +524,9 @@ impl CompanyLinkRepo for PgCompanyLinkRepo {
             .await
             .map_err(internal("read company suggestions"))?;
         let holders = line_holders(&mut tx, owner, false).await?;
-        let companies: Vec<CompanySummary> = sqlx::query_as::<_, NamesRow>(&format!(
+        let companies: Vec<CompanySummary> = sqlx::query_as::<_, NamesRow>(AssertSqlSafe(format!(
             "SELECT {NAMES_COLS} FROM companies WHERE owner_id = $1"
-        ))
+        )))
         .bind(owner)
         .fetch_all(&mut *tx)
         .await
@@ -636,10 +636,10 @@ async fn line_holders(
         company: String,
     }
     let for_update = if hold { " FOR UPDATE" } else { "" };
-    let rows = sqlx::query_as::<_, Row>(&format!(
+    let rows = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
         "SELECT id, display_name, company FROM people \
          WHERE owner_id = $1 AND company IS NOT NULL ORDER BY id{for_update}"
-    ))
+    )))
     .bind(owner)
     .fetch_all(conn)
     .await

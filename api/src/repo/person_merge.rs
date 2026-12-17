@@ -54,7 +54,7 @@ use common::{
     person::{ContactPoint, Person},
     person_merge::{MembershipIn, MergePlan, MergeRefusal, Planned, fingerprint, plan},
 };
-use sqlx::{PgConnection, PgPool, types::Json};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool, types::Json};
 use uuid::Uuid;
 
 use super::node::{DEADLOCK, LOCK_NOT_AVAILABLE, sqlstate};
@@ -254,10 +254,10 @@ async fn read(
     lock: bool,
 ) -> Result<Read, MergeError> {
     let for_update = if lock { " FOR UPDATE" } else { "" };
-    let people = sqlx::query_as::<_, PersonRow>(&format!(
+    let people = sqlx::query_as::<_, PersonRow>(AssertSqlSafe(format!(
         "SELECT {PERSON_COLS} FROM people \
          WHERE id = ANY($1) AND owner_id = $2 ORDER BY id{for_update}"
-    ))
+    )))
     .bind([kept.0, gone.0])
     .bind(owner)
     .fetch_all(&mut *conn)
@@ -282,11 +282,11 @@ async fn read(
         title: String,
     }
     let for_update = if lock { " FOR UPDATE OF m" } else { "" };
-    let rows = sqlx::query_as::<_, Row>(&format!(
+    let rows = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
         "SELECT m.id, m.node_id, m.person_id, m.role, m.note, n.title \
          FROM node_people m JOIN nodes n ON n.id = m.node_id \
          WHERE m.person_id = ANY($1) ORDER BY m.id{for_update}"
-    ))
+    )))
     .bind([kept.0, gone.0])
     .fetch_all(&mut *conn)
     .await?;
@@ -316,12 +316,12 @@ async fn read(
         title: Option<String>,
     }
     let for_update = if lock { " FOR UPDATE OF l" } else { "" };
-    let rows = sqlx::query_as::<_, LinkRow>(&format!(
+    let rows = sqlx::query_as::<_, LinkRow>(AssertSqlSafe(format!(
         "SELECT l.person_id, l.company_id, c.name, l.title \
          FROM person_companies l JOIN companies c ON c.id = l.company_id \
          WHERE l.person_id = ANY($1) AND l.owner_id = $2 \
          ORDER BY l.person_id, l.company_id{for_update}"
-    ))
+    )))
     .bind([kept.0, gone.0])
     .bind(owner)
     .fetch_all(&mut *conn)
@@ -626,14 +626,14 @@ async fn merge_once(
         .await?;
     let p = &planned.result;
     let born = super::person::birthday_cols(p.birthday);
-    let row = sqlx::query_as::<_, PersonRow>(&format!(
+    let row = sqlx::query_as::<_, PersonRow>(AssertSqlSafe(format!(
         "UPDATE people SET \
              display_name = $3, company = $4, position = $5, emails = $6, phones = $7, \
              addresses = $8, notes = $9, \
              birth_month = $10, birth_day = $11, birth_year = $12 \
          WHERE id = $1 AND owner_id = $2 \
          RETURNING {PERSON_COLS}"
-    ))
+    )))
     .bind(kept.0)
     .bind(owner)
     .bind(&p.display_name)

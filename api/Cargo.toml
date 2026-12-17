@@ -1,6 +1,6 @@
 [package]
 name       = "api"
-version = "3.78.0"
+version = "4.0.0"
 edition    = "2024"
 repository = "https://github.com/jchultarsky/ember-trove"
 license    = "MIT"
@@ -81,8 +81,13 @@ tar    = "0.4"
 flate2 = "1"
 zip    = "9"
 
-sqlx = { version = "0.8", features = [
-    "runtime-tokio-native-tls",
+# TLS to the database (2026-12-17): rustls with aws-lc-rs, the stack the AWS
+# SDK and reqwest already use, so OpenSSL is not in the build. `-native-roots`
+# trusts the host's CA store, as the native-tls it replaced did; without it a
+# private CA installed on the host stops working for `sslmode=verify-full`.
+sqlx = { version = "0.9.1", features = [
+    "runtime-tokio",
+    "tls-rustls-aws-lc-rs-native-roots",
     "postgres",
     "uuid",
     "time",

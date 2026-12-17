@@ -12,7 +12,7 @@ use common::{
     node::{NodeStatus, NodeType},
     task::TaskStatus,
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 /// How much of a body the graph reads to make its preview. The preview
@@ -223,7 +223,7 @@ pub(crate) async fn insert_restored_vertex_position_on<'e, E: sqlx::PgExecutor<'
          SELECT $1, $2, $3, $4 WHERE {there}
          ON CONFLICT DO NOTHING"
     );
-    sqlx::query(&sql)
+    sqlx::query(AssertSqlSafe(sql))
         .bind(owner)
         .bind(p.id)
         .bind(p.x)
@@ -281,7 +281,7 @@ impl GraphRepo for PgGraphRepo {
              ORDER BY n.pinned DESC, n.updated_at DESC",
             visible = super::visible_among_many("n", 1),
         );
-        let rows = sqlx::query_as::<_, GraphNodeRow>(&sql)
+        let rows = sqlx::query_as::<_, GraphNodeRow>(AssertSqlSafe(sql))
             .bind(subject)
             .bind(PREVIEW_SOURCE_CHARS)
             .fetch_all(&self.pool)
@@ -433,7 +433,7 @@ impl GraphRepo for PgGraphRepo {
              ORDER BY t.node_id, t.sort_order, t.id",
             visible = super::visible_among_many("n", 1),
         );
-        let rows = sqlx::query_as::<_, TaskRow>(&sql)
+        let rows = sqlx::query_as::<_, TaskRow>(AssertSqlSafe(sql))
             .bind(subject)
             .bind(super::task::still_to_do())
             .fetch_all(&self.pool)
@@ -467,7 +467,7 @@ impl GraphRepo for PgGraphRepo {
              ORDER BY m.person_id, m.node_id",
             visible = super::visible_among_many("n", 2),
         );
-        let members = sqlx::query_as::<_, LinkRow>(&members_sql)
+        let members = sqlx::query_as::<_, LinkRow>(AssertSqlSafe(members_sql))
             .bind(owner)
             .bind(subject)
             .fetch_all(&self.pool)
@@ -563,7 +563,7 @@ impl GraphRepo for PgGraphRepo {
             // A vertex deleted between the join and the key's check fails
             // the statement (23503). Asked again, the join leaves it out.
             for attempt in 0..2 {
-                let result = sqlx::query(&sql)
+                let result = sqlx::query(AssertSqlSafe(sql.as_str()))
                     .bind(&ids[..])
                     .bind(&xs[..])
                     .bind(&ys[..])

@@ -335,10 +335,10 @@ pub async fn top_statements(pool: &sqlx::PgPool) -> Result<DbStatements, ApiErro
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-async fn count(pool: &sqlx::PgPool, table: &str) -> Result<i64, ApiError> {
+async fn count(pool: &sqlx::PgPool, table: &'static str) -> Result<i64, ApiError> {
     // Table name comes from compile-time string literals — no injection risk.
     let sql = format!("SELECT COUNT(*) FROM {table}");
-    sqlx::query_scalar::<_, i64>(&sql)
+    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
         .fetch_one(pool)
         .await
         .map_err(|e| ApiError::Internal(format!("metrics count({table}) failed: {e}")))
