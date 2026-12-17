@@ -1560,6 +1560,10 @@ release entries above and in git history.
     shipped by v3.42.0.
 - **Blocked upstream:** tower-http 0.7 (#101) waits for reqwest to move off
   0.6, or the bump duplicates the crate.
+- **To do by hand:** sqlx 0.9. It drops the `runtime-tokio-native-tls`
+  feature, so Dependabot can't take it and ignores it. The sqlx-cli pin in
+  `ci.yml` moves with it, and the RUSTSEC-2026-0459 entry in
+  `.cargo/audit.toml` goes.
 - **Kept deferred:** block references / transclusion; arrow-key spatial
   graph navigation (keyboard "3b").
 

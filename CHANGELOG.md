@@ -11,6 +11,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - Dependabot no longer proposes tower-http 0.7. It waits until reqwest
   moves off 0.6, so the API doesn't build both; the rule in
   `.github/dependabot.yml` says when to remove it.
+- Dependabot no longer proposes sqlx 0.9, which drops a TLS feature the API
+  uses and made the weekly cargo run fail. The move to 0.9 is done by hand.
 
 ## [3.78.0] - 2026-12-16
 
