@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Tooling
+
+- Dependabot no longer proposes tower-http 0.7. It waits until reqwest
+  moves off 0.6, so the API doesn't build both; the rule in
+  `.github/dependabot.yml` says when to remove it.
+
 ## [3.78.0] - 2026-12-16
 
 ### Added

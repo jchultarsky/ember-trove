@@ -26,6 +26,13 @@ updates:
       # (2026-06-06)
       - dependency-name: "rand"
         versions: ["0.10.x"]
+      # tower-http 0.7 waits for reqwest: its newest release (0.13.5) still requires
+      # tower-http ^0.6.8, so taking 0.7 now would build BOTH versions into the API,
+      # with no 0.7 feature in use (PRs #26 and #101). Remove this ignore when a
+      # reqwest release depends on tower-http 0.7, and take the bump then.
+      # `cargo audit` in CI still reports an advisory against 0.6. (2026-12-16)
+      - dependency-name: "tower-http"
+        versions: ["0.7.x"]
 
   # GitHub Actions — keeps the SHA pins in .github/workflows/* current (Dependabot
   # updates both the pinned SHA and the trailing `# vX` comment).

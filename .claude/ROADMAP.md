@@ -8,7 +8,8 @@ Keep it current as part of each change (see `POLICY.md` §10).
 v3.78.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
 slices (prep, Agenda, waiting on, debrief, park with a handover, weekly
 review) are built. Work now follows issues from daily use. No issue is
-open; tower-http 0.7 (#101) waits on reqwest.
+open; tower-http 0.7 (#101, closed) waits on reqwest;
+Dependabot ignores it until then.
 
 - **v3.78.0 shipped 2026-12-16** (#494, PR #495; no migration): token
   scopes `people:details` (one person's whole card) and `people:edit`
