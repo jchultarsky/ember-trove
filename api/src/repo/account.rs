@@ -9,7 +9,7 @@ use common::{
     EmberTroveError,
     admin::{DELETED_ACCOUNT, DELETED_ACCOUNT_NAME, PurgeCounts},
 };
-use sqlx::{PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool, SqlSafeStr};
 
 #[async_trait]
 pub trait AccountRepo: Send + Sync {
@@ -201,7 +201,7 @@ impl AccountRepo for PgAccountRepo {
         let mut settings = 0;
         for (table, column) in SETTINGS {
             let sql = format!("SELECT count(*) FROM {table} WHERE {column} = $1");
-            settings += count(&mut conn, &sql, subject_id).await?;
+            settings += count(&mut conn, AssertSqlSafe(sql), subject_id).await?;
         }
         Ok(PurgeCounts {
             nodes: count(
@@ -348,7 +348,7 @@ impl AccountRepo for PgAccountRepo {
         let mut settings = 0;
         for (table, column) in SETTINGS {
             let sql = format!("DELETE FROM {table} WHERE {column} = $1");
-            settings += exec(&mut tx, &sql, subject_id).await?;
+            settings += exec(&mut tx, AssertSqlSafe(sql), subject_id).await?;
         }
 
         exec(
@@ -379,7 +379,7 @@ impl AccountRepo for PgAccountRepo {
                  WHERE NOT EXISTS (SELECT 1 FROM nodes n WHERE n.id = t.source_id)
                     OR NOT EXISTS (SELECT 1 FROM nodes n WHERE n.id = t.target_id)"
             );
-            sqlx::query(&sql)
+            sqlx::query(AssertSqlSafe(sql))
                 .execute(&mut *tx)
                 .await
                 .map_err(purge_err)?;
@@ -491,7 +491,7 @@ async fn anonymise(
         ("project_briefs", "author_id"),
     ] {
         let sql = format!("UPDATE {table} SET {column} = $2 WHERE {column} = $1");
-        sqlx::query(&sql)
+        sqlx::query(AssertSqlSafe(sql))
             .bind(subject_id)
             .bind(DELETED_ACCOUNT)
             .execute(&mut *conn)
@@ -533,7 +533,7 @@ async fn anonymise(
 
 async fn count(
     conn: &mut PgConnection,
-    sql: &str,
+    sql: impl SqlSafeStr,
     subject_id: &str,
 ) -> Result<u64, EmberTroveError> {
     let n: i64 = sqlx::query_scalar(sql)
@@ -546,7 +546,7 @@ async fn count(
 
 async fn exec(
     conn: &mut PgConnection,
-    sql: &str,
+    sql: impl SqlSafeStr,
     subject_id: &str,
 ) -> Result<u64, EmberTroveError> {
     let done = sqlx::query(sql)

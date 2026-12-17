@@ -34,7 +34,7 @@ use common::{
         holding_back_states,
     },
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 use super::node::{DEADLOCK, LOCK_NOT_AVAILABLE, sqlstate};
@@ -331,7 +331,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
         let failed =
             |e: sqlx::Error| EmberTroveError::Internal(format!("list dependencies failed: {e}"));
         let shown = shown_to("p", "pn", 2);
-        let blocked_by = sqlx::query_as::<_, LinkRow>(&format!(
+        let blocked_by = sqlx::query_as::<_, LinkRow>(AssertSqlSafe(format!(
             r#"
             SELECT {LINK_COLS}
             FROM task_dependencies d
@@ -340,13 +340,13 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
             WHERE d.task_id = $1 AND {shown}
             ORDER BY d.created_at, p.id
             "#
-        ))
+        )))
         .bind(task.0)
         .bind(viewer)
         .fetch_all(&self.pool)
         .await
         .map_err(failed)?;
-        let blocks = sqlx::query_as::<_, LinkRow>(&format!(
+        let blocks = sqlx::query_as::<_, LinkRow>(AssertSqlSafe(format!(
             r#"
             SELECT {LINK_COLS}
             FROM task_dependencies d
@@ -355,7 +355,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
             WHERE d.depends_on_id = $1 AND {shown}
             ORDER BY d.created_at, p.id
             "#
-        ))
+        )))
         .bind(task.0)
         .bind(viewer)
         .fetch_all(&self.pool)
@@ -384,7 +384,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
         // when the task it leads to is shown to the reader and still
         // holds back; the walk starts from a task still to do and goes
         // on only through such a task.
-        let rows = sqlx::query_as::<_, Row>(&format!(
+        let rows = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             r#"
             WITH RECURSIVE walk(task_id, depends_on_id) AS (
                 SELECT d.task_id, d.depends_on_id
@@ -421,7 +421,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
             via_goes_on = passes_on_sql("via"),
             shown = shown_to("p", "pn", 2),
             holds = holds_back_sql("p"),
-        ))
+        )))
         .bind(task.0)
         .bind(viewer)
         .bind(i64::try_from(CHAIN_LIMIT + 1).unwrap_or(i64::MAX))
@@ -456,7 +456,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
             return Ok(Vec::new());
         }
         let ids: Vec<Uuid> = node_ids.iter().map(|n| n.0).collect();
-        let rows: Vec<(Uuid, i32)> = sqlx::query_as(&format!(
+        let rows: Vec<(Uuid, i32)> = sqlx::query_as(AssertSqlSafe(format!(
             r#"
             SELECT t.node_id, count(*)::int4
             FROM node_tasks t
@@ -472,7 +472,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
             // (`task_dependency::is_blocked`).
             goes_on = passes_on_sql("t"),
             blocked_by = blocked_by_count("t.id", 2),
-        ))
+        )))
         .bind(&ids)
         .bind(viewer)
         .fetch_all(&self.pool)
@@ -566,7 +566,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
         depends_on: TaskId,
         viewer: Option<&str>,
     ) -> Result<(), EmberTroveError> {
-        let result = sqlx::query(&format!(
+        let result = sqlx::query(AssertSqlSafe(format!(
             r#"
             DELETE FROM task_dependencies d
             USING node_tasks p, nodes pn
@@ -575,7 +575,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
               AND {shown}
             "#,
             shown = shown_to("p", "pn", 3),
-        ))
+        )))
         .bind(task.0)
         .bind(depends_on.0)
         .bind(viewer)
@@ -591,7 +591,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
     }
 
     async fn not_shown(&self, task: TaskId, viewer: Option<&str>) -> Result<u32, EmberTroveError> {
-        let n: i32 = sqlx::query_scalar(&format!(
+        let n: i32 = sqlx::query_scalar(AssertSqlSafe(format!(
             r#"
             SELECT count(*)::int4
             FROM task_dependencies d
@@ -602,7 +602,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
             WHERE d.task_id = $1 AND {hidden}
             "#,
             hidden = not_shown_sql(2),
-        ))
+        )))
         .bind(task.0)
         .bind(viewer)
         .fetch_one(&self.pool)
@@ -616,7 +616,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
         task: TaskId,
         viewer: Option<&str>,
     ) -> Result<u64, EmberTroveError> {
-        let result = sqlx::query(&format!(
+        let result = sqlx::query(AssertSqlSafe(format!(
             r#"
             DELETE FROM task_dependencies d
             USING node_tasks t, nodes tn, node_tasks p, nodes pn
@@ -626,7 +626,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
               AND {hidden}
             "#,
             hidden = not_shown_sql(2),
-        ))
+        )))
         .bind(task.0)
         .bind(viewer)
         .execute(&self.pool)
@@ -650,7 +650,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
         // or through others. Making this task wait for one of them would
         // close a loop, which `add` refuses ([`closes_loop`] walks the
         // same links the other way), so the picker never offers it.
-        let rows = sqlx::query_as::<_, LinkRow>(&format!(
+        let rows = sqlx::query_as::<_, LinkRow>(AssertSqlSafe(format!(
             r#"
             WITH RECURSIVE waits(id) AS (
                 SELECT task_id FROM task_dependencies WHERE depends_on_id = $1
@@ -680,7 +680,7 @@ impl TaskDependencyRepo for PgTaskDependencyRepo {
             // the person's nodes (`visible_among_many`): this reads every
             // task still to do, not the few links of one task.
             visible = visible_among_many("pn", 2),
-        ))
+        )))
         .bind(task.0)
         .bind(subject)
         .bind(escape_like(q.trim()))

@@ -18,7 +18,7 @@ utoipa     = { workspace = true, features = ["uuid", "time"] }
 uuid       = { workspace = true }
 time       = { workspace = true }
 # Only the API turns this on: `Timestamp` and `TimeOfDay` as columns.
-sqlx       = { version = "0.8", default-features = false, features = ["postgres", "time"], optional = true }
+sqlx       = { version = "0.9.1", default-features = false, features = ["postgres", "time"], optional = true }
 
 [features]
 sqlx = ["dep:sqlx"]

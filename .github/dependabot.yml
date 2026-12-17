@@ -33,14 +33,6 @@ updates:
       # `cargo audit` in CI still reports an advisory against 0.6. (2026-12-16)
       - dependency-name: "tower-http"
         versions: ["0.7.x"]
-      # sqlx 0.9 is a migration, not a bump: it drops the `runtime-tokio-native-tls`
-      # feature api/Cargo.toml uses, so Dependabot could not resolve it and the whole
-      # weekly cargo run failed (2026-12-04 and 2026-12-11). Take it by hand, with the
-      # TLS feature, the sqlx-cli pin in ci.yml and the RUSTSEC-2026-0459 entry in
-      # .cargo/audit.toml, then remove this ignore. `cargo audit` in CI still reports
-      # any new advisory against 0.8. (2026-12-17)
-      - dependency-name: "sqlx"
-        versions: ["0.9.x"]
 
   # GitHub Actions — keeps the SHA pins in .github/workflows/* current (Dependabot
   # updates both the pinned SHA and the trailing `# vX` comment).

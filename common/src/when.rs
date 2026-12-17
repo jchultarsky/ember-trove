@@ -1,8 +1,7 @@
 //! Dates and times, on the `time` crate (2026-12-04).
 //!
 //! The workspace used `chrono` until RUSTSEC-2026-0543 marked it
-//! unmaintained. `time` is what sqlx 0.8 supports besides it (`jiff` comes
-//! with sqlx 0.9). Its default text forms differ from chrono's, and those
+//! unmaintained. `time` is what sqlx supports besides it. Its default text forms differ from chrono's, and those
 //! forms are a contract: the API's JSON, every backup archive, the
 //! `expected_updated_at` a page sends back, and the fingerprints a draft
 //! is checked against. So the two types whose text differs are ours:

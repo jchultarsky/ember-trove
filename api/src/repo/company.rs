@@ -17,7 +17,7 @@ use common::{
     id::CompanyId,
     person::ContactPoint,
 };
-use sqlx::{PgPool, types::Json};
+use sqlx::{AssertSqlSafe, PgPool, types::Json};
 use uuid::Uuid;
 
 /// At most this many other companies are named in a domain warning.
@@ -147,9 +147,9 @@ fn stored_domain(website: Option<&str>) -> Option<String> {
 pub(crate) async fn list_all_on(
     conn: &mut sqlx::PgConnection,
 ) -> Result<Vec<Company>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, CompanyRow>(&format!(
+    let rows = sqlx::query_as::<_, CompanyRow>(AssertSqlSafe(format!(
         "SELECT {COMPANY_COLS} FROM companies ORDER BY created_at, id"
-    ))
+    )))
     .fetch_all(conn)
     .await
     .map_err(internal("list all companies"))?;
@@ -237,9 +237,9 @@ impl CompanyRepo for PgCompanyRepo {
     }
 
     async fn get(&self, owner: &str, id: CompanyId) -> Result<Company, EmberTroveError> {
-        sqlx::query_as::<_, CompanyRow>(&format!(
+        sqlx::query_as::<_, CompanyRow>(AssertSqlSafe(format!(
             "SELECT {COMPANY_COLS} FROM companies WHERE id = $1 AND owner_id = $2"
-        ))
+        )))
         .bind(id.0)
         .bind(owner)
         .fetch_optional(&self.pool)
@@ -253,7 +253,7 @@ impl CompanyRepo for PgCompanyRepo {
         // The bound is checked in the statement that writes. Two creates
         // at once can both pass at the last free place, so an account can
         // end a few over: it bounds the list's answer, it is not a quota.
-        let row = sqlx::query_as::<_, CompanyRow>(&format!(
+        let row = sqlx::query_as::<_, CompanyRow>(AssertSqlSafe(format!(
             r#"
             INSERT INTO companies
                 (owner_id, name, legal_name, alternate_names, website, domain_key, industry,
@@ -262,7 +262,7 @@ impl CompanyRepo for PgCompanyRepo {
             WHERE (SELECT count(*) FROM companies WHERE owner_id = $1) < $15
             RETURNING {COMPANY_COLS}
             "#
-        ))
+        )))
         .bind(owner)
         .bind(&c.name)
         .bind(&c.legal_name)
@@ -295,7 +295,7 @@ impl CompanyRepo for PgCompanyRepo {
         // The version is checked in the statement that writes, so no save
         // can slip in between a check and the write: of two saves made
         // from one version, the second finds the row moved on.
-        let saved = sqlx::query_as::<_, CompanyRow>(&format!(
+        let saved = sqlx::query_as::<_, CompanyRow>(AssertSqlSafe(format!(
             r#"
             UPDATE companies SET
                 name = $3, legal_name = $4, alternate_names = $5, website = $6,
@@ -304,7 +304,7 @@ impl CompanyRepo for PgCompanyRepo {
             WHERE id = $1 AND owner_id = $2 AND updated_at = $16
             RETURNING {COMPANY_COLS}
             "#
-        ))
+        )))
         .bind(id.0)
         .bind(owner)
         .bind(&c.name)

@@ -24,7 +24,7 @@ use common::{
     project_focus::{FocusItem, WhyChange, focus_refusal},
     project_state::ProjectState,
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 use super::node::NodeRow;
@@ -228,7 +228,7 @@ impl FocusRepo for PgFocusRepo {
         subject: &str,
         sees_all: bool,
     ) -> Result<Vec<FocusedProject>, EmberTroveError> {
-        let rows: Vec<ListedRow> = sqlx::query_as(&format!(
+        let rows: Vec<ListedRow> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {cols}, f.why_now, f.added_at \
              FROM project_focus f JOIN nodes n ON n.id = f.node_id \
              WHERE {shows} \
@@ -237,7 +237,7 @@ impl FocusRepo for PgFocusRepo {
             cols = super::node::node_cols("n."),
             shows = shows(),
             limit = common::project_focus::MAX_ORDER,
-        ))
+        )))
         .bind(subject)
         .bind(view(subject, sees_all))
         .fetch_all(&self.pool)
@@ -264,12 +264,12 @@ impl FocusRepo for PgFocusRepo {
         sees_all: bool,
         node: NodeId,
     ) -> Result<Option<FocusItem>, EmberTroveError> {
-        let row: Option<ItemRow> = sqlx::query_as(&format!(
+        let row: Option<ItemRow> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT f.node_id, f.why_now, f.added_at \
              FROM project_focus f JOIN nodes n ON n.id = f.node_id \
              WHERE {shows} AND f.node_id = $3",
             shows = shows(),
-        ))
+        )))
         .bind(subject)
         .bind(view(subject, sees_all))
         .bind(node.0)

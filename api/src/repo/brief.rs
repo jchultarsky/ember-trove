@@ -24,7 +24,7 @@ use common::{
     id::NodeId,
     note::ViaToken,
 };
-use sqlx::{PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::activity::{ActivityActor, record_in};
@@ -149,9 +149,9 @@ async fn locked(
     if exists.is_none() {
         return Err(EmberTroveError::NotFound("node not found".to_string()));
     }
-    let row: Option<Row> = sqlx::query_as(&format!(
+    let row: Option<Row> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM project_briefs WHERE node_id = $1 FOR UPDATE"
-    ))
+    )))
     .bind(node.0)
     .fetch_optional(&mut *conn)
     .await
@@ -229,13 +229,13 @@ pub(crate) async fn save_on(
     let (via_id, via_name) = (via.map(|v| v.id), via.map(|v| v.name.as_str()));
     let row: Option<Row> = match (mode, current) {
         (BriefSave::Unchanged, Some(cur)) => return Ok((cur, mode)),
-        (BriefSave::InPlace, Some(_)) => sqlx::query_as(&format!(
+        (BriefSave::InPlace, Some(_)) => sqlx::query_as(AssertSqlSafe(format!(
             "UPDATE project_briefs
              SET headline = $2, pitch = $3, points = $4, updated_at = clock_timestamp(),
                  via_token_id = $5, via_token_name = $6
              WHERE node_id = $1
              RETURNING {COLUMNS}"
-        ))
+        )))
         .bind(node.0)
         .bind(&fields.headline)
         .bind(&fields.pitch)
@@ -247,14 +247,14 @@ pub(crate) async fn save_on(
         .map_err(db("update"))?,
         (BriefSave::Supersede, Some(cur)) => {
             record_superseded(&mut *conn, &cur, actor, false, via.is_some()).await?;
-            sqlx::query_as(&format!(
+            sqlx::query_as(AssertSqlSafe(format!(
                 "UPDATE project_briefs
                  SET headline = $2, pitch = $3, points = $4, author_id = $5,
                      stated_at = clock_timestamp(), updated_at = clock_timestamp(),
                      via_token_id = $6, via_token_name = $7
                  WHERE node_id = $1
                  RETURNING {COLUMNS}"
-            ))
+            )))
             .bind(node.0)
             .bind(&fields.headline)
             .bind(&fields.pitch)
@@ -268,14 +268,14 @@ pub(crate) async fn save_on(
         }
         // No Brief yet. A concurrent first save holds the key: the
         // loser gets 412 like any other lost race, not a 500.
-        _ => sqlx::query_as(&format!(
+        _ => sqlx::query_as(AssertSqlSafe(format!(
             "INSERT INTO project_briefs
                  (node_id, headline, pitch, points, author_id, stated_at, updated_at,
                   via_token_id, via_token_name)
              VALUES ($1, $2, $3, $4, $5, clock_timestamp(), clock_timestamp(), $6, $7)
              ON CONFLICT (node_id) DO NOTHING
              RETURNING {COLUMNS}"
-        ))
+        )))
         .bind(node.0)
         .bind(&fields.headline)
         .bind(&fields.pitch)
@@ -302,9 +302,9 @@ pub(crate) async fn save_on(
 #[async_trait]
 impl BriefRepo for PgBriefRepo {
     async fn get(&self, node: NodeId) -> Result<Option<ProjectBrief>, EmberTroveError> {
-        let row: Option<Row> = sqlx::query_as(&format!(
+        let row: Option<Row> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM project_briefs WHERE node_id = $1"
-        ))
+        )))
         .bind(node.0)
         .fetch_optional(&self.pool)
         .await
@@ -317,9 +317,9 @@ impl BriefRepo for PgBriefRepo {
             return Ok(Vec::new());
         }
         let ids: Vec<Uuid> = nodes.iter().map(|n| n.0).collect();
-        let rows: Vec<Row> = sqlx::query_as(&format!(
+        let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM project_briefs WHERE node_id = ANY($1)"
-        ))
+        )))
         .bind(&ids)
         .fetch_all(&self.pool)
         .await
@@ -399,9 +399,9 @@ impl BriefRepo for PgBriefRepo {
 pub(crate) async fn list_all_on<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
 ) -> Result<Vec<ProjectBrief>, EmberTroveError> {
-    let rows: Vec<Row> = sqlx::query_as(&format!(
+    let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {BACKUP_COLUMNS} FROM project_briefs ORDER BY node_id"
-    ))
+    )))
     .fetch_all(ex)
     .await
     .map_err(db("list"))?;

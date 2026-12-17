@@ -10,7 +10,7 @@
 
 use async_trait::async_trait;
 use common::{EmberTroveError, id::TaskId, review::KeptTask, when::Timestamp};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 #[async_trait]
@@ -58,13 +58,13 @@ impl ReviewKeptRepo for PgReviewKeptRepo {
     }
 
     async fn keep(&self, subject: &str, task: TaskId) -> Result<bool, EmberTroveError> {
-        let done = sqlx::query(&format!(
+        let done = sqlx::query(AssertSqlSafe(format!(
             "INSERT INTO review_task_kept (subject_id, task_id) \
              SELECT $1, t.id FROM node_tasks t JOIN nodes n ON n.id = t.node_id \
              WHERE t.id = $2 AND t.owner_id = $1 AND t.deleted_at IS NULL AND {visible} \
              ON CONFLICT (subject_id, task_id) DO UPDATE SET kept_at = clock_timestamp()",
             visible = super::visible_to("n", 1),
-        ))
+        )))
         .bind(subject)
         .bind(task.0)
         .execute(&self.pool)

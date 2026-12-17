@@ -28,7 +28,7 @@ use common::{
     },
     id::{CompanyAccountId, CompanyId},
 };
-use sqlx::{PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::node::sqlstate;
@@ -337,10 +337,10 @@ impl CompanyAccountRepo for PgCompanyAccountRepo {
         if !owns_company(&mut conn, owner, company, WHAT).await? {
             return Err(company_missing());
         }
-        let rows = sqlx::query_as::<_, Row>(&format!(
+        let rows = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "SELECT {ROW} FROM company_accounts \
              WHERE company_id = $1 AND owner_id = $2 ORDER BY created_at, id"
-        ))
+        )))
         .bind(company.0)
         .bind(owner)
         .fetch_all(&mut *conn)
@@ -364,13 +364,13 @@ impl CompanyAccountRepo for PgCompanyAccountRepo {
         }
         // The limit is a bound on the list, not a quota: creates made at
         // once can each pass at the last place.
-        let made = sqlx::query_as::<_, Row>(&format!(
+        let made = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "INSERT INTO company_accounts (id, company_id, owner_id, label, number, key_fingerprint) \
              SELECT $1, $2, $3, $4, $5, $6 \
              WHERE (SELECT count(*) FROM company_accounts \
                     WHERE company_id = $2 AND owner_id = $3) < $7 \
              RETURNING {ROW}"
-        ))
+        )))
         .bind(id.0)
         .bind(company.0)
         .bind(owner)
@@ -398,7 +398,7 @@ impl CompanyAccountRepo for PgCompanyAccountRepo {
         number: Option<&Sealed>,
     ) -> Result<AccountRow, EmberTroveError> {
         const WHAT: &str = "change account number";
-        let row = sqlx::query_as::<_, Row>(&format!(
+        let row = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "UPDATE company_accounts SET \
                  label = $4, \
                  number = COALESCE($5, number), \
@@ -406,7 +406,7 @@ impl CompanyAccountRepo for PgCompanyAccountRepo {
                  updated_at = clock_timestamp() \
              WHERE id = $1 AND company_id = $2 AND owner_id = $3 \
              RETURNING {ROW}"
-        ))
+        )))
         .bind(id.0)
         .bind(company.0)
         .bind(owner)

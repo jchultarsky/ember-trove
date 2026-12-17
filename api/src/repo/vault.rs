@@ -16,7 +16,7 @@ use common::{
     vault::{UserVault, VaultInput, VaultRecord, checked_vault},
     when::Timestamp,
 };
-use sqlx::{PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 use uuid::Uuid;
 
 #[async_trait]
@@ -94,9 +94,9 @@ pub async fn list_on(
     conn: &mut PgConnection,
     owner: &str,
 ) -> Result<Vec<UserVault>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, Row>(&format!(
+    let rows = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
         "SELECT {COLS} FROM vault_providers WHERE owner_id = $1 ORDER BY created_at, id"
-    ))
+    )))
     .bind(owner)
     .fetch_all(&mut *conn)
     .await
@@ -114,9 +114,9 @@ struct RecordRow {
 /// Every account's vaults, on `conn`: the backup (in its snapshot) and the
 /// admin's Data health counts. Crosses accounts: nothing else may call it.
 pub async fn list_all_on(conn: &mut PgConnection) -> Result<Vec<VaultRecord>, EmberTroveError> {
-    let rows = sqlx::query_as::<_, RecordRow>(&format!(
+    let rows = sqlx::query_as::<_, RecordRow>(AssertSqlSafe(format!(
         "SELECT owner_id, {COLS} FROM vault_providers ORDER BY owner_id, created_at, id"
-    ))
+    )))
     .fetch_all(&mut *conn)
     .await
     .map_err(failed("read every vault"))?;
@@ -188,10 +188,10 @@ impl VaultRepo for PgVaultRepo {
     async fn create(&self, owner: &str, input: &VaultInput) -> Result<UserVault, EmberTroveError> {
         let (mut tx, own) = begin_write(&self.pool, owner).await?;
         let vault = checked_vault(input, &own, None).map_err(refused)?;
-        let row = sqlx::query_as::<_, Row>(&format!(
+        let row = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "INSERT INTO vault_providers (id, owner_id, slug, name, url) \
              VALUES ($1, $2, $3, $4, $5) RETURNING {COLS}"
-        ))
+        )))
         .bind(Uuid::new_v4())
         .bind(owner)
         .bind(&vault.slug)
@@ -225,10 +225,10 @@ impl VaultRepo for PgVaultRepo {
             ));
         }
         let vault = checked_vault(input, &own, Some(id)).map_err(refused)?;
-        let row = sqlx::query_as::<_, Row>(&format!(
+        let row = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "UPDATE vault_providers SET name = $3, url = $4, updated_at = clock_timestamp() \
              WHERE id = $1 AND owner_id = $2 RETURNING {COLS}"
-        ))
+        )))
         .bind(id)
         .bind(owner)
         .bind(&vault.name)

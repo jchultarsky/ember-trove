@@ -47,7 +47,7 @@ use async_trait::async_trait;
 use common::EmberTroveError;
 use common::id::{NodeId, NoteId, PersonId, TaskId};
 use common::mention::{BackupMention, MentionName, PersonMention};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::{owned_or_granted, visible_to};
@@ -170,7 +170,7 @@ async fn make_shared_rows(
     // saver's, or a row that was there: the second pass then finds the
     // same nothing.)
     for _ in 0..2 {
-        let made = sqlx::query(&insert)
+        let made = sqlx::query(AssertSqlSafe(insert.as_str()))
             .bind(text.id())
             .bind(&ids)
             .bind(saver)
@@ -212,19 +212,19 @@ async fn drop_shared_rows(
 ) -> Result<(), EmberTroveError> {
     let ids: Vec<Uuid> = mentioned.iter().map(|p| p.0).collect();
     let (table, key) = text.table();
-    sqlx::query(&format!(
+    sqlx::query(AssertSqlSafe(format!(
         "SELECT 1 FROM {table} m WHERE m.{key} = $1 AND NOT {kept} FOR UPDATE",
         kept = still_mentioned(2),
-    ))
+    )))
     .bind(text.id())
     .bind(&ids)
     .execute(&mut *conn)
     .await
     .map_err(db("sync mentions"))?;
-    sqlx::query(&format!(
+    sqlx::query(AssertSqlSafe(format!(
         "DELETE FROM {table} m WHERE m.{key} = $1 AND NOT {kept}",
         kept = still_mentioned(2),
-    ))
+    )))
     .bind(text.id())
     .bind(&ids)
     .execute(&mut *conn)
@@ -363,7 +363,7 @@ pub(crate) async fn copy_body_rows_on(
     .execute(&mut *conn)
     .await
     .map_err(db("copy mentions"))?;
-    sqlx::query(&format!(
+    sqlx::query(AssertSqlSafe(format!(
         "INSERT INTO node_mentions (node_id, person_id) \
          SELECT $2, p.id FROM node_mentions m \
          JOIN people p ON p.id = m.person_id \
@@ -371,7 +371,7 @@ pub(crate) async fn copy_body_rows_on(
          FOR KEY SHARE OF p \
          ON CONFLICT DO NOTHING",
         held = still_mentioned(3),
-    ))
+    )))
     .bind(from.0)
     .bind(to.0)
     .bind(&ids)
@@ -408,7 +408,7 @@ pub(crate) async fn sync_note_on(
             theirs = stands_for(2),
         );
         for _ in 0..2 {
-            let made = sqlx::query(&insert)
+            let made = sqlx::query(AssertSqlSafe(insert.as_str()))
                 .bind(note.0)
                 .bind(&ids)
                 .bind(author)
@@ -421,10 +421,10 @@ pub(crate) async fn sync_note_on(
             }
         }
     }
-    sqlx::query(&format!(
+    sqlx::query(AssertSqlSafe(format!(
         "DELETE FROM note_mentions m WHERE m.note_id = $1 AND NOT {kept}",
         kept = still_mentioned(2),
-    ))
+    )))
     .bind(note.0)
     .bind(&ids)
     .execute(&mut *conn)
@@ -604,7 +604,7 @@ impl PgMentionRepo {
             return Ok(Vec::new());
         }
         let (table, key) = text.table();
-        let rows = sqlx::query_as::<_, (Uuid, Uuid, String, bool)>(&format!(
+        let rows = sqlx::query_as::<_, (Uuid, Uuid, String, bool)>(AssertSqlSafe(format!(
             "SELECT t.token_id, p.id, p.display_name, p.owner_id = $2::text \
              FROM {table} m \
              JOIN nodes n ON n.id = m.{key} \
@@ -617,7 +617,7 @@ impl PgMentionRepo {
              ORDER BY lower(p.display_name), p.id, t.token_id",
             theirs = HELD_IS_THEIRS,
             named = named_to(2),
-        ))
+        )))
         .bind(text.id())
         .bind(reader)
         .bind(&held)
@@ -659,14 +659,14 @@ impl MentionRepo for PgMentionRepo {
         if held.is_empty() {
             return Ok(Vec::new());
         }
-        let rows = sqlx::query_as::<_, (Uuid, Uuid, String, bool)>(&format!(
+        let rows = sqlx::query_as::<_, (Uuid, Uuid, String, bool)>(AssertSqlSafe(format!(
             "SELECT DISTINCT held.id, p.id, p.display_name, true \
              FROM unnest($2::uuid[]) AS held(id) \
              JOIN people p ON {theirs} \
              WHERE p.owner_id = $1 \
              ORDER BY p.display_name, p.id, held.id",
             theirs = HELD_IS_THEIRS,
-        ))
+        )))
         .bind(reader)
         .bind(&held)
         .fetch_all(&self.pool)
@@ -690,7 +690,7 @@ impl MentionRepo for PgMentionRepo {
             .iter()
             .flat_map(|(note, ids)| ids.iter().map(move |id| (note.0, id.0)))
             .unzip();
-        let rows = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, bool)>(&format!(
+        let rows = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, bool)>(AssertSqlSafe(format!(
             "SELECT m.note_id, t.token_id, p.id, p.display_name, p.owner_id = $2::text \
              FROM note_mentions m \
              JOIN node_notes nn ON nn.id = m.note_id AND nn.deleted_at IS NULL \
@@ -705,7 +705,7 @@ impl MentionRepo for PgMentionRepo {
              ORDER BY m.note_id, lower(p.display_name), p.id, t.token_id",
             theirs = HELD_IS_THEIRS,
             named = named_to(2),
-        ))
+        )))
         .bind(&ids)
         .bind(reader)
         .bind(&of_note)
@@ -738,7 +738,7 @@ impl MentionRepo for PgMentionRepo {
             .iter()
             .flat_map(|(task, ids)| ids.iter().map(move |id| (task.0, id.0)))
             .unzip();
-        let rows = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, bool)>(&format!(
+        let rows = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, bool)>(AssertSqlSafe(format!(
             "SELECT m.task_id, t.token_id, p.id, p.display_name, p.owner_id = $2::text \
              FROM task_mentions m \
              JOIN node_tasks nt ON nt.id = m.task_id AND nt.deleted_at IS NULL \
@@ -753,7 +753,7 @@ impl MentionRepo for PgMentionRepo {
              ORDER BY m.task_id, lower(p.display_name), p.id, t.token_id",
             theirs = HELD_IS_THEIRS,
             named = named_to(2),
-        ))
+        )))
         .bind(&ids)
         .bind(reader)
         .bind(&of_task)
@@ -776,7 +776,7 @@ impl MentionRepo for PgMentionRepo {
         reader: Option<&str>,
     ) -> Result<Vec<PersonMention>, EmberTroveError> {
         type Row = (Uuid, String, String, bool, i64, i64, bool);
-        let rows = sqlx::query_as::<_, Row>(&format!(
+        let rows = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             "WITH hits AS ( \
                  SELECT m.node_id, true AS in_body, 0 AS notes, 0 AS tasks, \
                         false AS in_brief \
@@ -802,7 +802,7 @@ impl MentionRepo for PgMentionRepo {
              GROUP BY n.id, n.title, n.node_type \
              ORDER BY lower(n.title), n.id",
             visible = visible_to("n", 2),
-        ))
+        )))
         .bind(person.0)
         .bind(reader)
         .fetch_all(&self.pool)

@@ -164,9 +164,11 @@ pub(crate) async fn in_transaction_block(
 /// The API's connection pool settings (#234).
 ///
 /// A connection must never return to the pool inside a transaction. sqlx
-/// 0.8 leaves it there when a request is cancelled (the client went away)
-/// while `BEGIN` is in flight: its rollback guard checks a depth counter
-/// that isn't incremented yet, so no `ROLLBACK` is queued. Every later
+/// 0.8 left it there when a request was cancelled (the client went away)
+/// while `BEGIN` was in flight: its rollback guard checked a depth counter
+/// that wasn't incremented yet, so no `ROLLBACK` was queued. sqlx 0.9 fixes
+/// that (its #3980 and #4394); the check stays, because the cost of one
+/// more such path is silent data loss. Without either, every later
 /// request handed that connection would then run inside a transaction no
 /// one commits: its writes vanish, and its row locks block other writers.
 /// The e2e suite hit exactly this (a node created but never committed).

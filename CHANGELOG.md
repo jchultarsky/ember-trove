@@ -6,13 +6,35 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **sqlx 0.9.1** (from 0.8.6). A query built as a string no longer compiles
+  unless it is wrapped in `AssertSqlSafe`. Every such query in the app was
+  read: what they write into the SQL is constants, table aliases,
+  placeholder numbers and names from fixed lists, never text from a
+  request.
+- **TLS to the database is rustls with aws-lc-rs**, as for AWS, instead of
+  OpenSSL, which has left the build and the API image's install list. It
+  still trusts the host's CA store. What changes for an installation that
+  connects to PostgreSQL over TLS: only TLS 1.2 and 1.3 are spoken, and
+  with `sslmode=verify-ca` or `verify-full` a self-signed CA certificate
+  served as the server's own is refused (`CaUsedAsEndEntity`): give the
+  server a certificate signed by that CA. What each `sslmode` promises is
+  the same: with none given (the default), TLS is used when the server
+  offers it and its certificate is not checked; `verify-full` checks it.
+- Two advisory exceptions are gone from `.cargo/audit.toml`:
+  RUSTSEC-2026-0459 (SQLite) and RUSTSEC-2023-0071 (`rsa`). Neither crate
+  was ever compiled here.
+
 ### Tooling
+
+- CI's `sqlx-cli` is 0.9.1, the library's version. The stored checksums of
+  applied migrations are unchanged, so an existing database starts as
+  before.
 
 - Dependabot no longer proposes tower-http 0.7. It waits until reqwest
   moves off 0.6, so the API doesn't build both; the rule in
   `.github/dependabot.yml` says when to remove it.
-- Dependabot no longer proposes sqlx 0.9, which drops a TLS feature the API
-  uses and made the weekly cargo run fail. The move to 0.9 is done by hand.
 
 ## [3.78.0] - 2026-12-16
 

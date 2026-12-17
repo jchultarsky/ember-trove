@@ -6,7 +6,7 @@ use common::{
     id::{EdgeId, NodeId},
     ontology::EdgeRefusal,
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -637,7 +637,7 @@ impl EdgeRepo for PgEdgeRepo {
         node_id: NodeId,
         subject: Option<&str>,
     ) -> Result<Vec<EdgeWithTitles>, EmberTroveError> {
-        let rows = sqlx::query_as::<_, EdgeWithTitlesRow>(&format!(
+        let rows = sqlx::query_as::<_, EdgeWithTitlesRow>(AssertSqlSafe(format!(
             r#"
             SELECT
                 e.id,
@@ -671,7 +671,7 @@ impl EdgeRepo for PgEdgeRepo {
             // (the NULL subject), as that check lets through.
             edits_source = super::editable_by("e.source_id", 2),
             edits_target = super::editable_by("e.target_id", 2),
-        ))
+        )))
         .bind(node_id.0)
         .bind(subject)
         .fetch_all(&self.pool)
@@ -719,7 +719,7 @@ impl EdgeRepo for PgEdgeRepo {
         // more than the limit is read to know there is more, and then
         // left out: it is the last one found, so nothing kept hangs on
         // it.
-        let rows = sqlx::query_as::<_, Row>(&format!(
+        let rows = sqlx::query_as::<_, Row>(AssertSqlSafe(format!(
             r#"
             WITH RECURSIVE walk(source_id, target_id) AS (
                 SELECT e.source_id, e.target_id
@@ -756,7 +756,7 @@ impl EdgeRepo for PgEdgeRepo {
             t_visible = super::visible_to("t", 2),
             t_met = super::node::satisfies_dependency("t"),
             via_goes_on = super::node::passes_on("via"),
-        ))
+        )))
         .bind(node.0)
         .bind(subject)
         .bind(i64::try_from(CHAIN_LIMIT + 1).unwrap_or(i64::MAX))
@@ -782,7 +782,7 @@ impl EdgeRepo for PgEdgeRepo {
     }
 
     async fn not_shown(&self, node: NodeId, viewer: Option<&str>) -> Result<u32, EmberTroveError> {
-        let n: i32 = sqlx::query_scalar(&format!(
+        let n: i32 = sqlx::query_scalar(AssertSqlSafe(format!(
             r#"
             SELECT count(*)::int4
             FROM edges e
@@ -791,7 +791,7 @@ impl EdgeRepo for PgEdgeRepo {
             WHERE {hidden}
             "#,
             hidden = not_shown_predicate(),
-        ))
+        )))
         .bind(node.0)
         .bind(viewer)
         .fetch_one(&self.pool)
@@ -808,7 +808,7 @@ impl EdgeRepo for PgEdgeRepo {
         // No lock and no transaction: taking a link away can't make a
         // loop or a second home, and the statement judges each link as
         // it stands when it runs.
-        let result = sqlx::query(&format!(
+        let result = sqlx::query(AssertSqlSafe(format!(
             r#"
             DELETE FROM edges e
             USING nodes n, nodes o
@@ -817,7 +817,7 @@ impl EdgeRepo for PgEdgeRepo {
               AND {hidden}
             "#,
             hidden = not_shown_predicate(),
-        ))
+        )))
         .bind(node.0)
         .bind(viewer)
         .execute(&self.pool)

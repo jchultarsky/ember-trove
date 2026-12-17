@@ -11,6 +11,18 @@ review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
+- **sqlx 0.9.1, not released yet** (2026-12-17; no migration). Decision:
+  TLS by `tls-rustls-aws-lc-rs-native-roots`, so one TLS stack and no
+  OpenSSL, with the host's CA store kept (`tls-rustls-aws-lc-rs` alone
+  trusts a built-in list and would break a private CA installed on the
+  host). Checked against 0.8.6 side by side: every `sslmode` with and
+  without TLS on the server (rustls refuses a self-signed CA certificate
+  served as the server's own under `verify-*`; OpenSSL did not: accepted,
+  it fails closed and production has no TLS inside its Compose network),
+  and 82 migrations with the same checksums
+  both ways round, so the image before it can start on the database after
+  it. `repo::pool_options`' transaction check stays, though sqlx 0.9 fixes
+  the leak it was written for.
 - **v3.78.0 shipped 2026-12-16** (#494, PR #495; no migration): token
   scopes `people:details` (one person's whole card) and `people:edit`
   (`PATCH /people/{id}`, only the fields it names, at a required version).
@@ -1560,10 +1572,6 @@ release entries above and in git history.
     shipped by v3.42.0.
 - **Blocked upstream:** tower-http 0.7 (#101) waits for reqwest to move off
   0.6, or the bump duplicates the crate.
-- **To do by hand:** sqlx 0.9. It drops the `runtime-tokio-native-tls`
-  feature, so Dependabot can't take it and ignores it. The sqlx-cli pin in
-  `ci.yml` moves with it, and the RUSTSEC-2026-0459 entry in
-  `.cargo/audit.toml` goes.
 - **Kept deferred:** block references / transclusion; arrow-key spatial
   graph navigation (keyboard "3b").
 

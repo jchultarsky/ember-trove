@@ -9,10 +9,6 @@ FROM rust:${RUST_VERSION} AS builder
 # release image must never contain the auth-bypass code path.
 ARG CARGO_FEATURES=""
 
-RUN apt-get update && apt-get install -y \
-    pkg-config libssl-dev \
-    && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /build
 
 # Cache workspace dependencies
@@ -43,7 +39,7 @@ RUN cargo build --release -p api ${CARGO_FEATURES:+--features "$CARGO_FEATURES"}
 FROM debian:trixie-slim
 
 RUN apt-get update && apt-get install -y \
-    ca-certificates libssl3 wget \
+    ca-certificates wget \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -r -s /usr/sbin/nologin app
 

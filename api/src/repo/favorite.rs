@@ -5,7 +5,7 @@ use common::{
     favorite::{CreateFavoriteRequest, Favorite},
     id::{FavoriteId, NodeId},
 };
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 // ── Trait ─────────────────────────────────────────────────────────────────────
@@ -107,7 +107,7 @@ impl FavoriteRepo for PgFavoriteRepo {
         // it falls back to the label stored when it was added. URL
         // favorites always use the stored label. The favorite's owner is
         // the reader here, admin included: a sidebar label needs no bypass.
-        let rows = sqlx::query_as::<_, FavoriteRow>(&format!(
+        let rows = sqlx::query_as::<_, FavoriteRow>(AssertSqlSafe(format!(
             r#"
             SELECT
                 f.id, f.owner_id, f.node_id, f.url,
@@ -120,7 +120,7 @@ impl FavoriteRepo for PgFavoriteRepo {
             ORDER BY f.position ASC, f.created_at ASC
             "#,
             n_visible = super::visible_to("n", 1),
-        ))
+        )))
         .bind(owner_id)
         .fetch_all(&self.pool)
         .await
