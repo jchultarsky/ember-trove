@@ -1,4 +1,5 @@
 /target
+/target-wt/
 /dist
 ui/dist/
 /.sqlx

@@ -6,6 +6,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Tooling
+
+- `target-wt/`, a build directory, is no longer in Git. Its 1,741 files of
+  compiler output (about 805 MiB) were committed by mistake on 2026-12-06,
+  and `.gitignore` now keeps it out. They stay in the history: a clone is
+  no smaller.
+
 ## [4.0.1] - 2026-12-17
 
 Library updates only. Nothing changes in the app itself, and there is no
