@@ -143,10 +143,13 @@ test('privacy: a birthday is its owner’s alone, on a shared project too', asyn
     expect(mine).toContain('"birthday":{"month":12,"day":10,"year":1815}');
 
     // The sharee is told the name and the role: no birthday, not even the key.
-    const theirs = await (await otherRequest.get(`/api/nodes/${project.id}/people`)).text();
-    expect(theirs).toContain(ada.display_name);
-    expect(theirs).not.toContain('birthday');
-    expect(theirs).not.toContain('1815');
+    // The whole answer is compared, so any further field fails. (Searching
+    // its text for the year misfired whenever the stamp in the name held
+    // "1815": 2026-12-19.)
+    const theirs = await (await otherRequest.get(`/api/nodes/${project.id}/people`)).json();
+    expect(theirs).toEqual([
+      { id: expect.any(String), person_id: ada.id, display_name: ada.display_name, role: 'Sponsor' },
+    ]);
 
     // Their own birthdays hold nobody of the owner's, and the person is a 404.
     const window = '/api/people/birthdays?from=2026-12-01&to=2026-12-31';

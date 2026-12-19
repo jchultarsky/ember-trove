@@ -6,6 +6,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Tooling
+
+- The e2e birthday privacy test compares the sharee's whole answer instead
+  of searching its text for the birth year: the fixture's name holds a
+  timestamp, and the search misfired while its digits held "1815"
+  (2026-12-19, a red CI run on `develop`).
+
 ## [4.2.0] - 2026-12-19
 
 API tokens can delete a file and rename a node, each with a scope of its
