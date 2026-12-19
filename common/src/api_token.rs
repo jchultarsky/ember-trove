@@ -281,7 +281,8 @@ impl Scope {
             }
             Scope::TagsWrite => {
                 "Create tags, and put one of your tags on a node you can edit or take it \
-                 off. Activity says the token did it. A token can't rename or delete a tag; \
+                 off (someone else's tag only off a node you own). Activity says the token \
+                 did it. A token can't rename or delete a tag; \
                  to read the tags it needs nodes:read."
             }
             Scope::ProjectsClose => {

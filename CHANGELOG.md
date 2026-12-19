@@ -16,6 +16,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   tags stays with `nodes:read`. An existing token gets the scope by a
   renewal, as for every scope.
 
+### Changed
+
+- **Taking a tag off a node** follows whose tag it is (#507): you take off
+  your own tags from a node you can edit, and any tag from a node you own.
+  An editor of a node shared with them could take off its owner's tags
+  before; now that tag's remove button is not shown to them. A node's
+  owner still clears a tag a co-editor put there.
+
 ### Fixed
 
 - `GET /api/nodes/{id}` gave `edge_count: 0` whatever links the node had
@@ -28,6 +36,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   token's tag is its owner's (a token has no admin role), someone else's
   tag still reads as a missing one, and a tag's rename and delete stay
   closed to every token (#507).
+- `DELETE /api/nodes/{id}/tags/{tag_id}` checked only that the caller may
+  edit the node, so an editor of a shared node could take off a tag that
+  belongs to another account, and `tags:write` would have let a token do
+  the same. It now holds the rule attaching has: a tag that isn't the
+  caller's answers like one that doesn't exist, unless the caller owns the
+  node (#507, found in the review of #509).
 
 ### Tooling
 

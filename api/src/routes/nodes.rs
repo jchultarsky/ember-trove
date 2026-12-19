@@ -1256,6 +1256,25 @@ async fn detach_tag(
     Path((id, tag_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     require_editor(state.permissions.as_ref(), &claims, NodeId(id)).await?;
+    // SECURITY: a tag is its owner's (#507). An editor takes off their own
+    // tags; only an owner of the node takes off someone else's, so a
+    // co-editor's tag is never stuck there. To anyone else a tag that
+    // isn't theirs answers like one that doesn't exist, as in `attach_tag`.
+    // Only a 403 means "not an owner": any other error is kept.
+    let owns_node = match require_owner(state.permissions.as_ref(), &claims, NodeId(id)).await {
+        Ok(()) => true,
+        Err(ApiError::Forbidden(_)) => false,
+        Err(e) => return Err(e),
+    };
+    if !owns_node {
+        match state.tags.get(TagId(tag_id)).await {
+            Ok(tag) if common::tag::removable_by(&tag.owner_id, &claims.sub, owns_node) => {}
+            Ok(_) | Err(common::EmberTroveError::NotFound(_)) => {
+                return Err(ApiError::NotFound(format!("tag {tag_id} not found")));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
     state.tags.detach(NodeId(id), TagId(tag_id)).await?;
     log_activity(
         &state,

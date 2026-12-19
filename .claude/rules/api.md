@@ -2543,6 +2543,15 @@ cargo check && cargo clippy -- -D warnings
   the tags stays `nodes:read`'s. Activity's `tag_added` / `tag_removed`
   carry `"via_token": true` (`tag_change`), never the token's name.
   `a_tags_write_token_creates_and_attaches_its_owners_tags_and_nothing_more`.
+  - **SECURITY: taking a tag off is `common::tag::removable_by`**, for a
+    session and a token alike (review of #509): the caller's own tag, or
+    any tag when they hold Owner on the node (`require_owner`; only a 403
+    means "no"). To anyone else a tag that isn't theirs is the same 404 as
+    a missing one, and nothing is logged. It used to check the node alone:
+    an editor of a shared node took off its owner's tags.
+    `a_tag_comes_off_only_for_its_owner_or_the_nodes_owner`; the stub
+    panics on a tag taken off past the rule. The tag bar reads the same
+    function for its remove button.
 - **`Node::edge_count` on `GET /nodes/{id}`** (#507) is set in the route
   from `NodeRepo::link_count(id, subject_scope)`, the list's own count
   (`visible_link_counts`). The repo's `get` still answers 0: a `Node` from

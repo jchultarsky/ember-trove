@@ -613,8 +613,12 @@ impl TagRepo for StubTagRepo {
             other => panic!("authorization bypass: tag {other:#x} attached"),
         }
     }
-    async fn detach(&self, _: NodeId, _: TagId) -> Result<(), EmberTroveError> {
-        Ok(())
+    async fn detach(&self, node: NodeId, tag: TagId) -> Result<(), EmberTroveError> {
+        // Someone else's tag comes off only a node the caller owns (#507).
+        match (node.0.as_u128(), tag.0.as_u128()) {
+            (_, AZ_MY_TAG) | (AZ_OWNED_NODE, _) => Ok(()),
+            (node, tag) => panic!("authorization bypass: tag {tag:#x} taken off node {node:#x}"),
+        }
     }
     async fn list_for_node(&self, _: NodeId) -> Result<Vec<Tag>, EmberTroveError> {
         unimplemented!()
@@ -16326,6 +16330,35 @@ async fn a_tags_write_token_creates_and_attaches_its_owners_tags_and_nothing_mor
         assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
     }
 
+    // Taking a tag off follows the same rule (the stub panics if it is
+    // taken off): on a node the owner only edits, someone else's tag is
+    // the missing one, and Activity is told nothing.
+    let before = activity.0.lock().expect("lock").len();
+    let (foreign, foreign_body) = token_call_on(
+        state.clone(),
+        "DELETE",
+        &on(AZ_EDIT_NODE, AZ_FOREIGN_TAG),
+        TOKEN_A,
+    )
+    .await;
+    let (missing, missing_body) =
+        token_call_on(state.clone(), "DELETE", &on(AZ_EDIT_NODE, 0xDEAD), TOKEN_A).await;
+    assert_eq!(foreign, StatusCode::NOT_FOUND, "{foreign_body}");
+    assert_eq!(missing, StatusCode::NOT_FOUND, "{missing_body}");
+    assert_eq!(
+        foreign_body.replace(&id(AZ_FOREIGN_TAG).to_string(), "X"),
+        missing_body.replace(&id(0xDEAD).to_string(), "X")
+    );
+    assert_eq!(activity.0.lock().expect("lock").len(), before);
+    // Its own tag comes off there, and any tag off a node it owns.
+    for uri in [
+        on(AZ_EDIT_NODE, AZ_MY_TAG),
+        on(AZ_OWNED_NODE, AZ_FOREIGN_TAG),
+    ] {
+        let (status, body) = token_call_on(state.clone(), "DELETE", &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{uri}: {body}");
+    }
+
     // Closed to it: a tag's rename and delete, and reading the tags.
     for (method, uri) in [
         ("PUT", format!("/tags/{}", id(AZ_MY_TAG))),
@@ -16383,4 +16416,70 @@ async fn a_tag_put_on_in_the_app_is_not_marked_as_a_tokens() {
     let said = activity.0.lock().expect("lock").clone();
     assert_eq!(said.len(), 1);
     assert!(said[0].1.get("via_token").is_none(), "{}", said[0].1);
+}
+
+/// A session's DELETE of a tag from a node, with what Activity was told.
+async fn take_tag_off(node: u128, tag: u128) -> (StatusCode, String, usize) {
+    let activity = Arc::new(TagActivity::default());
+    let mut state = test_state();
+    state.activity = activity.clone();
+    let app = Router::new()
+        .nest("/nodes", crate::routes::nodes::router())
+        .layer(axum::Extension(fake_claims()))
+        .with_state(state);
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!(
+                    "/nodes/{}/tags/{}",
+                    Uuid::from_u128(node),
+                    Uuid::from_u128(tag)
+                ))
+                .header("x-forwarded-for", "127.0.0.1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let said = activity.0.lock().expect("lock").len();
+    (status, String::from_utf8_lossy(&body).into_owned(), said)
+}
+
+#[tokio::test]
+async fn a_tag_comes_off_only_for_its_owner_or_the_nodes_owner() {
+    // An editor of someone's node: their own tag comes off.
+    let (status, body, said) = take_tag_off(AZ_EDIT_NODE, AZ_MY_TAG).await;
+    assert_eq!((status, said), (StatusCode::NO_CONTENT, 1), "{body}");
+
+    // Someone else's tag does not (the stub panics if it does), and it
+    // reads exactly like a tag that doesn't exist. Nothing is logged.
+    let (foreign, foreign_body, said) = take_tag_off(AZ_EDIT_NODE, AZ_FOREIGN_TAG).await;
+    let (missing, missing_body, _) = take_tag_off(AZ_EDIT_NODE, 0xDEAD).await;
+    assert_eq!(
+        (foreign, said),
+        (StatusCode::NOT_FOUND, 0),
+        "{foreign_body}"
+    );
+    assert_eq!(missing, StatusCode::NOT_FOUND, "{missing_body}");
+    assert_eq!(
+        foreign_body.replace(&Uuid::from_u128(AZ_FOREIGN_TAG).to_string(), "X"),
+        missing_body.replace(&Uuid::from_u128(0xDEAD).to_string(), "X")
+    );
+
+    // An owner of the node takes any tag off it: a co-editor's tag must
+    // never be stuck on their node.
+    let (status, body, said) = take_tag_off(AZ_OWNED_NODE, AZ_FOREIGN_TAG).await;
+    assert_eq!((status, said), (StatusCode::NO_CONTENT, 1), "{body}");
+
+    // A viewer takes nothing off, whoever's tag it is: 403 before the
+    // tag is looked at.
+    for tag in [AZ_MY_TAG, AZ_FOREIGN_TAG] {
+        let (status, _, said) = take_tag_off(AZ_VIEW_NODE, tag).await;
+        assert_eq!((status, said), (StatusCode::FORBIDDEN, 0));
+    }
 }

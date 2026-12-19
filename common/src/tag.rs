@@ -32,3 +32,26 @@ pub struct UpdateTagRequest {
     pub name: Option<String>,
     pub color: Option<String>,
 }
+
+/// Whether a tag comes off a node for `reader`, who may edit the node
+/// (#507): the tag is their own, or they own the node. A tag is its
+/// owner's, so an editor of a shared node doesn't take off someone else's;
+/// the node's owner takes off any, so a co-editor's tag is never stuck
+/// there. `owns_node` is the caller's answer (an Owner grant, or an admin).
+#[must_use]
+pub fn removable_by(tag_owner: &str, reader: &str, owns_node: bool) -> bool {
+    owns_node || tag_owner == reader
+}
+
+#[cfg(test)]
+mod tests {
+    use super::removable_by;
+
+    #[test]
+    fn a_tag_comes_off_for_its_owner_or_the_nodes_owner() {
+        assert!(removable_by("me", "me", false));
+        assert!(removable_by("them", "me", true));
+        assert!(removable_by("me", "me", true));
+        assert!(!removable_by("them", "me", false));
+    }
+}
