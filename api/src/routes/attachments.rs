@@ -71,9 +71,15 @@ async fn download(
 }
 
 /// Delete the attachment record; its S3 object follows through the queue.
+///
+/// Open to a token with `files:delete` (#517), under the same checks as a
+/// session: an editor of the file's node, and a file the caller can't see
+/// is a missing one. It can't be undone, so Activity says who did it, and
+/// "via an API token" when one did.
 async fn delete_attachment(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let attachment = state
@@ -89,5 +95,17 @@ async fn delete_attachment(
     // drain deletes it from storage, and retries daily if that fails.
     state.attachments.delete(AttachmentId(id)).await?;
     state.drain_object_deletions();
+    let mut metadata = serde_json::json!({ "filename": attachment.filename });
+    if caller.is_some() {
+        metadata["via_token"] = serde_json::json!(true);
+    }
+    super::nodes::log_activity(
+        &state,
+        attachment.node_id,
+        &claims,
+        common::activity::ActivityAction::AttachmentDeleted,
+        metadata,
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }

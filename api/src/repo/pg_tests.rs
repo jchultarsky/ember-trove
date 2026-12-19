@@ -11579,6 +11579,71 @@ async fn a_lifecycle_change_is_logged_once_with_from_and_to(pool: PgPool) {
     assert_eq!(repo.get(n.id).await.expect("get").status, NodeStatus::Draft);
 }
 
+/// #517 (owner decision, 2026-12-19): a token's rename is logged with the
+/// old title, in the transaction that renames. A title has no version, so
+/// that line is the only way back: when it can't be written, the rename
+/// is not made. A rename in the app writes no such line.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_tokens_rename_is_logged_with_the_old_title_or_not_made(pool: PgPool) {
+    let repo = PgNodeRepo::new(pool.clone());
+    let n = repo
+        .create("alice", node_req("Old title"))
+        .await
+        .expect("create");
+    let rename = |title: &str| common::node::UpdateNodeRequest {
+        title: Some(title.to_string()),
+        ..status_upd(None, None)
+    };
+    let mut token = actor("alice");
+    token.metadata["via_token"] = serde_json::json!(true);
+    let renamed = || async {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT metadata FROM activity_log \
+             WHERE node_id = $1 AND action = 'renamed' ORDER BY created_at",
+        )
+        .bind(n.id.0)
+        .fetch_all(&pool)
+        .await
+        .expect("renamed rows")
+    };
+
+    // In the app: renamed, and no line of its own.
+    repo.update(n.id, rename("Typed in the app"), &actor("alice"))
+        .await
+        .expect("app rename");
+    assert!(renamed().await.is_empty());
+
+    // With a token: one line, with both titles and the mark.
+    repo.update(n.id, rename("By a token"), &token)
+        .await
+        .expect("token rename");
+    let rows = renamed().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["from"], "Typed in the app");
+    assert_eq!(rows[0]["to"], "By a token");
+    assert_eq!(rows[0]["via_token"], true);
+
+    // The title it already has, or a save with no title: nothing to say.
+    repo.update(n.id, rename("By a token"), &token)
+        .await
+        .expect("same title");
+    let mut body_only = status_upd(None, None);
+    body_only.body = Some("new text".to_string());
+    repo.update(n.id, body_only, &token).await.expect("body");
+    assert_eq!(renamed().await.len(), 1);
+
+    // Together or not at all.
+    sql(
+        &pool,
+        "ALTER TABLE activity_log ADD CONSTRAINT no_renamed_rows \
+         CHECK (action <> 'renamed') NOT VALID",
+    )
+    .await;
+    let refused = repo.update(n.id, rename("Lost"), &token).await;
+    assert!(refused.is_err(), "the failed log write fails the rename");
+    assert_eq!(repo.get(n.id).await.expect("get").title, "By a token");
+}
+
 /// Backup format 11 carries a note's `edited_at`, and a restore keeps
 /// what the archive says: a date, or "never". An archive from before the
 /// field says nothing, and its notes are marked by the rule migration 052

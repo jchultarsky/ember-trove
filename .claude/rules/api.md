@@ -2478,9 +2478,39 @@ cargo check && cargo clippy -- -D warnings
   /nodes/{id}/attachments`). **SECURITY: neither implies the other, and
   no other scope implies either**: a file can hold far more than a note.
   Each route keeps its own checks. A token's upload is held to
-  `MAX_UPLOAD_BYTES` (10 MB; the app's is 50) while it is read
-  (`read_upload`), so a refused file is never held whole. Activity says
-  `"via_token": true`. Delete stays closed to every token.
+  `MAX_UPLOAD_BYTES` while it is read (`read_upload`), so a refused file
+  is never held whole. Since #517 that is the app's own 50 MB (owner
+  decision 2026-12-19; it was 10): a leaked `files:write` token fills the
+  store five times faster, accepted because nothing implies the scope.
+  The route's body limit is the same number and answers first; keep the
+  check all the same. Activity says `"via_token": true`.
+- **`files:delete`** (#517, owner decision 2026-12-19; no migration):
+  `DELETE /attachments/{id}` and nothing else. **SECURITY: implied by no
+  scope and implying none**: it is the one token write that can't be
+  undone (the row goes, the trigger queues the stored file). The route's
+  checks are the session's (`require_editor` on the file's node; a file
+  the caller can't see is the missing one). Every delete, a session's
+  too, logs `attachment_deleted` with the file name, and `"via_token":
+  true` for a token. Never fold it into `files:write`.
+  `a_files_delete_token_deletes_only_where_its_owner_may_and_activity_says_so`.
+- **`nodes:rename`** (#517, owner decision 2026-12-19; no migration)
+  opens no route: with `nodes:write`, a token's `PUT /nodes/{id}` may
+  carry `title` (`common::api_token::rename_refusal`, a 403 from the
+  scopes and the request alone, before `body_save_refusal` and any
+  lookup). `expected_updated_at` stays required. No `PATCH /nodes/{id}`:
+  one write route per thing.
+  - **A title has no version, so the way back is the `renamed` line**
+    (`from`, `to`, `"via_token": true`), written by `PgNodeRepo::save` in
+    the transaction that renames, for an actor whose metadata says
+    `via_token` (the route passes `state_actor`). A rename that can't
+    write its line is not made
+    (`a_tokens_rename_is_logged_with_the_old_title_or_not_made`). Never
+    move that line to `log_activity`, which runs after the commit and
+    drops its error.
+  - A rename in the app writes no `renamed` line (the editor sends the
+    title with every save); logging those is a separate decision.
+  - A token's save with no body is a rename alone: no version snapshot
+    and no `edited` line.
 - **`tasks:write` adds and changes tasks, nothing more** (owner
   decision 2026-12-06; no migration). Routes: `POST
   /nodes/{node_id}/tasks`, `POST /tasks`, `PATCH /tasks/{id}`, each with

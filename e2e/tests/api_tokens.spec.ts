@@ -688,8 +688,10 @@ test("events:write writes a call's debrief, marked, and says when none is needed
   await expect(note.getByTestId('note-via-token')).toBeVisible();
 });
 
-// #488: two scopes, a limit below the app's, and no delete.
-test('files:write attaches a file, files:read gets it back, and neither deletes', async ({
+// #488: two scopes, and no delete without a third (#517). A token's limit
+// is the app's since #517; the route tests hold it (the proxy here cuts a
+// request of that size before the API sees it).
+test('files:write attaches a file, files:read gets it back, and only files:delete deletes', async ({
   page,
   request,
 }) => {
@@ -705,27 +707,86 @@ test('files:write attaches a file, files:read gets it back, and neither deletes'
   const made = await request.post(url, { ...writer, ...file(Buffer.from(`hello ${stamp}`)) });
   expect(made.status()).toBe(201);
   const id = (await made.json()).id as string;
+  // What the old 10 MB limit refused is stored now.
   const big = await request.post(url, { ...writer, ...file(Buffer.alloc(10 * 1024 * 1024 + 1, 'x')) });
-  expect(big.status()).toBe(422);
-  expect(await big.text()).toContain('10 MB');
+  expect(big.status()).toBe(201);
+  const bigId = (await big.json()).id as string;
 
   const refused = await request.get(url, writer);
   expect(refused.status()).toBe(403);
   expect(await refused.text()).toContain('files:read');
   expect((await request.post(url, { ...reader, ...file(Buffer.from('x')) })).status()).toBe(403);
-  const listed = await (await request.get(url, reader)).json();
-  expect(listed.map((a: { id: string }) => a.id)).toEqual([id]);
+  const ids = async () =>
+    ((await (await request.get(url, reader)).json()) as { id: string }[]).map((a) => a.id).sort();
+  expect(await ids()).toEqual([id, bigId].sort());
   const got = await request.get(`/api/attachments/${id}/download`, reader);
   expect(await got.text()).toBe(`hello ${stamp}`);
   for (const as of [writer, reader]) {
-    expect((await request.delete(`/api/attachments/${id}`, as)).status()).toBe(403);
+    const no = await request.delete(`/api/attachments/${id}`, as);
+    expect(no.status()).toBe(403);
+    expect(await no.text()).toContain('files:delete');
   }
+  // files:delete deletes, and reads nothing.
+  const deleter = asToken(await makeToken(page, 'e2e tok unfile', { also: ['files:delete'] }));
+  expect((await request.get(url, deleter)).status()).toBe(403);
+  expect((await request.delete(`/api/attachments/${bigId}`, deleter)).status()).toBe(204);
+  expect((await request.delete(`/api/attachments/${bigId}`, deleter)).status()).toBe(404);
+  expect(await ids()).toEqual([id]);
 
   const audit = await (
     await request.get(`/api/nodes/${project.id}/activity?scope=audit`)
   ).json();
   const upload = audit.find((e: { action: string }) => e.action === 'attachment_uploaded');
   expect(upload?.metadata?.via_token).toBe(true);
+  const gone = audit.find((e: { action: string }) => e.action === 'attachment_deleted');
+  expect(gone?.metadata?.via_token).toBe(true);
+  expect(gone?.metadata?.filename).toBe(`summary-${stamp}.txt`);
+});
+
+// #517: a title needs nodes:rename beside nodes:write, at a version, and
+// Activity keeps the old one.
+test('nodes:rename renames at a version and Activity keeps the old title', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const old = `${NOTE_NODES}rename ${stamp}`;
+  const project = await createProject(request, old);
+  const url = `/api/nodes/${project.id}`;
+  const writer = asToken(await makeToken(page, 'e2e tok body', { nodesWrite: true }));
+  const renamer = asToken(
+    await makeToken(page, 'e2e tok rename', { nodesWrite: true, also: ['nodes:rename'] }),
+  );
+  const at = async () => (await (await request.get(url)).json()).updated_at as string;
+
+  const refused = await request.put(url, {
+    ...writer,
+    data: { title: `${old} b`, expected_updated_at: await at() },
+  });
+  expect(refused.status()).toBe(403);
+  expect(await refused.text()).toContain('nodes:rename');
+  const unversioned = await request.put(url, { ...renamer, data: { title: `${old} b` } });
+  expect(unversioned.status()).toBe(422);
+  const stale = await request.put(url, {
+    ...renamer,
+    data: { title: `${old} b`, expected_updated_at: '2020-01-01T00:00:00Z' },
+  });
+  expect(stale.status()).toBe(412);
+
+  const renamed = await request.put(url, {
+    ...renamer,
+    data: { title: `${old} b`, expected_updated_at: await at() },
+  });
+  expect(renamed.status()).toBe(200);
+  expect((await renamed.json()).title).toBe(`${old} b`);
+
+  const audit = await (await request.get(`${url}/activity?scope=audit`)).json();
+  const line = audit.find((e: { action: string }) => e.action === 'renamed');
+  expect(line?.metadata?.from).toBe(old);
+  expect(line?.metadata?.to).toBe(`${old} b`);
+  expect(line?.metadata?.via_token).toBe(true);
+  // A rename alone is no edit of the body: no version, no "edited" line.
+  expect(audit.filter((e: { action: string }) => e.action === 'edited')).toEqual([]);
 });
 
 test('people:details reads a full card and people:edit changes only what it names', async ({
