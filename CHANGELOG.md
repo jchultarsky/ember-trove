@@ -6,6 +6,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.0.2] - 2026-12-19
+
+Workflow and library housekeeping. Nothing changes in the app itself, and
+there is no migration.
+
+### Changed
+
+- Dependencies: the AWS SDK crates for S3, Cognito and SES with their
+  runtime crates, `tracing` 0.1.45 and `tar` 0.4.47.
+
 ### Security
 
 - The release workflow's jobs each get only the permissions they use. Every

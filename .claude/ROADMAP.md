@@ -5,12 +5,17 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-12-17)
 
-v4.0.1 is live. The ontology rewrite (#204, S0 to S13) and the readiness
+v4.0.2 is live. The ontology rewrite (#204, S0 to S13) and the readiness
 slices (prep, Agenda, waiting on, debrief, park with a handover, weekly
 review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
+- **v4.0.2 shipped 2026-12-19** (PRs #504 to #513; no migration):
+  workflow housekeeping. The macOS workflow, a duplicate cert workflow and
+  the cargo-dist setup are gone; CI jobs have time limits and replaced PR
+  runs are cancelled; each release job has only the permissions it uses;
+  Dependabot watches the images and Playwright; dependency updates.
 - **v4.0.1 shipped 2026-12-17** (PRs #500 to #502; no migration):
   dependency updates and a merge test that no longer depends on timing.
 - **v4.0.0 shipped 2026-12-17** (PR #499; no migration): sqlx 0.9.1. Major
