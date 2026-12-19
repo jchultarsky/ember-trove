@@ -42,6 +42,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   the same. It now holds the rule attaching has: a tag that isn't the
   caller's answers like one that doesn't exist, unless the caller owns the
   node (#507, found in the review of #509).
+- An account holds at most 1,000 tags (#507). The tag list and every tag
+  picker read all of an account's tags, and a token can create tags but
+  never delete one, so a leaked `tags:write` token could have filled the
+  list without end. A create at the bound is a 422; a restore still brings
+  back what its archive holds.
 
 ## [4.0.2] - 2026-12-19
 

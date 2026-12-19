@@ -2552,6 +2552,11 @@ cargo check && cargo clippy -- -D warnings
     `a_tag_comes_off_only_for_its_owner_or_the_nodes_owner`; the stub
     panics on a tag taken off past the rule. The tag bar reads the same
     function for its remove button.
+  - **An account holds at most `common::tag::MAX_TAGS`** (1,000),
+    checked in the insert (`TOO_MANY_TAGS`, 422), for a session and a
+    token alike: the tag list is answered whole, and no token deletes a
+    tag. A bound, not a quota (the companies' rule); a restore brings back
+    what its archive holds. `an_account_holds_only_so_many_tags`.
 - **`Node::edge_count` on `GET /nodes/{id}`** (#507) is set in the route
   from `NodeRepo::link_count(id, subject_scope)`, the list's own count
   (`visible_link_counts`). The repo's `get` still answers 0: a `Node` from

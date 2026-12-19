@@ -14,6 +14,14 @@ pub struct Tag {
     pub created_at: Timestamp,
 }
 
+/// How many tags one account may hold (#507). The tag list and every tag
+/// picker read all of an account's tags, and a token with `tags:write` can
+/// create tags but never delete one, so the number must have a bound.
+pub const MAX_TAGS: i64 = 1000;
+
+/// What a create is told at the bound.
+pub const TOO_MANY_TAGS: &str = "this account has as many tags as it can hold";
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, Validate)]
 pub struct CreateTagRequest {
     #[garde(length(min = 1, max = 100))]
