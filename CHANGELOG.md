@@ -6,6 +6,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-19
+
+API tokens can tag, taking a tag off a node follows whose tag it is, and an
+account's tags have a bound. No migration.
+
 ### Added
 
 - **API tokens can tag** (#507). A new scope, `tags:write`, opens
@@ -47,6 +52,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   never delete one, so a leaked `tags:write` token could have filled the
   list without end. A create at the bound is a 422; a restore still brings
   back what its archive holds.
+
+### Tooling
+
+- The local and e2e stacks run SeaweedFS 4.58 and Keycloak 26.8, and the
+  e2e suite Playwright 1.66.0 in its matching image (#514 to #516).
 
 ## [4.0.2] - 2026-12-19
 
