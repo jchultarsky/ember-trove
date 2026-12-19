@@ -33,12 +33,11 @@ jobs:
 
   check:
     name: check (${{ matrix.target }})
-    # Linux only. The macOS build is its own daily workflow (macos.yml,
-    # 2026-12-04): GitHub's arm64 macOS runners cancelled a queued job
-    # unstarted whenever two pushes overlapped (a release pushes develop and
-    # main together), and a cancelled job turns the run red even with
-    # continue-on-error. Prod is Linux; local development is on macOS and
-    # runs the same gates in the pre-commit and pre-push hooks.
+    # Linux only. There is no macOS build in Actions (removed 2026-12-19):
+    # prod is Linux, and local development is on macOS, where the pre-commit
+    # and pre-push hooks run the same gates. GitHub's arm64 macOS runners
+    # were too scarce to rely on: a job nobody took was cancelled unstarted
+    # and turned its run red.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -317,7 +316,6 @@ jobs:
   docker-build:
     name: docker build validation
     runs-on: ubuntu-latest
-    # Only run on ubuntu — Docker build is slow; skip on macos runner.
     # Builds both images to catch Dockerfile errors before a release deploy.
 
     steps:

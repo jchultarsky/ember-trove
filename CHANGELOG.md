@@ -8,6 +8,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Tooling
 
+- The daily macOS workflow is gone (`macos.yml`). Production is Linux,
+  Linux CI runs every step it ran, and the pre-commit and pre-push hooks
+  run the same gates on the Mac the code is written on. GitHub had no arm64
+  Mac runner for it on 2026-12-07, -17 and -18, and each of those runs was
+  red though nothing had run. To build on a clean Mac, run
+  `./scripts/verify.sh` in a fresh clone.
 - `target-wt/`, a build directory, is no longer in Git. Its 1,741 files of
   compiler output (about 805 MiB) were committed by mistake on 2026-12-06,
   and `.gitignore` now keeps it out. They stay in the history: a clone is
