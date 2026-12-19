@@ -8,6 +8,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Tooling
 
+- Workflow cleanups. `cert-monitor.yml` is gone: it and `cert-check.yml`
+  both read the live certificate every day, and `cert-check.yml` (the
+  documented one, which also verifies the chain) stays, now with a
+  five-minute limit. CI's `check` job no longer has a matrix of one. The
+  unused cargo-dist setup (`dist-workspace.toml`, the `dist` build profile)
+  is removed: no workflow has used it since releases became Docker images.
 - The daily macOS workflow is gone (`macos.yml`). Production is Linux,
   Linux CI runs every step it ran, and the pre-commit and pre-push hooks
   run the same gates on the Mac the code is written on. GitHub had no arm64
