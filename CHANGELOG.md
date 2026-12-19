@@ -8,6 +8,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Tooling
 
+- The macOS workflow is tried again when no runner took its job
+  (`macos-retry.yml`, `scripts/macos-retry.sh`): up to three attempts in
+  all, five minutes apart. GitHub's arm64 Mac runners were unavailable on
+  2026-12-07, -17 and -18, and each time the run was red though nothing had
+  run. A job that started and failed is not tried again. It takes effect
+  once it is on `main`.
 - `target-wt/`, a build directory, is no longer in Git. Its 1,741 files of
   compiler output (about 805 MiB) were committed by mistake on 2026-12-06,
   and `.gitignore` now keeps it out. They stay in the history: a clone is

@@ -570,3 +570,16 @@ Append new entries as you learn them. Format: **Symptom → Cause → Fix → da
   not the clock. A test may say "no longer than"; "at least this long" is a
   race with the machine. To reproduce one, put a sleep where the runner was
   slow.
+
+## The macOS run is red and no step ran (2026-12-19)
+
+- **Symptom:** the scheduled macOS run fails after about 15 minutes. Its
+  job is `cancelled`, with no runner and no steps, and the note "The job
+  was not acquired by Runner of type hosted even after multiple attempts".
+- **Cause:** GitHub had no arm64 Mac runner free. Nothing of ours ran, so
+  the run says nothing about the build (2026-12-07, -17, -18).
+- **Fix:** `macos-retry.yml` tries such a run again, up to three attempts.
+  If all three find no runner, re-run it by hand later (`gh run rerun <id>`).
+  A run a person cancels ends as `cancelled` and its job-less twin as
+  `failure`: that is how the retry tells them apart. Read a job's
+  `runner_name` and step count before reading a red macOS run as a bug.

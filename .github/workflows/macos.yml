@@ -5,8 +5,9 @@
 # develop and main together): GitHub's arm64 macOS runners are scarce, a
 # queued job waited about 15 minutes and was cancelled, and a cancelled job
 # turns its run red even with continue-on-error. Here a capacity hiccup is a
-# red run of this workflow only, never of CI or a release, and the next day
-# tries again. Prod is Linux; local development is on macOS and runs the
+# red run of this workflow only, never of CI or a release. A job no runner
+# took is tried again, up to three attempts in all, by macos-retry.yml
+# (2026-12-19). Prod is Linux; local development is on macOS and runs the
 # same gates in the pre-commit and pre-push hooks.
 #
 # Scheduled workflows run from the default branch (main), so this checks
@@ -89,3 +90,7 @@ jobs:
       # Release tooling: which semver a release gets (`/release`).
       - name: next-version unit tests
         run: bash scripts/next-version.test.sh
+
+      # Which failed run of this workflow is tried again (macos-retry.yml).
+      - name: macos-retry unit tests
+        run: bash scripts/macos-retry.test.sh

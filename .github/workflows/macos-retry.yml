@@ -1,0 +1,49 @@
+# Tries the macOS workflow again when no runner took its job.
+#
+# GitHub's arm64 macOS runners are scarce: a job nobody takes waits about 15
+# minutes and is cancelled, and the run is red though nothing of ours ran
+# (2026-12-07, -17 and -18). A run can't re-run itself, so this workflow
+# does it once that run has ended. Only a job that never had a runner is
+# tried again, at most MAX_ATTEMPTS times in all; a job that started and
+# failed is a real failure and stays red. The rule and its tests are
+# scripts/macos-retry.sh.
+#
+# A `workflow_run` workflow runs from the default branch (main), with the
+# code of main: it never checks out or runs the code of the run it looks at.
+name: macOS retry
+
+on:
+  workflow_run:
+    workflows: [macOS]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write # to re-run the failed job, nothing else
+
+concurrency:
+  group: macos-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: retry when no runner took the job
+    # A run someone cancelled ends as `cancelled`; one whose job was never
+    # taken ends as `failure`. Only the second is looked at.
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Try again if no runner took the job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          MAX_ATTEMPTS: "3"
+          WAIT_SECONDS: "300"
+        run: bash scripts/macos-retry.sh
