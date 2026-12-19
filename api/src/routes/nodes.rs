@@ -630,7 +630,14 @@ async fn get_node(
     Path(id): Path<Uuid>,
 ) -> Result<Json<ViewedNode>, ApiError> {
     require_viewer(state.permissions.as_ref(), &claims, NodeId(id)).await?;
-    let node = state.nodes.get(NodeId(id)).await?;
+    let mut node = state.nodes.get(NodeId(id)).await?;
+    // Its link count, as the node list gives it (#507): it read 0 here
+    // whatever links the node had. SECURITY: counted as the reader, so a
+    // link to a node they can't see is not counted.
+    node.edge_count = state
+        .nodes
+        .link_count(node.id, subject_scope(&claims))
+        .await?;
     // How many of its own dependencies are not met (S7b), for the page's
     // "Blocked" chip. SECURITY: counted as the reader, so a dependency
     // on a node they can't see is not counted (§14).
@@ -1201,9 +1208,20 @@ async fn list_tags_for_node(
     Ok(Json(tags))
 }
 
+/// What Activity keeps of a tag put on or taken off: the tag's id, and
+/// that a token did it when one did (#507), never the token's name.
+fn tag_change(tag_id: Uuid, via_token: bool) -> serde_json::Value {
+    let mut metadata = json!({ "tag_id": tag_id });
+    if via_token {
+        metadata["via_token"] = json!(true);
+    }
+    metadata
+}
+
 async fn attach_tag(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path((id, tag_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     require_editor(state.permissions.as_ref(), &claims, NodeId(id)).await?;
@@ -1225,7 +1243,7 @@ async fn attach_tag(
         NodeId(id),
         &claims,
         ActivityAction::TagAdded,
-        json!({ "tag_id": tag_id }),
+        tag_change(tag_id, caller.is_some()),
     )
     .await;
     Ok(StatusCode::NO_CONTENT)
@@ -1234,6 +1252,7 @@ async fn attach_tag(
 async fn detach_tag(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path((id, tag_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     require_editor(state.permissions.as_ref(), &claims, NodeId(id)).await?;
@@ -1243,7 +1262,7 @@ async fn detach_tag(
         NodeId(id),
         &claims,
         ActivityAction::TagRemoved,
-        json!({ "tag_id": tag_id }),
+        tag_change(tag_id, caller.is_some()),
     )
     .await;
     Ok(StatusCode::NO_CONTENT)

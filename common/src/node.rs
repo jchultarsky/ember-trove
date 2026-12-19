@@ -128,8 +128,8 @@ pub fn live_words() -> (Vec<&'static str>, Vec<&'static str>) {
 /// A wrapper, not a field of [`Node`], as `ListedTask` is for a task:
 /// the count is worked out per reader and never stored, and a `Node` is
 /// also what a write answers with and what a backup reads, where there
-/// is no reader. (`Node::edge_count` is the cautionary case: it is only
-/// filled in lists.) Only `GET /nodes/{id}` answers with it.
+/// is no reader. (`Node::edge_count` is the cautionary case: only the
+/// list and this answer's route fill it.) Only `GET /nodes/{id}` answers with it.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ViewedNode {
     #[serde(flatten)]
@@ -258,6 +258,10 @@ pub struct Node {
     pub pinned: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// How many links the node has, of every type (wiki links included),
+    /// among those whose other end the reader can see. Filled by the node
+    /// list and by `GET /nodes/{id}` (#507); 0 in every other answer (a
+    /// write's, the slug route's, a backup's), where it is not counted.
     pub edge_count: u32,
 }
 

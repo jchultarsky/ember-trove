@@ -7391,6 +7391,19 @@ async fn the_node_lists_link_count_leaves_out_links_to_hidden_nodes(pool: PgPool
     assert_eq!(b["count shared"], 1);
     assert_eq!(b["count also shared"], 1);
     assert!(!b.contains_key("count private"));
+
+    // One node's own count (#507) is the list's, for each reader: these
+    // are wiki links, which `GET /nodes/{id}` gave as 0.
+    let nodes = PgNodeRepo::new(pool.clone());
+    for (subject, expected) in [(Some("owner-a"), 3), (None, 3), (Some("owner-b"), 1)] {
+        assert_eq!(
+            nodes.link_count(shared.id, subject).await.expect("count"),
+            expected,
+            "{subject:?}"
+        );
+    }
+    let lone = create_node(&pool, "owner-a", "count lone").await;
+    assert_eq!(nodes.link_count(lone.id, None).await.expect("count"), 0);
 }
 
 // ── One visibility rule for the big lists (#281, 3.2) ────────────────────────

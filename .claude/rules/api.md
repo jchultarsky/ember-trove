@@ -2535,6 +2535,19 @@ cargo check && cargo clippy -- -D warnings
   - Linked companies are not in an entry (Companies stay closed): a
     person whose line a link replaced (S10b) has `company: null`.
 
+- **`tags:write`** (#507, 2026-12-18; no migration): `POST /tags`,
+  `POST` and `DELETE /nodes/{id}/tags/{tag_id}`, each with the app's own
+  checks (`require_editor`; a tag not the caller's is the missing one).
+  **A tag's rename and delete stay closed to every token**: a delete takes
+  the tag off every node at once, with nothing to bring it back. Reading
+  the tags stays `nodes:read`'s. Activity's `tag_added` / `tag_removed`
+  carry `"via_token": true` (`tag_change`), never the token's name.
+  `a_tags_write_token_creates_and_attaches_its_owners_tags_and_nothing_more`.
+- **`Node::edge_count` on `GET /nodes/{id}`** (#507) is set in the route
+  from `NodeRepo::link_count(id, subject_scope)`, the list's own count
+  (`visible_link_counts`). The repo's `get` still answers 0: a `Node` from
+  anywhere else (a write's answer, the slug route, a backup) has no
+  reader.
 - **`favorites:write`** (#472, owner decision 2026-12-14): the four
   `/favorites` routes, owner only as for a session. **A token works with
   node favorites only** (`common::favorite::token_sees`): the list drops

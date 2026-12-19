@@ -6,6 +6,29 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **API tokens can tag** (#507). A new scope, `tags:write`, opens
+  `POST /api/tags`, and `POST` and `DELETE /api/nodes/{id}/tags/{tag_id}`:
+  create a tag, and put one of your own tags on a node you can edit or take
+  it off. Each is the app's own route with its own checks; Activity says
+  "via an API token". No token renames or deletes a tag, and reading the
+  tags stays with `nodes:read`. An existing token gets the scope by a
+  renewal, as for every scope.
+
+### Fixed
+
+- `GET /api/nodes/{id}` gave `edge_count: 0` whatever links the node had
+  (#507): only the node list filled it. It is now the list's number: every
+  link, wiki links included, whose other end the reader can see.
+
+### Security
+
+- `tags:write` is a scope of its own and no other scope implies it. A
+  token's tag is its owner's (a token has no admin role), someone else's
+  tag still reads as a missing one, and a tag's rename and delete stay
+  closed to every token (#507).
+
 ### Tooling
 
 - `target-wt/`, a build directory, is no longer in Git. Its 1,741 files of
