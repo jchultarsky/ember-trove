@@ -43,8 +43,49 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   caller's answers like one that doesn't exist, unless the caller owns the
   node (#507, found in the review of #509).
 
+## [4.0.2] - 2026-12-19
+
+Workflow and library housekeeping. Nothing changes in the app itself, and
+there is no migration.
+
+### Changed
+
+- Dependencies: the AWS SDK crates for S3, Cognito and SES with their
+  runtime crates, `tracing` 0.1.45 and `tar` 0.4.47.
+
+### Security
+
+- The release workflow's jobs each get only the permissions they use. Every
+  job used to hold `contents: write` and `packages: write`, the deploy job
+  included, and that job passes its token to the production server for
+  `docker login`. Now the workflow grants nothing by default: the release
+  job may write contents, the build job may push packages, and the deploy
+  job may only read packages. The token is GitHub's short-lived one and
+  ends with its job.
+
 ### Tooling
 
+- CI: every job has a time limit, about three times its slowest recent
+  run (e2e goes from 30 to 45 minutes: it had taken 26). A push to a pull
+  request ends the run of the commit it replaces; pushes to `main` and
+  `develop` are still each tested to the end. The workflow states its
+  read-only permissions.
+- Dependabot also watches the images in `deploy/` (Dockerfiles and compose
+  files) and the Playwright runner in `e2e/`. A Playwright PR needs the
+  image tag in `scripts/e2e.sh` bumped with it. Postgres majors and nginx
+  minors are left to be done by hand.
+- Workflow cleanups. `cert-monitor.yml` is gone: it and `cert-check.yml`
+  both read the live certificate every day, and `cert-check.yml` (the
+  documented one, which also verifies the chain) stays, now with a
+  five-minute limit. CI's `check` job no longer has a matrix of one. The
+  unused cargo-dist setup (`dist-workspace.toml`, the `dist` build profile)
+  is removed: no workflow has used it since releases became Docker images.
+- The daily macOS workflow is gone (`macos.yml`). Production is Linux,
+  Linux CI runs every step it ran, and the pre-commit and pre-push hooks
+  run the same gates on the Mac the code is written on. GitHub had no arm64
+  Mac runner for it on 2026-12-07, -17 and -18, and each of those runs was
+  red though nothing had run. To build on a clean Mac, run
+  `./scripts/verify.sh` in a fresh clone.
 - `target-wt/`, a build directory, is no longer in Git. Its 1,741 files of
   compiler output (about 805 MiB) were committed by mistake on 2026-12-06,
   and `.gitignore` now keeps it out. They stay in the history: a clone is

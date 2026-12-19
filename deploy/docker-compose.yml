@@ -31,7 +31,7 @@ services:
   # 2026). SeaweedFS: single container, S3 gateway on :9000; the admin identity
   # comes from AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY. Prod uses AWS S3.
   s3:
-    image: chrislusf/seaweedfs:4.48
+    image: chrislusf/seaweedfs:4.58
     command: server -dir=/data -ip.bind=0.0.0.0 -s3 -s3.port=9000
     environment:
       AWS_ACCESS_KEY_ID: ember_trove
@@ -50,7 +50,7 @@ services:
   # The bucket stays PRIVATE: the API serves downloads via presigned URLs, so
   # anonymous read access is never needed. Idempotent across restarts.
   s3-init:
-    image: chrislusf/seaweedfs:4.48
+    image: chrislusf/seaweedfs:4.58
     depends_on:
       s3:
         condition: service_healthy

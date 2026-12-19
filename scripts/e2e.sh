@@ -22,7 +22,7 @@ cd "$REPO"
 export PATH="$PATH:/Applications/Docker.app/Contents/Resources/bin"
 
 # Must match the @playwright/test version in e2e/package.json.
-PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v1.57.0-noble"
+PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v1.66.0-noble"
 
 # The base compose requires COOKIE_KEY at interpolation time (before the
 # override merges). Throwaway, deterministic, NOT a secret — the bypass

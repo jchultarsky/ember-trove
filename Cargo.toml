@@ -81,10 +81,6 @@ uuid   = { version = "1", features = ["v4", "serde"] }
 # `Date` its `YYYY-MM-DD`.
 time = { version = "0.3", features = ["serde", "serde-human-readable", "formatting", "parsing", "macros"] }
 
-[profile.dist]
-inherits = "release"
-lto      = "thin"
-
 # The UI's WASM, built for size: every release, a browser downloads it
 # whole, so its size is what a phone waits for (2026-11-02: 35.6 MB raw,
 # 25 MB of it the name section). Only `trunk build --cargo-profile

@@ -5,12 +5,29 @@ on:
     branches: [main, develop]
   pull_request:
 
+# Nothing here writes to the repository. The repository's default is read
+# only as well; this says so where the jobs are.
+permissions:
+  contents: read
+
+# A push to a pull request ends the run of the commit it replaces: that
+# run's result no longer decides anything. A push to main or develop is its
+# own group (its commit), so every commit there is tested to the end: a
+# release pushes both, and two merges can land a minute apart.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   # Opt into Node.js 24 now; GitHub will force it on all runners from June 2026.
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+# Every job has a limit, about three times its slowest recent run
+# (2026-12-19): a slow runner still passes, and a hung job ends in minutes,
+# not at GitHub's six hours.
+#
 # Third-party Actions are pinned to a commit SHA (supply-chain hardening) with a
 # trailing `# vX` comment for readability. Dependabot (.github/dependabot.yml)
 # proposes weekly bumps to these pins. dtolnay/rust-toolchain is pinned to its
@@ -20,6 +37,7 @@ jobs:
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -32,28 +50,21 @@ jobs:
         run: cargo fmt --all --check
 
   check:
-    name: check (${{ matrix.target }})
-    # Linux only. The macOS build is its own daily workflow (macos.yml,
-    # 2026-12-04): GitHub's arm64 macOS runners cancelled a queued job
-    # unstarted whenever two pushes overlapped (a release pushes develop and
-    # main together), and a cancelled job turns the run red even with
-    # continue-on-error. Prod is Linux; local development is on macOS and
-    # runs the same gates in the pre-commit and pre-push hooks.
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
+    # The name is one of the branch rules' required checks: keep it as it is.
+    name: check (x86_64-unknown-linux-gnu)
+    # Linux only. There is no macOS build in Actions (removed 2026-12-19):
+    # prod is Linux, and local development is on macOS, where the pre-commit
+    # and pre-push hooks run the same gates. GitHub's arm64 macOS runners
+    # were too scarce to rely on: a job nobody took was cancelled unstarted
+    # and turned its run red.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust (pinned via rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-        with:
-          targets: ${{ matrix.target }}
 
       - name: Cache cargo registry
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -98,6 +109,7 @@ jobs:
   check-wasm:
     name: check (wasm32-unknown-unknown)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,6 +138,7 @@ jobs:
   coverage:
     name: coverage (api + common)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # Now a hard gate: fails if api+common line coverage drops below the floor
     # below. The floor (41%) sits ~2 points under the measured baseline
     # (43.33% lines on 2026-10-25, v2.34.0 + #129/#130/#135; previously 24%
@@ -155,7 +168,7 @@ jobs:
           restore-keys: ubuntu-cargo-cov-
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
         with:
           tool: cargo-llvm-cov
 
@@ -165,6 +178,7 @@ jobs:
   audit:
     name: cargo audit (security)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,7 +196,7 @@ jobs:
           restore-keys: ubuntu-cargo-audit-
 
       - name: Install cargo-audit
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
         with:
           tool: cargo-audit
 
@@ -195,6 +209,7 @@ jobs:
   deny:
     name: cargo deny (licenses + bans + sources)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -212,7 +227,7 @@ jobs:
           restore-keys: ubuntu-cargo-deny-
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
         with:
           tool: cargo-deny
 
@@ -225,6 +240,7 @@ jobs:
   migrations:
     name: validate migrations
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -269,6 +285,7 @@ jobs:
   repo-tests:
     name: repo tests (postgres)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     # Repo-layer tests against real SQL (api/src/repo/pg_tests.rs). Gated
     # behind the `pg-tests` feature so the plain `cargo test` job stays
     # database-free; #[sqlx::test] creates one migrated DB per test.
@@ -317,7 +334,7 @@ jobs:
   docker-build:
     name: docker build validation
     runs-on: ubuntu-latest
-    # Only run on ubuntu — Docker build is slow; skip on macos runner.
+    timeout-minutes: 45
     # Builds both images to catch Dockerfile errors before a release deploy.
 
     steps:
@@ -354,7 +371,9 @@ jobs:
   e2e:
     name: e2e smoke (playwright)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 45, not 30: recent runs took up to 26 minutes, so one slow runner
+    # would have ended a passing suite.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run e2e suite
