@@ -13,7 +13,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   editor of the file's node). It is a scope of its own that no other
   implies, because the delete can't be undone: there is no trash for
   files. Activity says who deleted which file, and "via an API token"
-  when a token did; a delete in the app is now in Activity too.
+  when a token did; a delete in the app is now in Activity too. The line
+  is written with the delete or the delete is not made.
 - **API tokens can rename a node** (#517). With `nodes:write` and the new
   scope `nodes:rename`, `PUT /api/nodes/{id}` may carry a `title`, alone
   or with the body, still at the version that was read. A title has no

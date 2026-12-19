@@ -6065,7 +6065,7 @@ async fn the_attachment_trigger_queues_and_a_restored_key_is_kept(pool: PgPool) 
     repo.create(node.id, "b", "text/plain", 1, "k/b")
         .await
         .unwrap();
-    repo.delete(kept.id).await.unwrap();
+    repo.delete(kept.id, &actor("alice")).await.unwrap();
     let queue = PgObjectDeletionRepo::new(pool.clone());
     assert_eq!(queue.due(10).await.unwrap(), ["k/a"]);
 
@@ -11642,6 +11642,68 @@ async fn a_tokens_rename_is_logged_with_the_old_title_or_not_made(pool: PgPool) 
     let refused = repo.update(n.id, rename("Lost"), &token).await;
     assert!(refused.is_err(), "the failed log write fails the rename");
     assert_eq!(repo.get(n.id).await.expect("get").title, "By a token");
+}
+
+/// #517: a file's delete and its `attachment_deleted` line are one
+/// transaction. The delete can't be undone, so when the line can't be
+/// written the file stays; a token's delete says so in the line.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_files_delete_is_logged_with_its_name_or_not_made(pool: PgPool) {
+    use super::attachment::{AttachmentRepo, PgAttachmentRepo};
+    let nodes = PgNodeRepo::new(pool.clone());
+    let n = nodes.create("alice", node_req("Files")).await.expect("n");
+    let files = PgAttachmentRepo::new(pool.clone());
+    let key = |name: &str| format!("{}/k/{name}", n.id.0);
+    let add = |name: &'static str| {
+        let files = &files;
+        let key = key(name);
+        async move {
+            files
+                .create(n.id, name, "text/plain", 1, &key)
+                .await
+                .expect("file")
+        }
+    };
+    let lines = || async {
+        sqlx::query_as::<_, (String, serde_json::Value)>(
+            "SELECT subject_id, metadata FROM activity_log \
+             WHERE node_id = $1 AND action = 'attachment_deleted' ORDER BY created_at",
+        )
+        .bind(n.id.0)
+        .fetch_all(&pool)
+        .await
+        .expect("lines")
+    };
+
+    let (a, b, c) = (add("a.txt").await, add("b.txt").await, add("c.txt").await);
+    files.delete(a.id, &actor("alice")).await.expect("delete");
+    let mut token = actor("alice");
+    token.metadata["via_token"] = serde_json::json!(true);
+    files.delete(b.id, &token).await.expect("token delete");
+    let rows = lines().await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, "alice");
+    assert_eq!(rows[0].1["filename"], "a.txt");
+    assert!(rows[0].1.get("via_token").is_none());
+    assert_eq!(rows[1].1["filename"], "b.txt");
+    assert_eq!(rows[1].1["via_token"], true);
+    // A missing file writes nothing.
+    assert!(files.delete(a.id, &token).await.is_err());
+    assert_eq!(lines().await.len(), 2);
+
+    // Together or not at all.
+    sql(
+        &pool,
+        "ALTER TABLE activity_log ADD CONSTRAINT no_deleted_rows \
+         CHECK (action <> 'attachment_deleted') NOT VALID",
+    )
+    .await;
+    assert!(files.delete(c.id, &token).await.is_err());
+    assert_eq!(
+        files.get(c.id).await.expect("still there").filename,
+        "c.txt"
+    );
+    assert_eq!(lines().await.len(), 2);
 }
 
 /// Backup format 11 carries a note's `edited_at`, and a restore keeps

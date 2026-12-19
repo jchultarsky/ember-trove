@@ -2491,7 +2491,12 @@ cargo check && cargo clippy -- -D warnings
   checks are the session's (`require_editor` on the file's node; a file
   the caller can't see is the missing one). Every delete, a session's
   too, logs `attachment_deleted` with the file name, and `"via_token":
-  true` for a token. Never fold it into `files:write`.
+  true` for a token. **The line is written by `AttachmentRepo::delete`,
+  in the transaction that deletes** (the route passes `state_actor`): a
+  delete that can't write its line is not made
+  (`a_files_delete_is_logged_with_its_name_or_not_made`). Never move it
+  to `log_activity`, which runs after the commit and drops its error.
+  Never fold the scope into `files:write`.
   `a_files_delete_token_deletes_only_where_its_owner_may_and_activity_says_so`.
 - **`nodes:rename`** (#517, owner decision 2026-12-19; no migration)
   opens no route: with `nodes:write`, a token's `PUT /nodes/{id}` may

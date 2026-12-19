@@ -93,19 +93,15 @@ async fn delete_attachment(
     or_missing(check, may_see, ATTACHMENT)?;
     // The row's delete queues its file (the attachment trigger, #239); the
     // drain deletes it from storage, and retries daily if that fails.
-    state.attachments.delete(AttachmentId(id)).await?;
+    // The Activity line is written with the delete, in its transaction
+    // (#517): a delete can't be undone, so it never commits unrecorded.
+    state
+        .attachments
+        .delete(
+            AttachmentId(id),
+            &super::nodes::state_actor(&claims, caller.is_some()),
+        )
+        .await?;
     state.drain_object_deletions();
-    let mut metadata = serde_json::json!({ "filename": attachment.filename });
-    if caller.is_some() {
-        metadata["via_token"] = serde_json::json!(true);
-    }
-    super::nodes::log_activity(
-        &state,
-        attachment.node_id,
-        &claims,
-        common::activity::ActivityAction::AttachmentDeleted,
-        metadata,
-    )
-    .await;
     Ok(StatusCode::NO_CONTENT)
 }

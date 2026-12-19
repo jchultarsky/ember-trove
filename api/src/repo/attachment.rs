@@ -1,4 +1,6 @@
+use super::activity::{ActivityActor, record_in};
 use async_trait::async_trait;
+use common::activity::ActivityAction;
 use common::when::Timestamp;
 use common::{
     EmberTroveError,
@@ -28,7 +30,16 @@ pub trait AttachmentRepo: Send + Sync {
     async fn get(&self, id: AttachmentId) -> Result<Attachment, EmberTroveError>;
 
     /// Delete the DB record and return the s3_key so the caller can remove the object.
-    async fn delete(&self, id: AttachmentId) -> Result<String, EmberTroveError>;
+    ///
+    /// The delete can't be undone, so its `attachment_deleted` line (the
+    /// file's name, and what `actor` says of who did it) is written in the
+    /// same transaction (#517): a delete that can't write its line is not
+    /// made.
+    async fn delete(
+        &self,
+        id: AttachmentId,
+        actor: &ActivityActor,
+    ) -> Result<String, EmberTroveError>;
 }
 
 #[derive(FromRow)]
@@ -149,14 +160,30 @@ impl AttachmentRepo for PgAttachmentRepo {
         Ok(row.into())
     }
 
-    async fn delete(&self, id: AttachmentId) -> Result<String, EmberTroveError> {
-        let s3_key: String =
-            sqlx::query_scalar("DELETE FROM attachments WHERE id = $1 RETURNING s3_key")
-                .bind(id.0)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| EmberTroveError::Internal(format!("attachment delete: {e}")))?
-                .ok_or_else(|| EmberTroveError::NotFound(format!("attachment {}", id.0)))?;
+    async fn delete(
+        &self,
+        id: AttachmentId,
+        actor: &ActivityActor,
+    ) -> Result<String, EmberTroveError> {
+        let db_err = |e: sqlx::Error| EmberTroveError::Internal(format!("attachment delete: {e}"));
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        let (s3_key, node_id, filename): (String, Uuid, String) = sqlx::query_as(
+            "DELETE FROM attachments WHERE id = $1 RETURNING s3_key, node_id, filename",
+        )
+        .bind(id.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_err)?
+        .ok_or_else(|| EmberTroveError::NotFound(format!("attachment {}", id.0)))?;
+        record_in(
+            &mut tx,
+            NodeId(node_id),
+            &actor.subject_id,
+            ActivityAction::AttachmentDeleted,
+            actor.metadata_with(serde_json::json!({ "filename": filename })),
+        )
+        .await?;
+        tx.commit().await.map_err(db_err)?;
         Ok(s3_key)
     }
 }

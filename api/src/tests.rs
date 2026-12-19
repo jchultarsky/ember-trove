@@ -1314,7 +1314,11 @@ impl AttachmentRepo for StubAttachmentRepo {
             created_at: Timestamp::now(),
         })
     }
-    async fn delete(&self, _: AttachmentId) -> Result<String, EmberTroveError> {
+    async fn delete(
+        &self,
+        _: AttachmentId,
+        _: &crate::repo::activity::ActivityActor,
+    ) -> Result<String, EmberTroveError> {
         unimplemented!()
     }
 }
@@ -16318,7 +16322,7 @@ const AZ_EDIT_ATTACHMENT: u128 = 0xa2_0403;
 /// The usual two files, and one on a node the caller may edit. Keeps what
 /// was deleted; panics on a delete that got past the rights check.
 #[derive(Default)]
-struct DeletableAttachments(std::sync::Mutex<Vec<AttachmentId>>);
+struct DeletableAttachments(std::sync::Mutex<Vec<(AttachmentId, serde_json::Value)>>);
 
 #[async_trait]
 impl AttachmentRepo for DeletableAttachments {
@@ -16352,13 +16356,20 @@ impl AttachmentRepo for DeletableAttachments {
             created_at: Timestamp::now(),
         })
     }
-    async fn delete(&self, id: AttachmentId) -> Result<String, EmberTroveError> {
+    async fn delete(
+        &self,
+        id: AttachmentId,
+        actor: &crate::repo::activity::ActivityActor,
+    ) -> Result<String, EmberTroveError> {
         assert_eq!(
             id.0.as_u128(),
             AZ_EDIT_ATTACHMENT,
             "authorization bypass: a file was deleted past the rights check"
         );
-        self.0.lock().expect("lock").push(id);
+        self.0
+            .lock()
+            .expect("lock")
+            .push((id, actor.metadata.clone()));
         Ok("k".to_string())
     }
 }
@@ -16388,12 +16399,12 @@ async fn a_files_delete_token_deletes_only_where_its_owner_may_and_activity_says
 
     let (status, body) = delete(AZ_EDIT_ATTACHMENT).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    assert_eq!(files.0.lock().unwrap().len(), 1);
-    let logged = activity.0.lock().unwrap().clone();
-    assert_eq!(logged.len(), 1);
-    assert_eq!(logged[0].0, ActivityAction::AttachmentDeleted);
-    assert_eq!(logged[0].1["filename"], "old-chart.png");
-    assert_eq!(logged[0].1["via_token"], true);
+    // The repo writes the line with the delete, in one transaction (the
+    // Postgres test holds that); the route tells it a token is deleting.
+    let deleted = files.0.lock().unwrap().clone();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].1["via_token"], true);
+    assert!(activity.0.lock().unwrap().is_empty());
 
     // The scope deletes and does nothing else with files.
     for (m, uri) in [
