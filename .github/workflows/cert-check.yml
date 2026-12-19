@@ -23,6 +23,7 @@ jobs:
   cert-expiry:
     name: prod cert expiry
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Check days until trove.chultarsky.me cert expires
         run: |
