@@ -47,3 +47,50 @@ updates:
     groups:
       actions-all:
         update-types: ["minor", "patch"]
+
+  # Base images in deploy/Dockerfile.api and deploy/Dockerfile.ui (2026-12-19).
+  # Today it has little to propose: `debian:trixie-slim` and
+  # `nginx-unprivileged:alpine` carry no version, and `rust` is set through
+  # ARG RUST_VERSION, which follows rust-toolchain.toml by hand. It starts to
+  # matter if a base image is given a versioned tag or a digest.
+  - package-ecosystem: docker
+    directory: "/deploy"
+    schedule:
+      interval: weekly
+    target-branch: develop
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "build(deps)"
+
+  # Images named in deploy/docker-compose*.yml: the edge proxy (nginx), and
+  # the local stack's SeaweedFS and Keycloak (2026-12-19).
+  - package-ecosystem: docker-compose
+    directory: "/deploy"
+    schedule:
+      interval: weekly
+    target-branch: develop
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "build(deps)"
+    ignore:
+      # A new Postgres major needs a dump and restore of the data directory,
+      # and production runs this image: never as a routine bump.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      # nginx: even minors are the stable line, odd ones mainline. Stay on a
+      # stable line and move to the next one by hand.
+      - dependency-name: "nginx"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  # The Playwright test runner (e2e/package.json). Its PR is a reminder, not
+  # something to merge as it is: the Docker image tag in scripts/e2e.sh must
+  # be bumped in the same PR (see .claude/rules/e2e.md), or the e2e check
+  # fails on the mismatch (2026-12-19).
+  - package-ecosystem: npm
+    directory: "/e2e"
+    schedule:
+      interval: monthly
+    target-branch: develop
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "test(deps)"

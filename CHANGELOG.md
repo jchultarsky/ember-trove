@@ -8,6 +8,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Tooling
 
+- CI: every job has a time limit, about three times its slowest recent
+  run (e2e goes from 30 to 45 minutes: it had taken 26). A push to a pull
+  request ends the run of the commit it replaces; pushes to `main` and
+  `develop` are still each tested to the end. The workflow states its
+  read-only permissions.
+- Dependabot also watches the images in `deploy/` (Dockerfiles and compose
+  files) and the Playwright runner in `e2e/`. A Playwright PR needs the
+  image tag in `scripts/e2e.sh` bumped with it. Postgres majors and nginx
+  minors are left to be done by hand.
 - Workflow cleanups. `cert-monitor.yml` is gone: it and `cert-check.yml`
   both read the live certificate every day, and `cert-check.yml` (the
   documented one, which also verifies the chain) stays, now with a
