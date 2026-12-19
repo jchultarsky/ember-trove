@@ -240,12 +240,18 @@ test('a nodes:write token saves a body or a Brief at the version it read, marked
   const fresh = (await saved.json()).updated_at;
   for (const data of [
     { body: 'x' },
-    { title: 'renamed', body: 'x', expected_updated_at: fresh },
     { status: 'archived', body: 'x', expected_updated_at: fresh },
   ]) {
     const resp = await request.put(`/api/nodes/${project.id}`, { ...asToken(secret), data });
     expect(resp.status(), JSON.stringify(data)).toBe(422);
   }
+  // A title is another scope's (#517): refused, and the refusal names it.
+  const titled = await request.put(`/api/nodes/${project.id}`, {
+    ...asToken(secret),
+    data: { title: 'renamed', body: 'x', expected_updated_at: fresh },
+  });
+  expect(titled.status()).toBe(403);
+  expect(await titled.text()).toContain('nodes:rename');
   for (const [method, path] of [
     ['DELETE', `/api/nodes/${project.id}`],
     ['DELETE', `/api/nodes/${project.id}/brief`],
