@@ -5,11 +5,17 @@ Keep it current as part of each change (see `POLICY.md` §10).
 
 ## Current state (2026-12-19)
 
-v4.1.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
+v4.2.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
 slices (prep, Agenda, waiting on, debrief, park with a handover, weekly
-review) are built. Work now follows issues from daily use. #517 is the
-one open issue; tower-http 0.7 (#101, closed) waits on reqwest;
+review) are built. Work now follows issues from daily use. No issue is
+open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
+
+- **v4.2.0 shipped 2026-12-19** (PR #518, #517; no migration): the
+  `files:delete` token scope (its Activity line written with the delete
+  or the delete not made), `nodes:rename` beside `nodes:write` (the old
+  title kept in a `renamed` line, in the rename's transaction), and a
+  token's upload limit raised to the app's 50 MB.
 
 - **v4.1.0 shipped 2026-12-19** (PR #509, #507; no migration): the
   `tags:write` token scope (create, attach, detach; never rename or

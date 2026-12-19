@@ -6,6 +6,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-19
+
+API tokens can delete a file and rename a node, each with a scope of its
+own, and a token uploads up to the app's 50 MB. No migration.
+
 ### Added
 
 - **API tokens can delete a file** (#517). A new scope, `files:delete`,
