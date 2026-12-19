@@ -5,12 +5,29 @@ on:
     branches: [main, develop]
   pull_request:
 
+# Nothing here writes to the repository. The repository's default is read
+# only as well; this says so where the jobs are.
+permissions:
+  contents: read
+
+# A push to a pull request ends the run of the commit it replaces: that
+# run's result no longer decides anything. A push to main or develop is its
+# own group (its commit), so every commit there is tested to the end: a
+# release pushes both, and two merges can land a minute apart.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   # Opt into Node.js 24 now; GitHub will force it on all runners from June 2026.
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+# Every job has a limit, about three times its slowest recent run
+# (2026-12-19): a slow runner still passes, and a hung job ends in minutes,
+# not at GitHub's six hours.
+#
 # Third-party Actions are pinned to a commit SHA (supply-chain hardening) with a
 # trailing `# vX` comment for readability. Dependabot (.github/dependabot.yml)
 # proposes weekly bumps to these pins. dtolnay/rust-toolchain is pinned to its
@@ -20,6 +37,7 @@ jobs:
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -40,6 +58,7 @@ jobs:
     # were too scarce to rely on: a job nobody took was cancelled unstarted
     # and turned its run red.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,6 +109,7 @@ jobs:
   check-wasm:
     name: check (wasm32-unknown-unknown)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -118,6 +138,7 @@ jobs:
   coverage:
     name: coverage (api + common)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # Now a hard gate: fails if api+common line coverage drops below the floor
     # below. The floor (41%) sits ~2 points under the measured baseline
     # (43.33% lines on 2026-10-25, v2.34.0 + #129/#130/#135; previously 24%
@@ -157,6 +178,7 @@ jobs:
   audit:
     name: cargo audit (security)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -187,6 +209,7 @@ jobs:
   deny:
     name: cargo deny (licenses + bans + sources)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -217,6 +240,7 @@ jobs:
   migrations:
     name: validate migrations
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -261,6 +285,7 @@ jobs:
   repo-tests:
     name: repo tests (postgres)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     # Repo-layer tests against real SQL (api/src/repo/pg_tests.rs). Gated
     # behind the `pg-tests` feature so the plain `cargo test` job stays
     # database-free; #[sqlx::test] creates one migrated DB per test.
@@ -309,6 +334,7 @@ jobs:
   docker-build:
     name: docker build validation
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     # Builds both images to catch Dockerfile errors before a release deploy.
 
     steps:
@@ -345,7 +371,9 @@ jobs:
   e2e:
     name: e2e smoke (playwright)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 45, not 30: recent runs took up to 26 minutes, so one slow runner
+    # would have ended a passing suite.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run e2e suite
