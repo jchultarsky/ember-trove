@@ -1314,7 +1314,11 @@ impl AttachmentRepo for StubAttachmentRepo {
             created_at: Timestamp::now(),
         })
     }
-    async fn delete(&self, _: AttachmentId) -> Result<String, EmberTroveError> {
+    async fn delete(
+        &self,
+        _: AttachmentId,
+        _: &crate::repo::activity::ActivityActor,
+    ) -> Result<String, EmberTroveError> {
         unimplemented!()
     }
 }
@@ -14015,12 +14019,12 @@ async fn a_nodes_write_token_saves_a_body_only_and_only_at_a_stated_version() {
     // stub node repo is never asked to write).
     for (body, says) in [
         (
-            format!(r#"{{"title":"New","body":"x","expected_updated_at":{at}}}"#),
-            "body only",
+            format!(r#"{{"status":"archived","body":"x","expected_updated_at":{at}}}"#),
+            "body and title only",
         ),
         (
-            format!(r#"{{"status":"archived","body":"x","expected_updated_at":{at}}}"#),
-            "body only",
+            format!(r#"{{"metadata":{{}},"body":"x","expected_updated_at":{at}}}"#),
+            "body and title only",
         ),
         (r#"{"body":"x"}"#.to_string(), "expected_updated_at"),
         (
@@ -14056,6 +14060,75 @@ async fn a_nodes_write_token_saves_a_body_only_and_only_at_a_stated_version() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}");
         assert!(answer.contains("token's scopes"), "{m} {uri}: {answer}");
     }
+}
+
+/// #517: a title in a token's save needs `nodes:rename` beside
+/// `nodes:write`. Without it the refusal comes from the scopes and the
+/// request alone, the same for the caller's own node, a stranger's and a
+/// missing one. With it the save reaches the repo, still at a version (the
+/// stub answers 412 to any save that got past every check).
+#[tokio::test]
+async fn a_token_renames_a_node_only_with_nodes_rename_and_at_a_stated_version() {
+    use common::api_token::Scope;
+    let state_with = |scopes: &[Scope]| {
+        let tokens = StubTokenRepo::default();
+        tokens.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+        let mut state = test_state();
+        state.api_tokens = Arc::new(tokens);
+        state
+    };
+    let at = serde_json::to_string(&Timestamp::now()).unwrap();
+    let put = |state: AppState, node: u128, body: String| async move {
+        let uri = format!("/nodes/{}", Uuid::from_u128(node));
+        token_call_with(state, "PUT", &uri, TOKEN_A, &body).await
+    };
+    let rename = format!(r#"{{"title":"New","expected_updated_at":{at}}}"#);
+    let with_body = format!(r#"{{"title":"New","body":"x","expected_updated_at":{at}}}"#);
+
+    // Every scope but the one: no rename, and nothing learned of the node.
+    let every_other: Vec<Scope> = Scope::ALL
+        .iter()
+        .copied()
+        .filter(|s| *s != Scope::NodesRename)
+        .collect();
+    let refused = put(state_with(&every_other), AZ_EDIT_NODE, rename.clone()).await;
+    assert_eq!(refused.0, StatusCode::FORBIDDEN, "{}", refused.1);
+    assert!(refused.1.contains("nodes:rename"), "{}", refused.1);
+    for node in [AZ_FOREIGN_NODE, AZ_VIEW_NODE, AZ_MISSING] {
+        for body in [&rename, &with_body] {
+            let answer = put(state_with(&every_other), node, body.clone()).await;
+            assert_eq!(answer, refused, "{node:#x} {body}");
+        }
+    }
+    // The scope alone opens no route.
+    let alone = put(
+        state_with(&[Scope::NodesRename]),
+        AZ_EDIT_NODE,
+        rename.clone(),
+    )
+    .await;
+    assert_eq!(alone.0, StatusCode::FORBIDDEN, "{}", alone.1);
+    assert!(alone.1.contains("nodes:write"), "{}", alone.1);
+
+    // With both: still the owner's rights, and still a version.
+    let both = [Scope::NodesWrite, Scope::NodesRename];
+    for node in [AZ_FOREIGN_NODE, AZ_VIEW_NODE] {
+        let (status, body) = put(state_with(&both), node, rename.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{node:#x}: {body}");
+        assert!(!body.contains("nodes:rename"), "{body}");
+    }
+    let (status, body) = put(
+        state_with(&both),
+        AZ_EDIT_NODE,
+        r#"{"title":"New"}"#.to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.contains("expected_updated_at"), "{body}");
+    // A rename alone takes no version of the body: the stub's version
+    // list panics when asked.
+    let (status, answer) = put(state_with(&both), AZ_EDIT_NODE, rename).await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{answer}");
 }
 
 // ── A token and a Project's state (#465) ────────────────────────────────────
@@ -16113,8 +16186,8 @@ async fn an_upload_past_the_limit_says_which_limit() {
     let (status, why) = send(MAX_BYTES + 1).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(why.as_str().unwrap().ends_with(TOO_LARGE), "{why}");
-    // A token's lower limit is not the app's: this one reaches the store.
-    let (status, why) = send(common::api_token::MAX_UPLOAD_BYTES + 1).await;
+    // A file under the limit reaches the store (which refuses all here).
+    let (status, why) = send(1024).await;
     assert!(status.is_server_error(), "{status} {why}");
 
     let proxy = format!("client_max_body_size {}m;", MAX_BYTES / 1024 / 1024);
@@ -16163,17 +16236,47 @@ async fn a_token_uploads_only_with_its_scope_its_owners_rights_and_under_its_lim
         let (status, _) = token_upload(&files, node, 10).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{node:x}");
     }
+    // A token's limit is the app's since #517. The request's own limit is
+    // the same number and counts the framing, so it answers first; either
+    // way the refusal is a 422 that names the limit.
+    let megabytes = format!("{} MB", MAX_UPLOAD_BYTES / 1024 / 1024);
+    assert!(UPLOAD_TOO_LARGE.contains(&megabytes));
     let (status, body) = token_upload(&files, AZ_MY_PROJECT, MAX_UPLOAD_BYTES + 1).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert!(body.contains(UPLOAD_TOO_LARGE), "{body}");
-    let (status, body) = token_upload(&files, AZ_MY_PROJECT, MAX_UPLOAD_BYTES).await;
+    assert!(body.contains(&megabytes), "{body}");
+    // What the old limit refused goes through to the store now.
+    let (status, body) = token_upload(&files, AZ_MY_PROJECT, 10 * 1024 * 1024 + 1).await;
     assert!(status.is_server_error(), "{status} {body}");
 }
 
-/// A file is read with `files:read` alone, and only where its owner may:
-/// a hidden file is a missing one. No token deletes one.
+/// A token's `read_upload` limit holds by itself, whatever the route's
+/// body limit is: reading stops at it.
 #[tokio::test]
-async fn a_token_reads_files_only_with_files_read_and_deletes_none() {
+async fn a_tokens_upload_is_cut_off_while_it_is_read() {
+    use axum::extract::{FromRequest, Multipart};
+    let field_of = |size: usize| async move {
+        let req = upload_request(AZ_MY_PROJECT)
+            .body(upload_body(size))
+            .unwrap();
+        Multipart::from_request(req, &()).await.unwrap()
+    };
+    let mut over = field_of(101).await;
+    let field = over.next_field().await.unwrap().unwrap();
+    let refused = crate::routes::nodes::read_upload(field, Some(100)).await;
+    assert!(
+        matches!(&refused, Err(crate::error::ApiError::Validation(why)) if why == common::api_token::UPLOAD_TOO_LARGE),
+        "{refused:?}"
+    );
+    let mut fits = field_of(100).await;
+    let field = fits.next_field().await.unwrap().unwrap();
+    let read = crate::routes::nodes::read_upload(field, Some(100)).await;
+    assert_eq!(read.map(|b| b.len()).ok(), Some(100));
+}
+
+/// A file is read with `files:read` alone, and only where its owner may:
+/// a hidden file is a missing one. No other scope deletes one.
+#[tokio::test]
+async fn a_token_reads_files_only_with_files_read_and_deletes_none_without_files_delete() {
     use common::api_token::Scope;
     let app = |scopes: &[Scope]| {
         let repo = StubTokenRepo::default();
@@ -16199,11 +16302,127 @@ async fn a_token_reads_files_only_with_files_read_and_deletes_none() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         assert!(body.contains("files:read"), "{body}");
     }
-    let every = app(Scope::ALL);
-    let uri = format!("/attachments/{}", Uuid::from_u128(AZ_VIEW_ATTACHMENT));
-    let (status, body) = token_call_on(every, "DELETE", &uri, TOKEN_A).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(body.contains("no token may call it"), "{body}");
+    let every_other: Vec<Scope> = Scope::ALL
+        .iter()
+        .copied()
+        .filter(|s| *s != Scope::FilesDelete)
+        .collect();
+    for id in [AZ_VIEW_ATTACHMENT, AZ_FOREIGN_ATTACHMENT, AZ_MISSING] {
+        let uri = format!("/attachments/{}", Uuid::from_u128(id));
+        let (status, body) = token_call_on(app(&every_other), "DELETE", &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.contains("files:delete"), "{body}");
+    }
+}
+
+// ── files:delete (#517) ──────────────────────────────────────────────────────
+
+const AZ_EDIT_ATTACHMENT: u128 = 0xa2_0403;
+
+/// The usual two files, and one on a node the caller may edit. Keeps what
+/// was deleted; panics on a delete that got past the rights check.
+#[derive(Default)]
+struct DeletableAttachments(std::sync::Mutex<Vec<(AttachmentId, serde_json::Value)>>);
+
+#[async_trait]
+impl AttachmentRepo for DeletableAttachments {
+    async fn create(
+        &self,
+        _: NodeId,
+        _: &str,
+        _: &str,
+        _: i64,
+        _: &str,
+    ) -> Result<Attachment, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn list(&self, _: NodeId) -> Result<Vec<Attachment>, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn list_all(&self) -> Result<Vec<Attachment>, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn get(&self, id: AttachmentId) -> Result<Attachment, EmberTroveError> {
+        if id.0.as_u128() != AZ_EDIT_ATTACHMENT {
+            return StubAttachmentRepo.get(id).await;
+        }
+        Ok(Attachment {
+            id,
+            node_id: az_node(AZ_EDIT_NODE),
+            filename: "old-chart.png".to_string(),
+            content_type: "image/png".to_string(),
+            size_bytes: 1,
+            s3_key: "k".to_string(),
+            created_at: Timestamp::now(),
+        })
+    }
+    async fn delete(
+        &self,
+        id: AttachmentId,
+        actor: &crate::repo::activity::ActivityActor,
+    ) -> Result<String, EmberTroveError> {
+        assert_eq!(
+            id.0.as_u128(),
+            AZ_EDIT_ATTACHMENT,
+            "authorization bypass: a file was deleted past the rights check"
+        );
+        self.0
+            .lock()
+            .expect("lock")
+            .push((id, actor.metadata.clone()));
+        Ok("k".to_string())
+    }
+}
+
+/// `files:delete` deletes a file where its owner may edit the node, and
+/// nowhere else: a hidden file is a missing one, a file on a node the
+/// owner only views is refused. Activity says a token did it.
+#[tokio::test]
+async fn a_files_delete_token_deletes_only_where_its_owner_may_and_activity_says_so() {
+    use common::api_token::Scope;
+    let (mut state, activity) = tags_token_state(&[Scope::FilesDelete]);
+    let files = Arc::new(DeletableAttachments::default());
+    state.attachments = files.clone();
+    let delete = |id: u128| {
+        let state = state.clone();
+        async move {
+            let uri = format!("/attachments/{}", Uuid::from_u128(id));
+            token_call_on(state, "DELETE", &uri, TOKEN_A).await
+        }
+    };
+    let missing = delete(AZ_MISSING).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    assert_eq!(delete(AZ_FOREIGN_ATTACHMENT).await, missing);
+    assert_eq!(delete(AZ_VIEW_ATTACHMENT).await.0, StatusCode::FORBIDDEN);
+    assert!(files.0.lock().unwrap().is_empty());
+    assert!(activity.0.lock().unwrap().is_empty());
+
+    let (status, body) = delete(AZ_EDIT_ATTACHMENT).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    // The repo writes the line with the delete, in one transaction (the
+    // Postgres test holds that); the route tells it a token is deleting.
+    let deleted = files.0.lock().unwrap().clone();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].1["via_token"], true);
+    assert!(activity.0.lock().unwrap().is_empty());
+
+    // The scope deletes and does nothing else with files.
+    for (m, uri) in [
+        (
+            "GET",
+            format!(
+                "/attachments/{}/download",
+                Uuid::from_u128(AZ_EDIT_ATTACHMENT)
+            ),
+        ),
+        (
+            "GET",
+            format!("/nodes/{}/attachments", Uuid::from_u128(AZ_EDIT_NODE)),
+        ),
+    ] {
+        let (status, body) = token_call_on(state.clone(), m, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}: {body}");
+    }
 }
 
 // ── tags:write (#507) ────────────────────────────────────────────────────────

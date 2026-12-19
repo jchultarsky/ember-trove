@@ -71,9 +71,15 @@ async fn download(
 }
 
 /// Delete the attachment record; its S3 object follows through the queue.
+///
+/// Open to a token with `files:delete` (#517), under the same checks as a
+/// session: an editor of the file's node, and a file the caller can't see
+/// is a missing one. It can't be undone, so Activity says who did it, and
+/// "via an API token" when one did.
 async fn delete_attachment(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let attachment = state
@@ -87,7 +93,15 @@ async fn delete_attachment(
     or_missing(check, may_see, ATTACHMENT)?;
     // The row's delete queues its file (the attachment trigger, #239); the
     // drain deletes it from storage, and retries daily if that fails.
-    state.attachments.delete(AttachmentId(id)).await?;
+    // The Activity line is written with the delete, in its transaction
+    // (#517): a delete can't be undone, so it never commits unrecorded.
+    state
+        .attachments
+        .delete(
+            AttachmentId(id),
+            &super::nodes::state_actor(&claims, caller.is_some()),
+        )
+        .await?;
     state.drain_object_deletions();
     Ok(StatusCode::NO_CONTENT)
 }

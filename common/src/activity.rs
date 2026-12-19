@@ -104,6 +104,15 @@ pub enum ActivityAction {
     /// one. Metadata carries `from` and `to`, the wire strings of
     /// `NodeStatus`. Nothing before v3.23.0 was recorded.
     LifecycleChanged,
+    /// A token changed the node's title (#517). Metadata carries `from`
+    /// and `to` and `via_token: true`. A title has no version, so this
+    /// line is the way back: it is written in the rename's own
+    /// transaction. A rename in the app is part of an `Edited` line, as
+    /// before.
+    Renamed,
+    /// A file was deleted from the node (#517). Metadata carries
+    /// `filename`, and `via_token: true` when a token did it.
+    AttachmentDeleted,
 }
 
 /// The response header `GET /nodes/{id}/activity` sets (to `1`) when the
@@ -160,7 +169,7 @@ impl ActivityScope {
 
 impl ActivityAction {
     /// Every action this build knows, in declaration order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Created,
         Self::Edited,
         Self::TagAdded,
@@ -176,6 +185,8 @@ impl ActivityAction {
         Self::ProjectStateChanged,
         Self::CascadeClosed,
         Self::LifecycleChanged,
+        Self::Renamed,
+        Self::AttachmentDeleted,
     ];
 
     /// Whether this is part of the node's **History** (§10: what occurred
@@ -201,7 +212,9 @@ impl ActivityAction {
             | Self::PermissionRevoked
             | Self::Shared
             | Self::Exported
-            | Self::CreatedFromTemplate => false,
+            | Self::CreatedFromTemplate
+            | Self::Renamed
+            | Self::AttachmentDeleted => false,
         }
     }
 
@@ -232,6 +245,8 @@ impl ActivityAction {
             Self::ProjectStateChanged => "project_state_changed",
             Self::CascadeClosed => "cascade_closed",
             Self::LifecycleChanged => "lifecycle_changed",
+            Self::Renamed => "renamed",
+            Self::AttachmentDeleted => "attachment_deleted",
         }
     }
 
@@ -252,6 +267,8 @@ impl ActivityAction {
             "project_state_changed" => Some(Self::ProjectStateChanged),
             "cascade_closed" => Some(Self::CascadeClosed),
             "lifecycle_changed" => Some(Self::LifecycleChanged),
+            "renamed" => Some(Self::Renamed),
+            "attachment_deleted" => Some(Self::AttachmentDeleted),
             _ => None,
         }
     }
@@ -275,6 +292,9 @@ impl ActivityAction {
             Self::ProjectStateChanged => "flag",
             Self::CascadeClosed => "checklist",
             Self::LifecycleChanged => "move_item",
+            // Both glyphs are in the font subset already (edit, delete).
+            Self::Renamed => "edit",
+            Self::AttachmentDeleted => "delete",
         }
     }
 
@@ -298,6 +318,8 @@ impl ActivityAction {
             Self::ProjectStateChanged => "changed state",
             Self::CascadeClosed => "closed what was under it",
             Self::LifecycleChanged => "changed stage",
+            Self::Renamed => "renamed",
+            Self::AttachmentDeleted => "deleted attachment",
         }
     }
 }
@@ -339,7 +361,17 @@ pub fn lifecycle_change_summary(from: Option<&str>, to: Option<&str>) -> String 
     status_change_summary(from.map(name).as_deref(), to.map(name).as_deref())
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
+/// One line describing a rename, from a `renamed` entry's `from` / `to`
+/// (#517): the old title in full, since this line is the only place that
+/// keeps it. `None` when the entry holds no old title. Text, never HTML.
+#[must_use]
+pub fn rename_summary(from: Option<&str>, to: Option<&str>) -> Option<String> {
+    let from = from?;
+    Some(match to {
+        Some(to) => format!("from \u{201c}{from}\u{201d} to \u{201c}{to}\u{201d}"),
+        None => format!("from \u{201c}{from}\u{201d}"),
+    })
+}
 
 /// How a change made with a personal API token is said in History and the
 /// audit trail (#412, stage 3). Never the token's name: every viewer of a
@@ -429,6 +461,22 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_line_keeps_the_old_title_whole() {
+        assert_eq!(
+            rename_summary(Some("Old <b>name</b>"), Some("New")).as_deref(),
+            Some("from \u{201c}Old <b>name</b>\u{201d} to \u{201c}New\u{201d}")
+        );
+        assert_eq!(
+            rename_summary(Some("Old"), None).as_deref(),
+            Some("from \u{201c}Old\u{201d}")
+        );
+        assert_eq!(rename_summary(None, Some("New")), None);
+        // Both new lines are the audit trail's, not History's.
+        assert!(!ActivityAction::Renamed.is_history());
+        assert!(!ActivityAction::AttachmentDeleted.is_history());
+    }
+
+    #[test]
     fn round_trip_all_actions() {
         for action in &ActivityAction::ALL {
             let s = action.as_str();
@@ -462,6 +510,8 @@ mod tests {
                 ActivityAction::ProjectStateChanged => 12,
                 ActivityAction::CascadeClosed => 13,
                 ActivityAction::LifecycleChanged => 14,
+                ActivityAction::Renamed => 15,
+                ActivityAction::AttachmentDeleted => 16,
             }
         }
         for (i, a) in ActivityAction::ALL.iter().enumerate() {

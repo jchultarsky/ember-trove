@@ -108,6 +108,18 @@ pub enum Scope {
     /// [`MAX_UPLOAD_BYTES`]. Never read, replace or delete one.
     #[serde(rename = "files:write")]
     FilesWrite,
+    /// Delete a file from a node the owner may edit (#517, owner decision
+    /// 2026-12-19). Its own scope, implied by nothing: it is the one token
+    /// write that can't be undone (no trash, no version), so a token that
+    /// uploads must not also be able to destroy.
+    #[serde(rename = "files:delete")]
+    FilesDelete,
+    /// Change a node's title (#517, owner decision 2026-12-19), with
+    /// `nodes:write`, which opens the save route. Its own scope because a
+    /// title has no version: the way back is the `renamed` line in
+    /// Activity, which holds the old title.
+    #[serde(rename = "nodes:rename")]
+    NodesRename,
     /// Read one person's whole card (#494, owner decision 2026-12-16):
     /// phones, postal addresses, the birthday and the notes too. Its own
     /// scope: `people:read` was limited to the matching fields, and a
@@ -126,12 +138,19 @@ pub enum Scope {
     TagsWrite,
 }
 
-/// The largest file a token may upload (#488): below the app's own limit
-/// of 50 MB, so a leaked token fills the store more slowly.
-pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
+/// The largest file a token may upload: the app's own limit (#517, owner
+/// decision 2026-12-19; it was 10 MB since #488). SECURITY: the tradeoff
+/// taken is that a leaked `files:write` token fills the store five times
+/// faster; `files:write` stays a scope nothing else implies.
+///
+/// The route's body limit is the same number and counts the multipart
+/// framing too, so it is the one that refuses first today. The check in
+/// `read_upload` stays, so a token's limit holds by itself if the two
+/// numbers ever differ again.
+pub const MAX_UPLOAD_BYTES: usize = crate::attachment::MAX_BYTES;
 
 /// The refusal of a token's upload past [`MAX_UPLOAD_BYTES`].
-pub const UPLOAD_TOO_LARGE: &str = "a token may upload a file of up to 10 MB";
+pub const UPLOAD_TOO_LARGE: &str = "a token may upload a file of up to 50 MB";
 
 impl Scope {
     pub const ALL: &'static [Scope] = &[
@@ -152,6 +171,8 @@ impl Scope {
         Scope::PeopleDetails,
         Scope::PeopleEdit,
         Scope::TagsWrite,
+        Scope::FilesDelete,
+        Scope::NodesRename,
     ];
 
     #[must_use]
@@ -174,6 +195,8 @@ impl Scope {
             Scope::PeopleDetails => "people:details",
             Scope::PeopleEdit => "people:edit",
             Scope::TagsWrite => "tags:write",
+            Scope::FilesDelete => "files:delete",
+            Scope::NodesRename => "nodes:rename",
         }
     }
 
@@ -203,6 +226,8 @@ impl Scope {
             Scope::PeopleDetails => "read people's full cards",
             Scope::PeopleEdit => "change people",
             Scope::TagsWrite => "create or attach tags",
+            Scope::FilesDelete => "delete files",
+            Scope::NodesRename => "rename nodes",
         }
     }
 
@@ -224,7 +249,7 @@ impl Scope {
                  version it read. Park a Project or make it active again. The body before the \
                  change stays in Versions and the old Brief in History; all of it says the token \
                  made the change. Nothing else can be changed or deleted; closing a Project \
-                 needs projects:close."
+                 needs projects:close, and a new title nodes:rename."
             }
             Scope::PeopleRead => {
                 "Look up your People: each one's name, company, position and email addresses, \
@@ -238,8 +263,9 @@ impl Scope {
                  or change what it waits for."
             }
             Scope::NodesCreate => {
-                "Create nodes. A token can't delete, rename or change the status of one; to \
-                 change a body afterwards it needs nodes:write. The creation says \
+                "Create nodes. A token can't delete one or change its status; to change a \
+                 body afterwards it needs nodes:write, and to rename it nodes:rename too. The \
+                 creation says \
                  \"via an API token\" in Activity."
             }
             Scope::EdgesWrite => {
@@ -265,8 +291,8 @@ impl Scope {
                  can be changed."
             }
             Scope::FilesWrite => {
-                "Attach a file of up to 10 MB to a node you can edit. Activity says the token \
-                 did it. A token can't delete a file, and reading one needs files:read."
+                "Attach a file of up to 50 MB to a node you can edit. Activity says the token \
+                 did it. Reading a file needs files:read, and deleting one files:delete."
             }
             Scope::PeopleDetails => {
                 "Read a person's full card: phone numbers, postal addresses, birthday and your \
@@ -284,6 +310,17 @@ impl Scope {
                  off (someone else's tag only off a node you own). Activity says the token \
                  did it. A token can't rename or delete a tag; \
                  to read the tags it needs nodes:read."
+            }
+            Scope::FilesDelete => {
+                "Delete a file from a node you can edit. This can't be undone: there is no \
+                 trash for files, and the stored file is removed. Activity says the token did \
+                 it. To find a file's id it needs files:read."
+            }
+            Scope::NodesRename => {
+                "Change the title of a node you can edit, at the version it read; it needs \
+                 nodes:write too. A title has no versions: Activity keeps the old one and says \
+                 the token made the change, and [[links]] to the old title stop leading to the \
+                 node, as after a rename in the app."
             }
             Scope::ProjectsClose => {
                 "Close a Project you can edit, as complete or cancelled; it needs nodes:write \
@@ -332,7 +369,8 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("POST", "/nodes/{node_id}/notes", Scope::NotesWrite),
     ("POST", "/notes", Scope::NotesWrite),
     // nodes:write (stage 3): a body (and nothing else of the node, checked
-    // in the route) and a Brief, each at a stated version.
+    // in the route; a title also needs `nodes:rename`, `rename_refusal`)
+    // and a Brief, each at a stated version.
     ("PUT", "/nodes/{id}", Scope::NodesWrite),
     ("PUT", "/nodes/{node_id}/brief", Scope::NodesWrite),
     // Park and make active; closing also needs `projects:close`, checked
@@ -376,10 +414,12 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
         "/events/{id}/no-debrief-needed",
         Scope::EventsWrite,
     ),
-    // Files (#488): delete stays closed to every token.
+    // Files (#488). Delete is `files:delete`'s alone (#517): neither
+    // other files scope opens it.
     ("GET", "/nodes/{id}/attachments", Scope::FilesRead),
     ("GET", "/attachments/{id}/download", Scope::FilesRead),
     ("POST", "/nodes/{id}/attachments", Scope::FilesWrite),
+    ("DELETE", "/attachments/{id}", Scope::FilesDelete),
     // favorites:write (#472): the owner's node favorites only, decided in
     // the routes (`favorite::token_sees`).
     ("GET", "/favorites", Scope::FavoritesWrite),
@@ -394,25 +434,35 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
 ];
 
 /// Why a token's `PUT /nodes/{id}` is refused, from the request alone, or
-/// `None` when it may go on (stage 3). A token changes a body, nothing
-/// else, and always says which version it read: an agent has no tab to
-/// excuse a save without one.
+/// `None` when it may go on (stage 3). A token changes a body and, with
+/// `nodes:rename` ([`rename_refusal`]), a title; nothing else. It always
+/// says which version it read: an agent has no tab to excuse a save
+/// without one.
 #[must_use]
 pub fn body_save_refusal(req: &crate::node::UpdateNodeRequest) -> Option<&'static str> {
-    if req.title.is_some()
-        || req.metadata.is_some()
-        || req.status.is_some()
-        || req.project_status.is_some()
-    {
-        return Some("a token may change a node's body only");
+    if req.metadata.is_some() || req.status.is_some() || req.project_status.is_some() {
+        return Some("a token may change a node's body and title only");
     }
-    if req.body.is_none() {
-        return Some("a token's save must carry the body");
+    if req.body.is_none() && req.title.is_none() {
+        return Some("a token's save must carry the body or a title");
     }
     if req.expected_updated_at.is_none() {
         return Some("a token's save must carry expected_updated_at, the version it read");
     }
     None
+}
+
+/// Why a token's save may not carry a title, from its scopes and the
+/// request alone, or `None` when it may (#517). The route needs
+/// `nodes:write` (the scope table); a title needs [`Scope::NodesRename`]
+/// as well, so no `nodes:write` token made before it can rename.
+#[must_use]
+pub fn rename_refusal(
+    scopes: &[Scope],
+    req: &crate::node::UpdateNodeRequest,
+) -> Option<&'static str> {
+    (req.title.is_some() && !scopes.contains(&Scope::NodesRename))
+        .then_some("this token's scopes don't include renaming a node; a title needs nodes:rename")
 }
 
 /// Why a token may not declare `state` on a Project, from its scopes
@@ -809,7 +859,9 @@ pub fn ticked(current: &[Scope], scope: Scope, on: bool) -> Vec<Scope> {
             next.push(Scope::ProjectsClose);
         }
     } else if scope == Scope::NodesWrite {
-        next.retain(|s| *s != Scope::ProjectsClose);
+        // Neither opens a route alone. `nodes:rename` (#517) is never
+        // ticked for anyone: it is chosen, or the token can't rename.
+        next.retain(|s| !matches!(s, Scope::ProjectsClose | Scope::NodesRename));
     }
     next.sort();
     next
@@ -1025,6 +1077,19 @@ mod tests {
         // Unticking nodes:write takes projects:close with it.
         let off = ticked(&on, Scope::NodesWrite, false);
         assert_eq!(off, vec![Scope::NodesRead]);
+        // #517: nodes:rename is never ticked for anyone, and goes with
+        // nodes:write, which it needs.
+        assert!(!on.contains(&Scope::NodesRename));
+        let renames = ticked(&on, Scope::NodesRename, true);
+        assert!(renames.contains(&Scope::NodesRename));
+        assert_eq!(
+            ticked(&renames, Scope::NodesWrite, false),
+            vec![Scope::NodesRead]
+        );
+        assert_eq!(
+            ticked(&[], Scope::FilesWrite, true),
+            vec![Scope::FilesWrite]
+        );
         // Other scopes are ticked and unticked alone.
         assert_eq!(
             ticked(&[], Scope::NotesWrite, true),
@@ -1159,7 +1224,8 @@ mod tests {
             ("PUT", "/api/nodes/{node_id}/people/{membership_id}"),
             ("DELETE", "/api/nodes/{node_id}/people/{membership_id}"),
             ("POST", "/api/people/{id}/merge"),
-            ("DELETE", "/api/attachments/{id}"),
+            ("PATCH", "/api/nodes/{id}"),
+            ("DELETE", "/api/nodes/{id}/attachments/{attachment_id}"),
             ("GET", "/api/webhooks"),
             ("GET", "/api/nodes/{id}/permissions"),
             ("GET", "/api/admin/users"),
@@ -1239,7 +1305,7 @@ mod tests {
     }
 
     #[test]
-    fn files_have_two_scopes_that_nothing_else_implies_and_no_delete() {
+    fn each_files_scope_opens_its_own_routes_and_nothing_else_implies_one() {
         let read = [
             ("GET", "/api/nodes/{id}/attachments"),
             ("GET", "/api/attachments/{id}/download"),
@@ -1254,11 +1320,23 @@ mod tests {
                 *s == Scope::FilesWrite,
                 "{s:?}"
             );
-            assert!(!token_may_call(&[*s], "DELETE", "/api/attachments/{id}"));
+            // #517: the delete is its own scope's; an upload-only or a
+            // read-only token destroys nothing.
+            assert_eq!(
+                token_may_call(&[*s], "DELETE", "/api/attachments/{id}"),
+                *s == Scope::FilesDelete,
+                "{s:?}"
+            );
         }
         assert_eq!(Scope::parse("files:read"), Some(Scope::FilesRead));
         assert_eq!(Scope::parse("files:write"), Some(Scope::FilesWrite));
-        assert!(UPLOAD_TOO_LARGE.contains(&format!("{} MB", MAX_UPLOAD_BYTES / 1024 / 1024)));
+        assert_eq!(Scope::parse("files:delete"), Some(Scope::FilesDelete));
+        assert!(Scope::FilesDelete.describes().contains("can't be undone"));
+        // A token's limit is the app's (#517), and both refusals name it.
+        assert_eq!(MAX_UPLOAD_BYTES, crate::attachment::MAX_BYTES);
+        let megabytes = format!("{} MB", MAX_UPLOAD_BYTES / 1024 / 1024);
+        assert!(UPLOAD_TOO_LARGE.contains(&megabytes));
+        assert!(Scope::FilesWrite.describes().contains(&megabytes));
     }
 
     /// #494: a person's card and a change to it are two scopes that no
@@ -1396,6 +1474,12 @@ mod tests {
                 Scope::FilesWrite => {
                     assert!(*m == "POST" && *p == "/nodes/{id}/attachments", "{m} {p}");
                 }
+                Scope::FilesDelete => {
+                    assert!(*m == "DELETE" && *p == "/attachments/{id}", "{m} {p}");
+                }
+                // Opens no route of its own (#517): a title rides on
+                // `nodes:write`'s save (`rename_refusal`).
+                Scope::NodesRename => panic!("{m} {p}"),
                 Scope::TasksWrite => assert!(
                     (*m == "POST" && ["/nodes/{node_id}/tasks", "/tasks"].contains(p))
                         || (*m == "PATCH" && *p == "/tasks/{id}"),
@@ -1489,8 +1573,7 @@ mod tests {
             f(&mut r);
             body_save_refusal(&r)
         };
-        let body_only = Some("a token may change a node's body only");
-        assert_eq!(bad(|r| r.title = Some("t".into())), body_only);
+        let body_only = Some("a token may change a node's body and title only");
         assert_eq!(bad(|r| r.metadata = Some(serde_json::json!({}))), body_only);
         assert_eq!(
             bad(|r| r.status = Some(crate::node::NodeStatus::Archived)),
@@ -1499,6 +1582,53 @@ mod tests {
         assert_eq!(bad(|r| r.project_status = Some(None)), body_only);
         assert!(bad(|r| r.body = None).is_some());
         assert!(bad(|r| r.expected_updated_at = None).is_some());
+        // #517: a title may ride along, or go alone, still at a version.
+        assert_eq!(bad(|r| r.title = Some("t".into())), None);
+        let title_only = |r: &mut crate::node::UpdateNodeRequest| {
+            r.title = Some("t".into());
+            r.body = None;
+        };
+        assert_eq!(bad(title_only), None);
+        assert!(
+            bad(|r| {
+                r.title = Some("t".into());
+                r.body = None;
+                r.expected_updated_at = None;
+            })
+            .is_some()
+        );
+    }
+
+    /// #517: a title needs `nodes:rename`; no other scope renames, and the
+    /// scope refuses nothing of a save that carries no title.
+    #[test]
+    fn a_title_in_a_tokens_save_needs_nodes_rename() {
+        let save = |title: Option<&str>| crate::node::UpdateNodeRequest {
+            title: title.map(str::to_string),
+            body: Some("text".into()),
+            metadata: None,
+            status: None,
+            project_status: None,
+            expected_updated_at: Some(Timestamp::now()),
+        };
+        let every_other: Vec<Scope> = Scope::ALL
+            .iter()
+            .copied()
+            .filter(|s| *s != Scope::NodesRename)
+            .collect();
+        let why = rename_refusal(&every_other, &save(Some("New"))).expect("refused");
+        assert!(why.contains("nodes:rename"), "{why}");
+        assert_eq!(rename_refusal(&every_other, &save(None)), None);
+        let both = [Scope::NodesWrite, Scope::NodesRename];
+        assert_eq!(rename_refusal(&both, &save(Some("New"))), None);
+        // The scope opens no route: alone it can't reach the save at all.
+        assert!(!token_may_call(
+            &[Scope::NodesRename],
+            "PUT",
+            "/api/nodes/{id}"
+        ));
+        assert!(ROUTES.iter().all(|(_, _, s)| *s != Scope::NodesRename));
+        assert_eq!(Scope::parse("nodes:rename"), Some(Scope::NodesRename));
     }
 
     #[test]
