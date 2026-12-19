@@ -59,11 +59,16 @@ fn entry_detail(entry: &ActivityEntry) -> Option<String> {
             .get("tag_id")
             .and_then(|v| v.as_str())
             .map(|s| format!("tag {}", &s[..8.min(s.len())])),
-        ActivityAction::AttachmentUploaded => entry
+        ActivityAction::AttachmentUploaded | ActivityAction::AttachmentDeleted => entry
             .metadata
             .get("filename")
             .and_then(|v| v.as_str())
             .map(str::to_string),
+        // A token's rename (#517): the old title, which nothing else keeps.
+        ActivityAction::Renamed => {
+            let title = |k: &str| entry.metadata.get(k).and_then(|v| v.as_str());
+            common::activity::rename_summary(title("from"), title("to"))
+        }
         ActivityAction::PermissionGranted => {
             let role = entry
                 .metadata
@@ -138,13 +143,13 @@ pub fn action_colour(action: &ActivityAction) -> &'static str {
         ActivityAction::Created => {
             "bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"
         }
-        ActivityAction::Edited => {
+        ActivityAction::Edited | ActivityAction::Renamed => {
             "bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300"
         }
         ActivityAction::TagAdded | ActivityAction::TagRemoved => {
             "bg-violet-100 text-violet-700 dark:bg-violet-900 dark:text-violet-300"
         }
-        ActivityAction::AttachmentUploaded => {
+        ActivityAction::AttachmentUploaded | ActivityAction::AttachmentDeleted => {
             "bg-sky-100 text-sky-700 dark:bg-sky-900 dark:text-sky-300"
         }
         ActivityAction::PermissionGranted | ActivityAction::PermissionRevoked => {

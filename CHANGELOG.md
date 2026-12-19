@@ -6,6 +6,34 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **API tokens can delete a file** (#517). A new scope, `files:delete`,
+  opens `DELETE /api/attachments/{id}` under the app's own checks (an
+  editor of the file's node). It is a scope of its own that no other
+  implies, because the delete can't be undone: there is no trash for
+  files. Activity says who deleted which file, and "via an API token"
+  when a token did; a delete in the app is now in Activity too. The line
+  is written with the delete or the delete is not made.
+- **API tokens can rename a node** (#517). With `nodes:write` and the new
+  scope `nodes:rename`, `PUT /api/nodes/{id}` may carry a `title`, alone
+  or with the body, still at the version that was read. A title has no
+  versions, so Activity keeps the old one in a "renamed" line, written
+  with the rename or not at all. There is no `PATCH /api/nodes/{id}`.
+  Neither scope is given to an existing token: each is ticked at a create
+  or a renewal.
+
+### Security
+
+- **A token's upload limit is the app's 50 MB** (#517, owner decision
+  2026-12-19); it was 10 MB. The tradeoff: a leaked `files:write` token
+  can fill storage five times faster. `files:write` stays a scope nothing
+  else implies, and the file is still cut off while it is read.
+- `files:delete` and `nodes:rename` widen what a token can do in the two
+  directions the scopes had avoided: destroying, and a change with no
+  version to go back to. Both are off unless chosen; the first is marked
+  in Activity, the second keeps the old title there.
+
 ## [4.1.0] - 2026-12-19
 
 API tokens can tag, taking a tag off a node follows whose tag it is, and an

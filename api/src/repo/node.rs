@@ -1284,9 +1284,9 @@ impl PgNodeRepo {
         // (tags, attachments, activity) meanwhile.
         // The body as it was, too (S9): what this save adds to it is what
         // its saver may make a mention of.
-        let Some((old_status, old_lifecycle, old_body)) =
-            sqlx::query_as::<_, (Option<String>, String, Option<String>)>(
-                "SELECT project_status, status::text, body FROM nodes WHERE id = $1 \
+        let Some((old_status, old_lifecycle, old_body, old_title)) =
+            sqlx::query_as::<_, (Option<String>, String, Option<String>, String)>(
+                "SELECT project_status, status::text, body, title FROM nodes WHERE id = $1 \
                  FOR NO KEY UPDATE",
             )
             .bind(id.0)
@@ -1374,6 +1374,26 @@ impl PgNodeRepo {
                 id,
                 &actor.subject_id,
                 ActivityAction::LifecycleChanged,
+                meta,
+            )
+            .await?;
+        }
+
+        // #517 (owner decision, 2026-12-19): a token's rename is logged
+        // here, in the transaction that renames. A title has no version,
+        // so this line is the only way back to the old one: a rename must
+        // never commit without it. A rename in the app is not logged apart
+        // (the editor sends the title with every save).
+        if row.title != old_title && common::activity::made_with_token(&actor.metadata) {
+            let meta = actor.metadata_with(serde_json::json!({
+                "from": old_title,
+                "to": row.title,
+            }));
+            record_in(
+                &mut tx,
+                id,
+                &actor.subject_id,
+                ActivityAction::Renamed,
                 meta,
             )
             .await?;

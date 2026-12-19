@@ -826,15 +826,23 @@ async fn update_node(
     let mut req = body.req;
     req.validate()
         .map_err(|e| ApiError::Validation(e.to_string()))?;
-    // A token (`nodes:write`, #412 stage 3) changes the body only, at the
-    // version it read. Decided from the request alone, so the refusal says
-    // nothing about the node.
-    let via = caller.map(|Extension(c)| c.via());
-    if via.is_some()
-        && let Some(why) = common::api_token::body_save_refusal(&req)
-    {
-        return Err(ApiError::Validation(why.to_string()));
+    // A token (`nodes:write`, #412 stage 3) changes the body, and the
+    // title with `nodes:rename` (#517), at the version it read. Decided
+    // from its scopes and the request alone, so the refusal says nothing
+    // about the node.
+    let token = caller.map(|Extension(c)| c);
+    if let Some(t) = &token {
+        if let Some(why) = common::api_token::rename_refusal(&t.scopes, &req) {
+            return Err(ApiError::Forbidden(why.to_string()));
+        }
+        if let Some(why) = common::api_token::body_save_refusal(&req) {
+            return Err(ApiError::Validation(why.to_string()));
+        }
     }
+    let via = token.as_ref().map(crate::auth::api_token::TokenCaller::via);
+    // A token's save that carries no body is a rename alone: no version
+    // and no "Edited" line, the `renamed` line says it.
+    let token_body = via.is_some() && req.body.is_some();
     // A set project status is validated; blank means clear (#143).
     if let Some(Some(raw)) = &req.project_status {
         req.project_status = Some(project_status::normalize(raw).map_err(status_error)?);
@@ -847,7 +855,7 @@ async fn update_node(
         require_capability(&state, NodeId(id), Capability::ProjectStatus).await?;
     }
     let history_only = is_history_only(&req);
-    if via.is_some() {
+    if token_body {
         // The body as it stands goes to Versions before a token changes
         // it, so the owner can always put it back (nothing is written when
         // the latest version already holds it).
@@ -861,9 +869,11 @@ async fn update_node(
         )
         .await;
     }
+    // The actor says "via an API token" for a token, so the line the repo
+    // writes for a token's rename, in the save's own transaction, does too.
     let node = state
         .nodes
-        .update(NodeId(id), req, &ActivityActor::from_claims(&claims))
+        .update(NodeId(id), req, &state_actor(&claims, via.is_some()))
         .await?;
     sync_wikilinks(
         &state,
@@ -872,14 +882,16 @@ async fn update_node(
         node.body.as_deref().unwrap_or(""),
     )
     .await?;
-    snapshot_body(
-        state.node_versions.as_ref(),
-        node.id,
-        node.body.as_deref().unwrap_or(""),
-        &claims.sub,
-        via.as_ref(),
-    )
-    .await;
+    if via.is_none() || token_body {
+        snapshot_body(
+            state.node_versions.as_ref(),
+            node.id,
+            node.body.as_deref().unwrap_or(""),
+            &claims.sub,
+            via.as_ref(),
+        )
+        .await;
+    }
     // A save that only changes the status label or the lifecycle is in
     // History as `status_changed` / `lifecycle_changed`, when it changed
     // anything; an "Edited" line beside it would say it twice (#208, S6d).
@@ -889,8 +901,10 @@ async fn update_node(
     // doesn't split an editing session.
     // A token's save is never folded into the owner's own editing session:
     // the audit trail says, each time, that a token made it.
-    let log_edit = via.is_some()
-        || !history_only
+    let log_edit = if via.is_some() {
+        token_body
+    } else {
+        !history_only
             && match state
                 .activity
                 .latest_of(node.id, ActivityAction::Edited)
@@ -908,7 +922,8 @@ async fn update_node(
                     tracing::warn!("latest activity lookup failed (non-fatal): {e}");
                     true
                 }
-            };
+            }
+    };
     if log_edit {
         log_activity(
             &state,
@@ -1312,7 +1327,7 @@ fn upload_refused(e: axum::extract::multipart::MultipartError) -> ApiError {
 /// A multipart field's bytes. `most` is a token's limit (#488): reading
 /// stops at it, so a refused file is never held whole. The app's own limit
 /// is the route's body limit.
-async fn read_upload(
+pub(crate) async fn read_upload(
     mut field: axum::extract::multipart::Field<'_>,
     most: Option<usize>,
 ) -> Result<Bytes, ApiError> {
