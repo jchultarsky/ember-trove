@@ -3,14 +3,20 @@
 Living document: current state, backlog, and the decisions behind the architecture.
 Keep it current as part of each change (see `POLICY.md` §10).
 
-## Current state (2026-12-17)
+## Current state (2026-12-19)
 
-v4.0.2 is live. The ontology rewrite (#204, S0 to S13) and the readiness
+v4.1.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
 slices (prep, Agenda, waiting on, debrief, park with a handover, weekly
-review) are built. Work now follows issues from daily use. No issue is
-open; tower-http 0.7 (#101, closed) waits on reqwest;
+review) are built. Work now follows issues from daily use. #517 is the
+one open issue; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
+- **v4.1.0 shipped 2026-12-19** (PR #509, #507; no migration): the
+  `tags:write` token scope (create, attach, detach; never rename or
+  delete), a node's link count on its own read, a tag comes off a node
+  only for its owner or the node's owner, and an account holds at most
+  1,000 tags. #517 (`files:delete`, `nodes:rename`, a token's upload
+  limit to 50 MB) is decided and with the issue monitor.
 - **v4.0.2 shipped 2026-12-19** (PRs #504 to #513; no migration):
   workflow housekeeping. The macOS workflow, a duplicate cert workflow and
   the cargo-dist setup are gone; CI jobs have time limits and replaced PR
