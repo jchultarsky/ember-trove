@@ -6,6 +6,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- The release workflow's jobs each get only the permissions they use. Every
+  job used to hold `contents: write` and `packages: write`, the deploy job
+  included, and that job passes its token to the production server for
+  `docker login`. Now the workflow grants nothing by default: the release
+  job may write contents, the build job may push packages, and the deploy
+  job may only read packages. The token is GitHub's short-lived one and
+  ends with its job.
+
 ### Tooling
 
 - CI: every job has a time limit, about three times its slowest recent

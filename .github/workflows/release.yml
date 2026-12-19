@@ -5,9 +5,10 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+*'
 
-permissions:
-  contents: write
-  packages: write   # push images to GHCR
+# Nothing by default: each job states what its token may do (2026-12-19).
+# Before, every job had `contents: write` and `packages: write`, and the
+# deploy job hands its token to the production server for `docker login`.
+permissions: {}
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -20,6 +21,8 @@ jobs:
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the release
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,6 +76,9 @@ jobs:
     name: Build & push images
     runs-on: ubuntu-latest
     needs: release
+    permissions:
+      contents: read    # checkout
+      packages: write   # push images to GHCR
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,6 +125,11 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     if: vars.DEPLOY_ENABLED == 'true'
+    # This job's token goes to the server (GHCR_TOKEN, for `docker login`),
+    # so it may only read packages. The images are public; the login is kept
+    # so pulls are not counted as anonymous.
+    permissions:
+      packages: read
 
     # Serialise deploys on the EC2 instance — only one at a time regardless of tag.
     concurrency:
