@@ -6,6 +6,58 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-19
+
+API tokens can tag, taking a tag off a node follows whose tag it is, and an
+account's tags have a bound. No migration.
+
+### Added
+
+- **API tokens can tag** (#507). A new scope, `tags:write`, opens
+  `POST /api/tags`, and `POST` and `DELETE /api/nodes/{id}/tags/{tag_id}`:
+  create a tag, and put one of your own tags on a node you can edit or take
+  it off. Each is the app's own route with its own checks; Activity says
+  "via an API token". No token renames or deletes a tag, and reading the
+  tags stays with `nodes:read`. An existing token gets the scope by a
+  renewal, as for every scope.
+
+### Changed
+
+- **Taking a tag off a node** follows whose tag it is (#507): you take off
+  your own tags from a node you can edit, and any tag from a node you own.
+  An editor of a node shared with them could take off its owner's tags
+  before; now that tag's remove button is not shown to them. A node's
+  owner still clears a tag a co-editor put there.
+
+### Fixed
+
+- `GET /api/nodes/{id}` gave `edge_count: 0` whatever links the node had
+  (#507): only the node list filled it. It is now the list's number: every
+  link, wiki links included, whose other end the reader can see.
+
+### Security
+
+- `tags:write` is a scope of its own and no other scope implies it. A
+  token's tag is its owner's (a token has no admin role), someone else's
+  tag still reads as a missing one, and a tag's rename and delete stay
+  closed to every token (#507).
+- `DELETE /api/nodes/{id}/tags/{tag_id}` checked only that the caller may
+  edit the node, so an editor of a shared node could take off a tag that
+  belongs to another account, and `tags:write` would have let a token do
+  the same. It now holds the rule attaching has: a tag that isn't the
+  caller's answers like one that doesn't exist, unless the caller owns the
+  node (#507, found in the review of #509).
+- An account holds at most 1,000 tags (#507). The tag list and every tag
+  picker read all of an account's tags, and a token can create tags but
+  never delete one, so a leaked `tags:write` token could have filled the
+  list without end. A create at the bound is a 422; a restore still brings
+  back what its archive holds.
+
+### Tooling
+
+- The local and e2e stacks run SeaweedFS 4.58 and Keycloak 26.8, and the
+  e2e suite Playwright 1.66.0 in its matching image (#514 to #516).
+
 ## [4.0.2] - 2026-12-19
 
 Workflow and library housekeeping. Nothing changes in the app itself, and

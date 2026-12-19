@@ -2535,6 +2535,33 @@ cargo check && cargo clippy -- -D warnings
   - Linked companies are not in an entry (Companies stay closed): a
     person whose line a link replaced (S10b) has `company: null`.
 
+- **`tags:write`** (#507, 2026-12-18; no migration): `POST /tags`,
+  `POST` and `DELETE /nodes/{id}/tags/{tag_id}`, each with the app's own
+  checks (`require_editor`; a tag not the caller's is the missing one).
+  **A tag's rename and delete stay closed to every token**: a delete takes
+  the tag off every node at once, with nothing to bring it back. Reading
+  the tags stays `nodes:read`'s. Activity's `tag_added` / `tag_removed`
+  carry `"via_token": true` (`tag_change`), never the token's name.
+  `a_tags_write_token_creates_and_attaches_its_owners_tags_and_nothing_more`.
+  - **SECURITY: taking a tag off is `common::tag::removable_by`**, for a
+    session and a token alike (review of #509): the caller's own tag, or
+    any tag when they hold Owner on the node (`require_owner`; only a 403
+    means "no"). To anyone else a tag that isn't theirs is the same 404 as
+    a missing one, and nothing is logged. It used to check the node alone:
+    an editor of a shared node took off its owner's tags.
+    `a_tag_comes_off_only_for_its_owner_or_the_nodes_owner`; the stub
+    panics on a tag taken off past the rule. The tag bar reads the same
+    function for its remove button.
+  - **An account holds at most `common::tag::MAX_TAGS`** (1,000),
+    checked in the insert (`TOO_MANY_TAGS`, 422), for a session and a
+    token alike: the tag list is answered whole, and no token deletes a
+    tag. A bound, not a quota (the companies' rule); a restore brings back
+    what its archive holds. `an_account_holds_only_so_many_tags`.
+- **`Node::edge_count` on `GET /nodes/{id}`** (#507) is set in the route
+  from `NodeRepo::link_count(id, subject_scope)`, the list's own count
+  (`visible_link_counts`). The repo's `get` still answers 0: a `Node` from
+  anywhere else (a write's answer, the slug route, a backup) has no
+  reader.
 - **`favorites:write`** (#472, owner decision 2026-12-14): the four
   `/favorites` routes, owner only as for a session. **A token works with
   node favorites only** (`common::favorite::token_sees`): the list drops

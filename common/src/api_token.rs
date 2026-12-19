@@ -118,6 +118,12 @@ pub enum Scope {
     /// (`common::person::PersonPatch`). Never delete or merge one.
     #[serde(rename = "people:edit")]
     PeopleEdit,
+    /// Create a tag, and put one of the owner's tags on a node the owner
+    /// may edit or take it off (#507). Never rename or delete a tag:
+    /// deleting one takes it off every node at once. Reading the tags
+    /// stays `nodes:read`'s.
+    #[serde(rename = "tags:write")]
+    TagsWrite,
 }
 
 /// The largest file a token may upload (#488): below the app's own limit
@@ -145,6 +151,7 @@ impl Scope {
         Scope::FilesWrite,
         Scope::PeopleDetails,
         Scope::PeopleEdit,
+        Scope::TagsWrite,
     ];
 
     #[must_use]
@@ -166,6 +173,7 @@ impl Scope {
             Scope::FilesWrite => "files:write",
             Scope::PeopleDetails => "people:details",
             Scope::PeopleEdit => "people:edit",
+            Scope::TagsWrite => "tags:write",
         }
     }
 
@@ -194,6 +202,7 @@ impl Scope {
             Scope::FilesWrite => "upload files",
             Scope::PeopleDetails => "read people's full cards",
             Scope::PeopleEdit => "change people",
+            Scope::TagsWrite => "create or attach tags",
         }
     }
 
@@ -269,6 +278,12 @@ impl Scope {
                  needs people:details). Fields it doesn't name stay as they are. There is no \
                  history of a person: a value it replaces is gone. A token can't delete or \
                  merge people."
+            }
+            Scope::TagsWrite => {
+                "Create tags, and put one of your tags on a node you can edit or take it \
+                 off (someone else's tag only off a node you own). Activity says the token \
+                 did it. A token can't rename or delete a tag; \
+                 to read the tags it needs nodes:read."
             }
             Scope::ProjectsClose => {
                 "Close a Project you can edit, as complete or cancelled; it needs nodes:write \
@@ -371,6 +386,11 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("POST", "/favorites", Scope::FavoritesWrite),
     ("DELETE", "/favorites/{id}", Scope::FavoritesWrite),
     ("PATCH", "/favorites/reorder", Scope::FavoritesWrite),
+    // tags:write (#507): create, attach, detach. A tag's rename and
+    // delete stay closed to every token.
+    ("POST", "/tags", Scope::TagsWrite),
+    ("POST", "/nodes/{id}/tags/{tag_id}", Scope::TagsWrite),
+    ("DELETE", "/nodes/{id}/tags/{tag_id}", Scope::TagsWrite),
 ];
 
 /// Why a token's `PUT /nodes/{id}` is refused, from the request alone, or
@@ -1292,6 +1312,33 @@ mod tests {
     }
 
     #[test]
+    fn tags_write_creates_and_attaches_tags_and_never_renames_or_deletes_one() {
+        let tags = [Scope::TagsWrite];
+        for (m, p) in [
+            ("POST", "/api/tags"),
+            ("POST", "/api/nodes/{id}/tags/{tag_id}"),
+            ("DELETE", "/api/nodes/{id}/tags/{tag_id}"),
+        ] {
+            assert!(token_may_call(&tags, m, p), "{m} {p}");
+            // Its own scope: no other one opens a tag write.
+            for s in Scope::ALL.iter().filter(|s| **s != Scope::TagsWrite) {
+                assert!(!token_may_call(&[*s], m, p), "{s:?} {m} {p}");
+            }
+        }
+        // A rename and a delete stay closed to every token: deleting a
+        // tag takes it off every node at once.
+        for s in Scope::ALL {
+            for m in ["PUT", "DELETE"] {
+                assert!(!token_may_call(&[*s], m, "/api/tags/{id}"), "{s:?} {m}");
+            }
+        }
+        // Reading the tags is nodes:read's, not this scope's.
+        assert!(!token_may_call(&tags, "GET", "/api/tags"));
+        assert!(!token_may_call(&tags, "GET", "/api/nodes/{id}/tags"));
+        assert_eq!(Scope::parse("tags:write"), Some(Scope::TagsWrite));
+    }
+
+    #[test]
     fn nodes_read_only_reads_and_notes_write_only_adds_notes() {
         for (m, p, s) in ROUTES {
             match s {
@@ -1360,6 +1407,16 @@ mod tests {
                     (p.starts_with("/people/directory")
                         && (*m == "GET" || *p == "/people/directory/search"))
                         || (*m == "GET" && *p == "/nodes/{node_id}/people"),
+                    "{m} {p}"
+                ),
+                // Create, attach, detach (#507); never a rename or delete.
+                Scope::TagsWrite => assert!(
+                    [
+                        ("POST", "/tags"),
+                        ("POST", "/nodes/{id}/tags/{tag_id}"),
+                        ("DELETE", "/nodes/{id}/tags/{tag_id}"),
+                    ]
+                    .contains(&(*m, *p)),
                     "{m} {p}"
                 ),
                 // The favorites routes and nothing else (#472); which

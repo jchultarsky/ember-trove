@@ -212,6 +212,15 @@ pub trait NodeRepo: Send + Sync {
         subject: Option<&str>,
     ) -> Result<Vec<(NodeId, u32)>, EmberTroveError>;
 
+    /// How many links one node has, as `subject` may see them (#507):
+    /// the number the node list gives as `edge_count`, of every type,
+    /// wiki links included.
+    ///
+    /// SECURITY: a link is counted only when its other end is visible to
+    /// `subject` (§14; `None` is the admin scope). The caller has checked
+    /// that `subject` may view the node itself.
+    async fn link_count(&self, id: NodeId, subject: Option<&str>) -> Result<u32, EmberTroveError>;
+
     /// Toggle the `pinned` flag on a single node.  Used by the
     /// dashboard pin/unpin button (v2.9.0).
     async fn set_pinned(&self, id: NodeId, pinned: bool) -> Result<Node, EmberTroveError>;
@@ -2069,6 +2078,13 @@ impl NodeRepo for PgNodeRepo {
                 count: u32::try_from(r.count).unwrap_or(u32::MAX),
             })
             .collect())
+    }
+
+    async fn link_count(&self, id: NodeId, subject: Option<&str>) -> Result<u32, EmberTroveError> {
+        Ok(visible_link_counts(&self.pool, &[id.0], subject)
+            .await?
+            .remove(&id.0)
+            .unwrap_or(0))
     }
 
     async fn blocked_by_for_nodes(

@@ -632,7 +632,7 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                                     </div>
                                     // Tags
                                     <div class="border-b border-stone-200 dark:border-stone-800">
-                                        <TagBar node_id=id />
+                                        <TagBar node_id=id owns_node=is_owner />
                                     </div>
                                     <div class="flex-1 overflow-auto p-6">
                                         // Something still open under a closed project

@@ -363,6 +363,11 @@ impl NodeRepo for StubNodeRepo {
             .map(|id| (*id, *id, format!("area for {subject:?}")))
             .collect())
     }
+    async fn link_count(&self, _: NodeId, subject: Option<&str>) -> Result<u32, EmberTroveError> {
+        // Whose view the count was made for (#507).
+        saw_viewer("link_count", subject);
+        Ok(3)
+    }
     async fn blocked_by_for_nodes(
         &self,
         ids: &[NodeId],
@@ -566,8 +571,14 @@ impl EdgeRepo for StubEdgeRepo {
 struct StubTagRepo;
 #[async_trait]
 impl TagRepo for StubTagRepo {
-    async fn create(&self, _: &str, _: CreateTagRequest) -> Result<Tag, EmberTroveError> {
-        unimplemented!()
+    async fn create(&self, owner: &str, req: CreateTagRequest) -> Result<Tag, EmberTroveError> {
+        Ok(Tag {
+            id: TagId(Uuid::from_u128(AZ_MY_TAG)),
+            owner_id: owner.to_string(),
+            name: req.name,
+            color: req.color,
+            created_at: Timestamp::now(),
+        })
     }
     async fn get(&self, id: TagId) -> Result<Tag, EmberTroveError> {
         let owner = match id.0.as_u128() {
@@ -602,8 +613,12 @@ impl TagRepo for StubTagRepo {
             other => panic!("authorization bypass: tag {other:#x} attached"),
         }
     }
-    async fn detach(&self, _: NodeId, _: TagId) -> Result<(), EmberTroveError> {
-        unimplemented!()
+    async fn detach(&self, node: NodeId, tag: TagId) -> Result<(), EmberTroveError> {
+        // Someone else's tag comes off only a node the caller owns (#507).
+        match (node.0.as_u128(), tag.0.as_u128()) {
+            (_, AZ_MY_TAG) | (AZ_OWNED_NODE, _) => Ok(()),
+            (node, tag) => panic!("authorization bypass: tag {tag:#x} taken off node {node:#x}"),
+        }
     }
     async fn list_for_node(&self, _: NodeId) -> Result<Vec<Tag>, EmberTroveError> {
         unimplemented!()
@@ -6063,6 +6078,8 @@ async fn a_nodes_blockers_are_read_for_their_reader() {
         let mut expected = vec![call; 3];
         if path.is_empty() {
             expected.extend(["not_shown"; 2]);
+            // And its link count, for each reader (#507).
+            expected.extend(["link_count"; 3]);
         }
         expected.sort_unstable();
         assert_eq!(names, expected, "{path}");
@@ -6092,6 +6109,8 @@ async fn a_nodes_blockers_are_read_for_their_reader() {
     let (_, body) = read(fake_claims(), AZ_OWNED_NODE, "").await;
     let node: serde_json::Value = serde_json::from_str(&body).expect("json");
     assert_eq!(node["blocked_by"], 2, "{body}");
+    // And its link count, which read 0 here whatever the node had (#507).
+    assert_eq!(node["edge_count"], 3, "{body}");
     assert_eq!(
         node["id"],
         serde_json::json!(Uuid::from_u128(AZ_OWNED_NODE))
@@ -16185,4 +16204,282 @@ async fn a_token_reads_files_only_with_files_read_and_deletes_none() {
     let (status, body) = token_call_on(every, "DELETE", &uri, TOKEN_A).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.contains("no token may call it"), "{body}");
+}
+
+// ── tags:write (#507) ────────────────────────────────────────────────────────
+
+/// Keeps what Activity was told, metadata included.
+#[derive(Default)]
+struct TagActivity(std::sync::Mutex<Vec<(ActivityAction, serde_json::Value)>>);
+
+#[async_trait]
+impl ActivityRepo for TagActivity {
+    async fn record(
+        &self,
+        _: NodeId,
+        _: &str,
+        action: ActivityAction,
+        metadata: serde_json::Value,
+    ) -> Result<(), EmberTroveError> {
+        self.0.lock().expect("lock").push((action, metadata));
+        Ok(())
+    }
+    async fn list(
+        &self,
+        _: NodeId,
+        _: i64,
+        _: Option<common::activity::ActivityScope>,
+    ) -> Result<Vec<ActivityEntry>, EmberTroveError> {
+        Ok(vec![])
+    }
+    async fn list_recent_for_owner(
+        &self,
+        _: &str,
+        _: Timestamp,
+        _: i64,
+    ) -> Result<Vec<common::activity::RecentActivityEntry>, EmberTroveError> {
+        Ok(vec![])
+    }
+    async fn list_all(&self) -> Result<Vec<common::activity::ActivityRecord>, EmberTroveError> {
+        Ok(vec![])
+    }
+    async fn latest_of(
+        &self,
+        _: NodeId,
+        _: ActivityAction,
+    ) -> Result<Option<ActivityEntry>, EmberTroveError> {
+        Ok(None)
+    }
+}
+
+fn tags_token_state(scopes: &[common::api_token::Scope]) -> (AppState, Arc<TagActivity>) {
+    let repo = StubTokenRepo::default();
+    repo.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+    let activity = Arc::new(TagActivity::default());
+    let mut state = test_state();
+    state.api_tokens = Arc::new(repo);
+    state.activity = activity.clone();
+    (state, activity)
+}
+
+#[tokio::test]
+async fn a_tags_write_token_creates_and_attaches_its_owners_tags_and_nothing_more() {
+    use common::api_token::Scope;
+    let (state, activity) = tags_token_state(&[Scope::TagsWrite]);
+    let id = |n: u128| Uuid::from_u128(n);
+    let on = |node: u128, tag: u128| format!("/nodes/{}/tags/{}", id(node), id(tag));
+
+    // Create: the tag is the token's owner's.
+    let (status, body) = token_call_with(
+        state.clone(),
+        "POST",
+        "/tags",
+        TOKEN_A,
+        r##"{"name":"partners","color":"#3b82f6"}"##,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let made: Tag = serde_json::from_str(&body).expect("a tag");
+    assert_eq!(made.owner_id, "test-sub");
+
+    // Attach and detach on a node it may edit, each said in Activity as
+    // a token's, without the token's name.
+    for method in ["POST", "DELETE"] {
+        let (status, body) = token_call_on(
+            state.clone(),
+            method,
+            &on(AZ_OWNED_NODE, AZ_MY_TAG),
+            TOKEN_A,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{method}: {body}");
+    }
+    let said = activity.0.lock().expect("lock").clone();
+    assert_eq!(
+        said.iter().map(|(a, _)| a.clone()).collect::<Vec<_>>(),
+        vec![ActivityAction::TagAdded, ActivityAction::TagRemoved]
+    );
+    for (_, metadata) in &said {
+        assert_eq!(metadata["via_token"], true, "{metadata}");
+        assert_eq!(metadata["tag_id"], serde_json::json!(id(AZ_MY_TAG)));
+        // Never the token's name: Activity is read by every viewer.
+        assert!(metadata.get("via_token_name").is_none(), "{metadata}");
+    }
+
+    // The app's own checks still hold: someone else's tag reads as a
+    // missing one (the stub panics if it is attached), and a node the
+    // owner only views is refused.
+    let (foreign, foreign_body) = token_call_on(
+        state.clone(),
+        "POST",
+        &on(AZ_OWNED_NODE, AZ_FOREIGN_TAG),
+        TOKEN_A,
+    )
+    .await;
+    let (missing, missing_body) =
+        token_call_on(state.clone(), "POST", &on(AZ_OWNED_NODE, 0xDEAD), TOKEN_A).await;
+    assert_eq!(foreign, StatusCode::NOT_FOUND);
+    assert_eq!(missing, StatusCode::NOT_FOUND);
+    assert_eq!(
+        foreign_body.replace(&id(AZ_FOREIGN_TAG).to_string(), "X"),
+        missing_body.replace(&id(0xDEAD).to_string(), "X")
+    );
+    for method in ["POST", "DELETE"] {
+        let (status, _) =
+            token_call_on(state.clone(), method, &on(AZ_VIEW_NODE, AZ_MY_TAG), TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
+    }
+
+    // Taking a tag off follows the same rule (the stub panics if it is
+    // taken off): on a node the owner only edits, someone else's tag is
+    // the missing one, and Activity is told nothing.
+    let before = activity.0.lock().expect("lock").len();
+    let (foreign, foreign_body) = token_call_on(
+        state.clone(),
+        "DELETE",
+        &on(AZ_EDIT_NODE, AZ_FOREIGN_TAG),
+        TOKEN_A,
+    )
+    .await;
+    let (missing, missing_body) =
+        token_call_on(state.clone(), "DELETE", &on(AZ_EDIT_NODE, 0xDEAD), TOKEN_A).await;
+    assert_eq!(foreign, StatusCode::NOT_FOUND, "{foreign_body}");
+    assert_eq!(missing, StatusCode::NOT_FOUND, "{missing_body}");
+    assert_eq!(
+        foreign_body.replace(&id(AZ_FOREIGN_TAG).to_string(), "X"),
+        missing_body.replace(&id(0xDEAD).to_string(), "X")
+    );
+    assert_eq!(activity.0.lock().expect("lock").len(), before);
+    // Its own tag comes off there, and any tag off a node it owns.
+    for uri in [
+        on(AZ_EDIT_NODE, AZ_MY_TAG),
+        on(AZ_OWNED_NODE, AZ_FOREIGN_TAG),
+    ] {
+        let (status, body) = token_call_on(state.clone(), "DELETE", &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{uri}: {body}");
+    }
+
+    // Closed to it: a tag's rename and delete, and reading the tags.
+    for (method, uri) in [
+        ("PUT", format!("/tags/{}", id(AZ_MY_TAG))),
+        ("DELETE", format!("/tags/{}", id(AZ_MY_TAG))),
+        ("GET", "/tags".to_string()),
+    ] {
+        let (status, body) = token_call_on(state.clone(), method, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {body}");
+    }
+
+    // No other scope writes a tag.
+    let others: Vec<Scope> = Scope::ALL
+        .iter()
+        .copied()
+        .filter(|s| *s != Scope::TagsWrite)
+        .collect();
+    let (state, activity) = tags_token_state(&others);
+    for (method, uri) in [
+        ("POST", "/tags".to_string()),
+        ("POST", on(AZ_OWNED_NODE, AZ_MY_TAG)),
+        ("DELETE", on(AZ_OWNED_NODE, AZ_MY_TAG)),
+    ] {
+        let (status, body) = token_call_on(state.clone(), method, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {body}");
+    }
+    assert!(activity.0.lock().expect("lock").is_empty());
+}
+
+#[tokio::test]
+async fn a_tag_put_on_in_the_app_is_not_marked_as_a_tokens() {
+    let activity = Arc::new(TagActivity::default());
+    let mut state = test_state();
+    state.activity = activity.clone();
+    let app = Router::new()
+        .nest("/nodes", crate::routes::nodes::router())
+        .layer(axum::Extension(fake_claims()))
+        .with_state(state);
+    let uri = format!(
+        "/nodes/{}/tags/{}",
+        Uuid::from_u128(AZ_OWNED_NODE),
+        Uuid::from_u128(AZ_MY_TAG)
+    );
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("x-forwarded-for", "127.0.0.1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    let said = activity.0.lock().expect("lock").clone();
+    assert_eq!(said.len(), 1);
+    assert!(said[0].1.get("via_token").is_none(), "{}", said[0].1);
+}
+
+/// A session's DELETE of a tag from a node, with what Activity was told.
+async fn take_tag_off(node: u128, tag: u128) -> (StatusCode, String, usize) {
+    let activity = Arc::new(TagActivity::default());
+    let mut state = test_state();
+    state.activity = activity.clone();
+    let app = Router::new()
+        .nest("/nodes", crate::routes::nodes::router())
+        .layer(axum::Extension(fake_claims()))
+        .with_state(state);
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!(
+                    "/nodes/{}/tags/{}",
+                    Uuid::from_u128(node),
+                    Uuid::from_u128(tag)
+                ))
+                .header("x-forwarded-for", "127.0.0.1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let said = activity.0.lock().expect("lock").len();
+    (status, String::from_utf8_lossy(&body).into_owned(), said)
+}
+
+#[tokio::test]
+async fn a_tag_comes_off_only_for_its_owner_or_the_nodes_owner() {
+    // An editor of someone's node: their own tag comes off.
+    let (status, body, said) = take_tag_off(AZ_EDIT_NODE, AZ_MY_TAG).await;
+    assert_eq!((status, said), (StatusCode::NO_CONTENT, 1), "{body}");
+
+    // Someone else's tag does not (the stub panics if it does), and it
+    // reads exactly like a tag that doesn't exist. Nothing is logged.
+    let (foreign, foreign_body, said) = take_tag_off(AZ_EDIT_NODE, AZ_FOREIGN_TAG).await;
+    let (missing, missing_body, _) = take_tag_off(AZ_EDIT_NODE, 0xDEAD).await;
+    assert_eq!(
+        (foreign, said),
+        (StatusCode::NOT_FOUND, 0),
+        "{foreign_body}"
+    );
+    assert_eq!(missing, StatusCode::NOT_FOUND, "{missing_body}");
+    assert_eq!(
+        foreign_body.replace(&Uuid::from_u128(AZ_FOREIGN_TAG).to_string(), "X"),
+        missing_body.replace(&Uuid::from_u128(0xDEAD).to_string(), "X")
+    );
+
+    // An owner of the node takes any tag off it: a co-editor's tag must
+    // never be stuck on their node.
+    let (status, body, said) = take_tag_off(AZ_OWNED_NODE, AZ_FOREIGN_TAG).await;
+    assert_eq!((status, said), (StatusCode::NO_CONTENT, 1), "{body}");
+
+    // A viewer takes nothing off, whoever's tag it is: 403 before the
+    // tag is looked at.
+    for tag in [AZ_MY_TAG, AZ_FOREIGN_TAG] {
+        let (status, _, said) = take_tag_off(AZ_VIEW_NODE, tag).await;
+        assert_eq!((status, said), (StatusCode::FORBIDDEN, 0));
+    }
 }
