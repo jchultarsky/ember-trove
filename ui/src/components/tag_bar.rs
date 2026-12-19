@@ -8,8 +8,17 @@ use leptos_router::hooks::use_navigate;
 /// inline input for attaching existing or creating new tags.
 /// Each chip has a small funnel icon: clicking it sets the global tag_filter
 /// and navigates to the NodeList so the user sees all nodes with that tag.
+///
+/// A chip's remove button follows the API's rule
+/// (`common::tag::removable_by`, #507): the reader's own tag, or any tag
+/// when they own the node (`owns_node`).
 #[component]
-pub fn TagBar(node_id: NodeId) -> impl IntoView {
+pub fn TagBar(node_id: NodeId, #[prop(optional)] owns_node: bool) -> impl IntoView {
+    let reader = match crate::auth::use_auth_state().get_untracked() {
+        crate::auth::AuthStatus::Authenticated(user) => user.sub,
+        _ => String::new(),
+    };
+    let reader = StoredValue::new(reader);
     let navigate = StoredValue::new(use_navigate());
     let tag_filter = use_context::<RwSignal<Option<Tag>>>().unwrap_or_else(|| RwSignal::new(None));
     let refresh_tags = RwSignal::new(0u32);
@@ -90,6 +99,9 @@ pub fn TagBar(node_id: NodeId) -> impl IntoView {
                                         let tag_for_filter = tag.clone();
                                         let tag_id = tag.id;
                                         let color = tag.color.clone();
+                                        let removable = reader.with_value(|reader| {
+                                            common::tag::removable_by(&tag.owner_id, reader, owns_node)
+                                        });
                                         view! {
                                             <span
                                                 class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-medium text-white"
@@ -107,7 +119,8 @@ pub fn TagBar(node_id: NodeId) -> impl IntoView {
                                                     <span aria-hidden="true" class="material-symbols-outlined" style="font-size:11px;">"filter_list"</span>
                                                 </button>
                                                 {tag.name.clone()}
-                                                // Detach button
+                                                // Detach button: only where the call would pass.
+                                                {removable.then(|| view! {
                                                 <button
                                                     class="hover:opacity-70 ml-0.5"
                                                     title="Remove tag"
@@ -126,6 +139,7 @@ pub fn TagBar(node_id: NodeId) -> impl IntoView {
                                                 >
                                                     "\u{00d7}"
                                                 </button>
+                                                })}
                                             </span>
                                         }
                                     }).collect::<Vec<_>>()}

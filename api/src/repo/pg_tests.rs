@@ -7391,6 +7391,69 @@ async fn the_node_lists_link_count_leaves_out_links_to_hidden_nodes(pool: PgPool
     assert_eq!(b["count shared"], 1);
     assert_eq!(b["count also shared"], 1);
     assert!(!b.contains_key("count private"));
+
+    // One node's own count (#507) is the list's, for each reader: these
+    // are wiki links, which `GET /nodes/{id}` gave as 0.
+    let nodes = PgNodeRepo::new(pool.clone());
+    for (subject, expected) in [(Some("owner-a"), 3), (None, 3), (Some("owner-b"), 1)] {
+        assert_eq!(
+            nodes.link_count(shared.id, subject).await.expect("count"),
+            expected,
+            "{subject:?}"
+        );
+    }
+    let lone = create_node(&pool, "owner-a", "count lone").await;
+    assert_eq!(nodes.link_count(lone.id, None).await.expect("count"), 0);
+}
+
+// ── An account's tags have a bound (#507) ────────────────────────────────────
+
+#[sqlx::test(migrations = "../migrations")]
+async fn an_account_holds_only_so_many_tags(pool: PgPool) {
+    use super::tag::{PgTagRepo, TagRepo};
+    use common::tag::{CreateTagRequest, MAX_TAGS, TOO_MANY_TAGS};
+    let tags = PgTagRepo::new(pool.clone());
+    let tag = |name: &str| CreateTagRequest {
+        name: name.to_string(),
+        color: "#3b82f6".to_string(),
+    };
+    // One short of the bound, by raw SQL.
+    sqlx::query(
+        "INSERT INTO tags (owner_id, name, color) \
+         SELECT 'owner-a', 'tag ' || n, '#000000' FROM generate_series(1, $1::bigint) n",
+    )
+    .bind(MAX_TAGS - 1)
+    .execute(&pool)
+    .await
+    .expect("seed");
+
+    // The last place is still free; the next create is refused in words
+    // that name no tag, and writes nothing.
+    tags.create("owner-a", tag("the last")).await.expect("last");
+    let refused = tags.create("owner-a", tag("one more")).await;
+    assert!(
+        matches!(&refused, Err(EmberTroveError::Validation(m)) if m == TOO_MANY_TAGS),
+        "{refused:?}"
+    );
+    let held: i64 = sqlx::query_scalar("SELECT count(*) FROM tags WHERE owner_id = 'owner-a'")
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(held, MAX_TAGS);
+
+    // A name already taken is still told as that, at the bound too.
+    let repeat = tags.create("owner-a", tag("the last")).await;
+    assert!(
+        matches!(
+            repeat,
+            Err(EmberTroveError::Validation(_) | EmberTroveError::AlreadyExists(_))
+        ),
+        "{repeat:?}"
+    );
+    // Per account: another one's creates are untouched.
+    tags.create("owner-b", tag("one more"))
+        .await
+        .expect("other");
 }
 
 // ── One visibility rule for the big lists (#281, 3.2) ────────────────────────

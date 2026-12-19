@@ -630,7 +630,14 @@ async fn get_node(
     Path(id): Path<Uuid>,
 ) -> Result<Json<ViewedNode>, ApiError> {
     require_viewer(state.permissions.as_ref(), &claims, NodeId(id)).await?;
-    let node = state.nodes.get(NodeId(id)).await?;
+    let mut node = state.nodes.get(NodeId(id)).await?;
+    // Its link count, as the node list gives it (#507): it read 0 here
+    // whatever links the node had. SECURITY: counted as the reader, so a
+    // link to a node they can't see is not counted.
+    node.edge_count = state
+        .nodes
+        .link_count(node.id, subject_scope(&claims))
+        .await?;
     // How many of its own dependencies are not met (S7b), for the page's
     // "Blocked" chip. SECURITY: counted as the reader, so a dependency
     // on a node they can't see is not counted (§14).
@@ -1201,9 +1208,20 @@ async fn list_tags_for_node(
     Ok(Json(tags))
 }
 
+/// What Activity keeps of a tag put on or taken off: the tag's id, and
+/// that a token did it when one did (#507), never the token's name.
+fn tag_change(tag_id: Uuid, via_token: bool) -> serde_json::Value {
+    let mut metadata = json!({ "tag_id": tag_id });
+    if via_token {
+        metadata["via_token"] = json!(true);
+    }
+    metadata
+}
+
 async fn attach_tag(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path((id, tag_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     require_editor(state.permissions.as_ref(), &claims, NodeId(id)).await?;
@@ -1225,7 +1243,7 @@ async fn attach_tag(
         NodeId(id),
         &claims,
         ActivityAction::TagAdded,
-        json!({ "tag_id": tag_id }),
+        tag_change(tag_id, caller.is_some()),
     )
     .await;
     Ok(StatusCode::NO_CONTENT)
@@ -1234,16 +1252,36 @@ async fn attach_tag(
 async fn detach_tag(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path((id, tag_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     require_editor(state.permissions.as_ref(), &claims, NodeId(id)).await?;
+    // SECURITY: a tag is its owner's (#507). An editor takes off their own
+    // tags; only an owner of the node takes off someone else's, so a
+    // co-editor's tag is never stuck there. To anyone else a tag that
+    // isn't theirs answers like one that doesn't exist, as in `attach_tag`.
+    // Only a 403 means "not an owner": any other error is kept.
+    let owns_node = match require_owner(state.permissions.as_ref(), &claims, NodeId(id)).await {
+        Ok(()) => true,
+        Err(ApiError::Forbidden(_)) => false,
+        Err(e) => return Err(e),
+    };
+    if !owns_node {
+        match state.tags.get(TagId(tag_id)).await {
+            Ok(tag) if common::tag::removable_by(&tag.owner_id, &claims.sub, owns_node) => {}
+            Ok(_) | Err(common::EmberTroveError::NotFound(_)) => {
+                return Err(ApiError::NotFound(format!("tag {tag_id} not found")));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
     state.tags.detach(NodeId(id), TagId(tag_id)).await?;
     log_activity(
         &state,
         NodeId(id),
         &claims,
         ActivityAction::TagRemoved,
-        json!({ "tag_id": tag_id }),
+        tag_change(tag_id, caller.is_some()),
     )
     .await;
     Ok(StatusCode::NO_CONTENT)

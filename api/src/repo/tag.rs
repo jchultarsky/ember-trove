@@ -3,13 +3,15 @@ use common::when::Timestamp;
 use common::{
     EmberTroveError,
     id::{NodeId, TagId},
-    tag::{CreateTagRequest, Tag, UpdateTagRequest},
+    tag::{CreateTagRequest, MAX_TAGS, TOO_MANY_TAGS, Tag, UpdateTagRequest},
 };
 use sqlx::PgPool;
 use uuid::Uuid;
 
 #[async_trait]
 pub trait TagRepo: Send + Sync {
+    /// `Validation` when the account already holds
+    /// [`MAX_TAGS`](common::tag::MAX_TAGS).
     async fn create(&self, owner_id: &str, req: CreateTagRequest) -> Result<Tag, EmberTroveError>;
     async fn get(&self, id: TagId) -> Result<Tag, EmberTroveError>;
     async fn list(&self, owner_id: &str) -> Result<Vec<Tag>, EmberTroveError>;
@@ -76,17 +78,23 @@ pub(crate) async fn list_all_on<'e, E: sqlx::PgExecutor<'e>>(
 #[async_trait]
 impl TagRepo for PgTagRepo {
     async fn create(&self, owner_id: &str, req: CreateTagRequest) -> Result<Tag, EmberTroveError> {
+        // The bound is checked in the statement that writes (#507). Two
+        // creates at once can both pass at the last free place, so an
+        // account can end a few over: it bounds the list's answer, it is
+        // not a quota (the companies' rule).
         let row = sqlx::query_as::<_, TagRow>(
             r#"
             INSERT INTO tags (owner_id, name, color)
-            VALUES ($1, $2, $3)
+            SELECT $1, $2, $3
+            WHERE (SELECT count(*) FROM tags WHERE owner_id = $1) < $4
             RETURNING id, owner_id, name, color, created_at
             "#,
         )
         .bind(owner_id)
         .bind(&req.name)
         .bind(&req.color)
-        .fetch_one(&self.pool)
+        .bind(MAX_TAGS)
+        .fetch_optional(&self.pool)
         .await
         .map_err(|e| match &e {
             sqlx::Error::Database(db_err)
@@ -95,7 +103,8 @@ impl TagRepo for PgTagRepo {
                 EmberTroveError::AlreadyExists(format!("tag '{}' already exists", req.name))
             }
             _ => EmberTroveError::Internal(format!("create tag failed: {e}")),
-        })?;
+        })?
+        .ok_or_else(|| EmberTroveError::Validation(TOO_MANY_TAGS.to_string()))?;
 
         Ok(row.into_tag())
     }
