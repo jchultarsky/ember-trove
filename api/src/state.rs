@@ -141,6 +141,16 @@ impl AppState {
             .count(route, status);
     }
 
+    /// Count what a token did, under the name the app counts the same
+    /// thing by (`common::usage::Event::ViaToken`). Call it only once the
+    /// write has succeeded.
+    pub fn count_token_action(&self, action: common::usage::Action) {
+        self.api_usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .did(action);
+    }
+
     /// Write what was counted since the last write. A failed write is
     /// logged and dropped, as a browser's failed send is.
     pub async fn flush_api_usage(&self) {
