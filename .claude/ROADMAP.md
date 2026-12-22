@@ -17,8 +17,9 @@ Dependabot ignores it until then.
   counted under the app's own action names (`token_action:<action>`) and
   shown beside the app's count, and the review, the prep sheet, Vaults,
   parking, the debrief, waiting-on and decisions get names. Counts from
-  before it hold none of this. Proposed next: a usage report with a
-  per-day series (owner asked 2026-12-21; not decided).
+  before it hold none of this. The usage report over time (weeks, rhythm,
+  features by purpose; `common::usage_report`) followed on 2026-12-21,
+  from the same counts: nothing new is stored.
 
 - **v4.2.0 shipped 2026-12-19** (PR #518, #517; no migration): the
   `files:delete` token scope (its Activity line written with the delete

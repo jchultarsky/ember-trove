@@ -24372,16 +24372,52 @@ async fn usage_counts_add_up_per_day_and_old_days_are_swept(pool: PgPool) {
         ),
         ("my_day", "node", 4)
     );
+    // The window day by day: each name once a day, a day's token calls
+    // as one row whatever their routes and outcomes.
+    sqlx::query(
+        "INSERT INTO usage_daily (day, event, count) VALUES
+           (CURRENT_DATE, 'api:ok:GET /nodes/{id}', 5),
+           (CURRENT_DATE, 'api:refused:closed', 2),
+           (CURRENT_DATE, 'token_action:note_added', 3)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let report = repo.report(30).await.unwrap();
+    let db_today: common::when::Date = sqlx::query_scalar("SELECT CURRENT_DATE")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(report.today, Some(db_today));
+    let earlier = db_today
+        .checked_sub(common::when::Duration::days(10))
+        .unwrap();
+    let said: Vec<(common::when::Date, &str, i64)> = report
+        .daily
+        .iter()
+        .map(|d| (d.day, d.name.as_str(), d.count))
+        .collect();
+    assert_eq!(
+        said,
+        vec![
+            (earlier, "page:node", 4),
+            (db_today, "action:note_added", 2),
+            (db_today, common::usage_report::API_CALLS, 7),
+            (db_today, "page:node", 6),
+            (db_today, "token_action:note_added", 3),
+        ]
+    );
     // A one-day window holds today only.
     let today = repo.report(1).await.unwrap();
     assert_eq!(today.days_recorded, 1);
+    assert!(today.daily.iter().all(|d| d.day == db_today));
 
     assert_eq!(repo.sweep().await.unwrap(), 1);
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_daily")
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(left, 3);
+    assert_eq!(left, 6);
 }
 
 /// Personal API tokens: the hash finds the token, the active cap holds,
