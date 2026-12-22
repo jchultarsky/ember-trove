@@ -11,7 +11,10 @@ review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
-- **Unreleased** (#520, owner decision 2026-12-21; no migration): the
+- **v4.4.0 shipped 2026-12-22** (PRs #521, #523, #524; no migration):
+  the usage report over time on Admin → Usage; the Agenda lists a task
+  due today (it vanished on its due date) and says when it has nothing;
+  and (#520, owner decision 2026-12-21) the
   `notes:edit` token scope. A token corrects the text of a token-written
   note at the version it read; never a typed note, a colour or a delete;
   no copy of the replaced words is kept.
@@ -24,7 +27,11 @@ Dependabot ignores it until then.
   parking, the debrief, waiting-on and decisions get names. Counts from
   before it hold none of this. The usage report over time (weeks, rhythm,
   features by purpose; `common::usage_report`) followed on 2026-12-21,
-  from the same counts: nothing new is stored.
+  from the same counts: nothing new is stored (shipped in 4.4.0).
+  **Next (owner decisions 2026-12-22):** the Agenda replaces My Day's
+  Today/Focus zone: Overdue first, then Today (focus tasks whatever
+  their date, due today, events), then three working days ahead, with
+  full task rows; Decisions stay separate; the Overdue section goes.
 
 - **v4.2.0 shipped 2026-12-19** (PR #518, #517; no migration): the
   `files:delete` token scope (its Activity line written with the delete
