@@ -124,9 +124,43 @@ impl UsageRepo for PgUsageRepo {
         .fetch_one(&self.pool)
         .await
         .map_err(db("report days"))?;
+        // The window day by day. A day's token calls are one row: by
+        // route and outcome the series would grow with every route. Both
+        // the pattern and the name are bound constants.
+        #[derive(sqlx::FromRow)]
+        struct D {
+            day: common::when::Date,
+            name: String,
+            count: i64,
+        }
+        let daily = sqlx::query_as::<_, D>(AssertSqlSafe(format!(
+            "SELECT day, CASE WHEN event LIKE $2 THEN $3 ELSE event END AS name,
+                    sum(count)::bigint AS count
+             FROM usage_daily WHERE day >= {since}
+             GROUP BY 1, 2 ORDER BY 1, 2"
+        )))
+        .bind(days)
+        .bind("api:%")
+        .bind(common::usage_report::API_CALLS)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db("report daily"))?;
+        let today: common::when::Date = sqlx::query_scalar("SELECT CURRENT_DATE")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db("report today"))?;
         Ok(UsageReport {
             days,
             days_recorded,
+            today: Some(today),
+            daily: daily
+                .into_iter()
+                .map(|r| common::usage_report::DayCount {
+                    day: r.day,
+                    name: r.name,
+                    count: r.count,
+                })
+                .collect(),
             events: events
                 .into_iter()
                 .map(|r| EventTotal {

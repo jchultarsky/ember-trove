@@ -577,6 +577,17 @@ pub struct UsageReport {
     pub events: Vec<EventTotal>,
     /// The most frequent first, at most [`REPORT_PATHS`].
     pub paths: Vec<PathTotal>,
+    /// The database's day the window ends on: the report's "today"
+    /// (2026-12-21). `None` from a release before it.
+    #[serde(default)]
+    #[schema(value_type = Option<String>, format = Date)]
+    pub today: Option<crate::when::Date>,
+    /// The window day by day, for the report over time
+    /// ([`crate::usage_report`]): each name's count on each day it has
+    /// one, with a day's token calls summed under
+    /// [`crate::usage_report::API_CALLS`]. By day, then name.
+    #[serde(default)]
+    pub daily: Vec<crate::usage_report::DayCount>,
 }
 
 /// The API's own count of calls made with tokens (#470) and of what they

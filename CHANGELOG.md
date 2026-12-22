@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Admin → Usage is a report over time.** Above the tables it now shows
+  three views of the same anonymous counts: actions each week done in the
+  app beside those done with an API token; the days of the window on which
+  the app and a token were used; and every feature by purpose (journal,
+  planning, readiness, people, finding things) with how often it was used
+  from each side, on how many days, and when last. A feature not used in
+  the window, or not for 30 days, is marked quiet. `GET /api/admin/usage`
+  answers the window day by day for it (`today`, `daily`), still names and
+  counts only; a day's token calls are one row.
+
 - **API tokens can correct a note** (#520, owner decision 2026-12-21). A
   new scope, `notes:edit`, opens `PATCH /api/notes/{id}` to a token for
   the text of a note that was written with a token, on a node its owner

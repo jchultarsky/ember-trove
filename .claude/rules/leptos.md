@@ -1227,7 +1227,16 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   a path: `visit` takes the pathname and keeps only its route. The Usage
   page's Actions table is `common::usage::actions_side_by_side`: one row
   per action, the app's count beside the tokens' (a dash where no token
-  route does it). Don't join or sum counts in the page. It puts `api:` names (token calls, counted by the API, #470) in a
+  route does it). Don't join or sum counts in the page.
+  Above the tables is the report over time (`weeks_chart`, `rhythm_strip`,
+  `features_table`), drawn from `common::usage_report` and shown only when
+  the answer has `today` and a series. Two series, one colour each in
+  every view (`APP_FILL` blue, `TOKEN_FILL` aqua; checked for colour-blind
+  separation on both surfaces), always named in words beside the colour,
+  and never a warm colour: these are information, not urgency. "Today" is
+  the report's, never `local_today()`. A week's group in the chart is the
+  hover and focus target (its whole slot), and says itself in the readout
+  line under the chart. It puts `api:` names (token calls, counted by the API, #470) in a
   table of their own (`usage-api`).
 - **Accessibility basics** (#281):
   - A row or card with `on:click` needs a keyboard way in: make its

@@ -530,7 +530,14 @@ CI job is too slow a feedback loop for selector work.
 - **Usage** (admin_usage.spec.ts): the tables are `usage-pages`,
   `usage-actions`, `usage-api` (token calls, #470) and `usage-paths`; a
   row is `usage-row` with `data-name`. An action's row
-  (`data-name="action:<name>"`) holds `in-app` and `with-token` cells. Token calls are written once a
+  (`data-name="action:<name>"`) holds `in-app` and `with-token` cells.
+  The report over time: `usage-weeks` (a week is `usage-week` with
+  `data-week="YYYY-MM-DD"`, its Monday; `focus()` it, then read
+  `usage-weeks-readout`), `usage-rhythm` (`usage-rhythm-row` with
+  `data-row` holds the name and "N of M days"; `usage-rhythm-cells`, also
+  with `data-row`, the day cells with `data-used`) and `usage-features` (`feature-row`
+  with `data-feature` and `data-quiet`, `feature-quiet`). The stubbed
+  report carries its own `today`, so no test there depends on the clock. Token calls are written once a
   minute by the API, so the page test serves the report; the counting
   itself is the route test's.
 - **Vault references** (#417, vault.spec.ts): a genuine chip is
