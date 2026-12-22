@@ -215,6 +215,68 @@ test('a notes:write token adds a note that History marks, and changes none', asy
   await expect(plain.getByTestId('note-via-token')).toHaveCount(0);
 });
 
+test('notes:edit corrects a token-written note at its version, and never a typed one', async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, `${NOTE_NODES}edit ${Date.now()}`);
+  const writer = asToken(await makeToken(page, 'e2e tok note writer', { notesWrite: true }));
+  const editor = asToken(await makeToken(page, 'e2e tok note editor', { also: ['notes:edit'] }));
+
+  const made = await request.post(`/api/nodes/${project.id}/notes`, {
+    ...writer,
+    data: { body: 'e2e tok note, wrong day' },
+  });
+  expect(made.status()).toBe(201);
+  const note = await made.json();
+  const typed = await (
+    await request.post(`/api/nodes/${project.id}/notes`, { data: { body: 'e2e tok typed by hand' } })
+  ).json();
+  const patch = (id: string, data: object) =>
+    request.fetch(`/api/notes/${id}`, { method: 'PATCH', ...editor, data });
+
+  // No version, or a colour: refused from the request alone.
+  expect((await patch(note.id, { body: 'x' })).status()).toBe(422);
+  expect(
+    (await patch(note.id, { body: 'x', color: 'rose', expected_updated_at: note.updated_at })).status(),
+  ).toBe(422);
+  // A stale version is a 412; a typed note is the missing one.
+  expect(
+    (await patch(note.id, { body: 'x', expected_updated_at: '2020-01-01T00:00:00Z' })).status(),
+  ).toBe(412);
+  expect(
+    (await patch(typed.id, { body: 'x', expected_updated_at: typed.updated_at })).status(),
+  ).toBe(404);
+
+  const fixed = await patch(note.id, {
+    body: 'e2e tok note, right day',
+    expected_updated_at: note.updated_at,
+  });
+  expect(fixed.status()).toBe(200);
+  const saved = await fixed.json();
+  expect(saved.created_at).toBe(note.created_at);
+  expect(saved.edited_at).toBeTruthy();
+  // The version it used is spent.
+  expect(
+    (await patch(note.id, { body: 'again', expected_updated_at: note.updated_at })).status(),
+  ).toBe(412);
+  // It adds and deletes nothing.
+  expect(
+    (await request.post(`/api/nodes/${project.id}/notes`, { ...editor, data: { body: 'x' } })).status(),
+  ).toBe(403);
+  expect((await request.delete(`/api/notes/${note.id}`, editor)).status()).toBe(403);
+
+  await page.goto(`/nodes/${project.id}`);
+  const card = page.getByTestId('history-note').filter({ hasText: 'e2e tok note, right day' });
+  await expect(card.getByTestId('note-edited')).toBeVisible();
+  await expect(card.getByTestId('note-via-token')).toHaveText(
+    'via API token \u201ce2e tok note editor\u201d',
+  );
+  await expect(
+    page.getByTestId('history-note').filter({ hasText: 'e2e tok typed by hand' }),
+  ).toBeVisible();
+});
+
 test('a nodes:write token saves a body or a Brief at the version it read, marked, and nothing else', async ({
   page,
   request,

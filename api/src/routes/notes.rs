@@ -160,21 +160,71 @@ async fn create_note_on_node(
     ))
 }
 
+/// The body of `PATCH /notes/:note_id` as it arrived: whether a colour
+/// and a version were sent decides a token's edit
+/// (`common::api_token::note_edit_refusal`), and [`UpdateNoteRequest`]
+/// can't say (its colour has a default).
+#[derive(serde::Deserialize)]
+struct UpdateNoteBody {
+    body: String,
+    #[serde(default)]
+    color: Option<String>,
+    #[serde(default)]
+    expected_updated_at: Option<common::when::Timestamp>,
+}
+
 /// PATCH /notes/:note_id — edit an existing note: its author only, while
 /// they can still write on its node.
+///
+/// With a token (`notes:edit`, #520): the words only, of a note that was
+/// written with a token, at the version read. The mark becomes this
+/// token's. A session's edit is as it was, and reads no version.
 async fn update_note(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<TokenCaller>>,
     Path(note_id): Path<Uuid>,
-    Json(req): Json<UpdateNoteRequest>,
+    Json(sent): Json<UpdateNoteBody>,
 ) -> Result<Json<SavedNote>, ApiError> {
+    // From the request alone, before anything is looked up.
+    if caller.is_some()
+        && let Some(why) = common::api_token::note_edit_refusal(
+            sent.color.is_some(),
+            sent.expected_updated_at.is_some(),
+        )
+    {
+        return Err(ApiError::Validation(why.to_string()));
+    }
+    let req = UpdateNoteRequest {
+        body: sent.body,
+        color: sent
+            .color
+            .unwrap_or_else(|| common::note::DEFAULT_NOTE_COLOR.to_string()),
+    };
     req.validate()
         .map_err(|e| ApiError::Validation(e.to_string()))?;
 
-    let note = state
-        .notes
-        .update(NoteId(note_id), actor(&claims), req)
-        .await?;
+    let note = match (caller, sent.expected_updated_at) {
+        (Some(Extension(token)), Some(expected)) => {
+            state
+                .notes
+                .correct(
+                    NoteId(note_id),
+                    actor(&claims),
+                    &req.body,
+                    expected,
+                    &token.via(),
+                )
+                .await?
+        }
+        // A token with no version was refused above.
+        _ => {
+            state
+                .notes
+                .update(NoteId(note_id), actor(&claims), req)
+                .await?
+        }
+    };
     Ok(Json(saved(&state, &claims, note).await?))
 }
 

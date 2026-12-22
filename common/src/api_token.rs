@@ -44,7 +44,8 @@ pub enum Scope {
     /// Read nodes, their links, notes, tasks and History; search; the graph.
     #[serde(rename = "nodes:read")]
     NodesRead,
-    /// Add notes to nodes the owner may edit (stage 2). Never edit or
+    /// Add notes to nodes the owner may edit (stage 2). Never edit (that
+    /// is [`Scope::NotesEdit`]) or
     /// delete one: an agent appends, the person curates.
     #[serde(rename = "notes:write")]
     NotesWrite,
@@ -136,6 +137,12 @@ pub enum Scope {
     /// stays `nodes:read`'s.
     #[serde(rename = "tags:write")]
     TagsWrite,
+    /// Correct a note that was written with a token (#520, owner decision
+    /// 2026-12-21), at the version that was read. Never a note typed in
+    /// the app, never a colour, never a delete. Its own scope, implied by
+    /// nothing: a note has no versions, so the words replaced are gone.
+    #[serde(rename = "notes:edit")]
+    NotesEdit,
 }
 
 /// The largest file a token may upload: the app's own limit (#517, owner
@@ -173,6 +180,7 @@ impl Scope {
         Scope::TagsWrite,
         Scope::FilesDelete,
         Scope::NodesRename,
+        Scope::NotesEdit,
     ];
 
     #[must_use]
@@ -197,6 +205,7 @@ impl Scope {
             Scope::TagsWrite => "tags:write",
             Scope::FilesDelete => "files:delete",
             Scope::NodesRename => "nodes:rename",
+            Scope::NotesEdit => "notes:edit",
         }
     }
 
@@ -228,6 +237,7 @@ impl Scope {
             Scope::TagsWrite => "create or attach tags",
             Scope::FilesDelete => "delete files",
             Scope::NodesRename => "rename nodes",
+            Scope::NotesEdit => "correct notes",
         }
     }
 
@@ -241,8 +251,8 @@ impl Scope {
                  export stay closed."
             }
             Scope::NotesWrite => {
-                "Add notes to nodes you can edit. A token can't change or delete a note, and \
-                 each note it adds says so in History."
+                "Add notes to nodes you can edit. It can't change or delete a note (changing \
+                 one is notes:edit), and each note it adds says so in History."
             }
             Scope::NodesWrite => {
                 "Change the body of a node you can edit, and a Project's Brief, always at the \
@@ -322,6 +332,13 @@ impl Scope {
                  the token made the change, and [[links]] to the old title stop leading to the \
                  node, as after a rename in the app."
             }
+            Scope::NotesEdit => {
+                "Change the text of a note that was written with a token, on a node you can \
+                 still edit, at the version it read. Never a note typed in the app, and \
+                 never its colour. A note has no versions: the words it replaces are gone. \
+                 The note says it was edited and names this token to you. A token can't \
+                 delete a note; to read one it needs nodes:read."
+            }
             Scope::ProjectsClose => {
                 "Close a Project you can edit, as complete or cancelled; it needs nodes:write \
                  too. There is no confirmation: what is still open under the project closes \
@@ -368,6 +385,10 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     // notes:write (stage 2): adding a note, never changing or deleting one.
     ("POST", "/nodes/{node_id}/notes", Scope::NotesWrite),
     ("POST", "/notes", Scope::NotesWrite),
+    // notes:edit (#520): the text of a token-written note, at its version
+    // (`note_edit_refusal`; the rest is the repo's `correct`). Delete and
+    // restore stay closed.
+    ("PATCH", "/notes/{note_id}", Scope::NotesEdit),
     // nodes:write (stage 3): a body (and nothing else of the node, checked
     // in the route; a title also needs `nodes:rename`, `rename_refusal`)
     // and a Brief, each at a stated version.
@@ -464,6 +485,27 @@ pub fn rename_refusal(
     (req.title.is_some() && !scopes.contains(&Scope::NodesRename))
         .then_some("this token's scopes don't include renaming a node; a title needs nodes:rename")
 }
+
+/// Why a token's `PATCH /notes/{note_id}` is refused, from the request
+/// alone, or `None` when it may go on (#520). A token changes a note's
+/// words and nothing else, and always says which version it read: a note
+/// has no versions, so it must never write over an edit it has not seen.
+///
+/// A colour is refused, not dropped (#465's lesson: a field read past
+/// reads as "it worked"); the edit leaves the stored colour.
+#[must_use]
+pub fn note_edit_refusal(color_sent: bool, version_sent: bool) -> Option<&'static str> {
+    if color_sent {
+        return Some("a token may change a note's text only, not its colour");
+    }
+    (!version_sent).then_some(
+        "a token's edit must carry expected_updated_at, the note's updated_at as it read it",
+    )
+}
+
+/// The 412 of a token's edit of a note changed since it was read.
+pub const NOTE_CHANGED: &str =
+    "the note changed since it was read; read it again and send its updated_at";
 
 /// Why a token may not declare `state` on a Project, from its scopes
 /// alone, or `None` when it may (#465). The route needs `nodes:write`
@@ -1427,6 +1469,28 @@ mod tests {
     }
 
     #[test]
+    fn a_tokens_note_edit_carries_its_version_and_no_colour() {
+        assert_eq!(note_edit_refusal(false, true), None);
+        let no_version = note_edit_refusal(false, false).expect("refused");
+        assert!(no_version.contains("expected_updated_at"), "{no_version}");
+        // A colour is refused whether or not the version came with it.
+        for version in [true, false] {
+            let colour = note_edit_refusal(true, version).expect("refused");
+            assert!(colour.contains("colour"), "{colour}");
+        }
+        assert_eq!(Scope::parse("notes:edit"), Some(Scope::NotesEdit));
+        // Ticked for nobody, and ticking anything else doesn't bring it.
+        for s in Scope::ALL.iter().filter(|s| **s != Scope::NotesEdit) {
+            assert!(!ticked(&[], *s, true).contains(&Scope::NotesEdit), "{s:?}");
+        }
+        assert!(
+            Scope::NotesEdit
+                .describes()
+                .contains("words it replaces are gone")
+        );
+    }
+
+    #[test]
     fn nodes_read_only_reads_and_notes_write_only_adds_notes() {
         for (m, p, s) in ROUTES {
             match s {
@@ -1490,6 +1554,9 @@ mod tests {
                 // Opens no route of its own (#517): a title rides on
                 // `nodes:write`'s save (`rename_refusal`).
                 Scope::NodesRename => panic!("{m} {p}"),
+                Scope::NotesEdit => {
+                    assert!(*m == "PATCH" && *p == "/notes/{note_id}", "{m} {p}");
+                }
                 Scope::TasksWrite => assert!(
                     (*m == "POST" && ["/nodes/{node_id}/tasks", "/tasks"].contains(p))
                         || (*m == "PATCH" && *p == "/tasks/{id}"),
@@ -1528,9 +1595,16 @@ mod tests {
                 ),
             }
         }
-        // A token changes or deletes no note, and adds nothing else.
+        // No token deletes or restores a note, and `notes:write` adds
+        // nothing else. The edit is `notes:edit`'s alone (#520).
+        for s in Scope::ALL {
+            assert_eq!(
+                token_may_call(&[*s], "PATCH", "/api/notes/{note_id}"),
+                *s == Scope::NotesEdit,
+                "{s:?}"
+            );
+        }
         for (m, p) in [
-            ("PATCH", "/api/notes/{note_id}"),
             ("DELETE", "/api/notes/{note_id}"),
             ("POST", "/api/notes/{note_id}/restore"),
             ("POST", "/api/notes/feed"),
