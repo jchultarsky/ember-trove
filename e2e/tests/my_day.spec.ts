@@ -83,7 +83,7 @@ test('long task titles wrap on phone widths, truncate on desktop', async ({
   }
 });
 
-test('overdue tasks group into a foldable section', async ({ page, request }) => {
+test('overdue tasks lead the Agenda', async ({ page, request }) => {
   const title = `e2e overdue ${Date.now()}`;
   const project = await host(request);
   await addTask(request, project.id, { title, due_date: localISO(-3) });
@@ -95,10 +95,9 @@ test('overdue tasks group into a foldable section', async ({ page, request }) =>
     const row = section.locator('[data-task-id]', { hasText: title });
     await expect(row).toBeVisible();
 
-    // Folding hides the rows but keeps the header with the count.
-    await section.getByText(/Overdue · \d+/).click();
-    await expect(row).not.toBeVisible();
-    await expect(section.getByText(/Overdue · \d+/)).toBeVisible();
+    // Part of the Agenda, as a full row; nothing folds it away.
+    await expect(page.getByTestId('agenda').getByTestId('overdue-section')).toBeVisible();
+    await expect(row.locator('button[title="Toggle done"]')).toBeVisible();
   } finally {
     await request.delete(`/api/nodes/${project.id}`);
   }

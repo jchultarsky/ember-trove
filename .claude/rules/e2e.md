@@ -141,8 +141,10 @@ CI job is too slow a feedback loop for selector work.
   node, so deleting a spec's nodes is not enough on a retry: empty both
   identities' Focus before and after each test (`wipeFocus` in
   focus.spec.ts).
-- **My Day's zones have test ids** (2026-11-13, S5a): `zone-today`,
-  `zone-backlog`, and `overdue-section` (which holds `zone-overdue`). A
+- **My Day's zones have test ids** (2026-11-13, S5a): `zone-today`
+  and `overdue-section` (which holds `zone-overdue`), both inside the
+  Agenda since 2026-12-22 and there only when they hold a task, and
+  `zone-backlog`. A
   task row is `[data-task-id="<uuid>"]` in every list; its state badge is
   `task-state`, its completion day `task-completed`. The pickers in the
   task editor are `priority-picker` and `state-picker`, radio groups:
@@ -315,7 +317,7 @@ CI job is too slow a feedback loop for selector work.
 - **Decisions** (#467, decisions.spec.ts): the zone is
   `zone-decisions`, the badge `task-decision`, the editor's switch
   `decision-switch` (a checkbox). The Agenda's task rows are
-  `agenda-task` with `data-agenda-task`. The review's sweep is
+  ordinary `[data-task-id]` rows inside `agenda`. The review's sweep is
   `review-undated`, its rows `review-undated-task` with
   `data-undated-task`, the date box `undated-day`; the buttons are named
   "Date …", "Mark … as a decision", "Keep … undated for four weeks". The
@@ -374,14 +376,20 @@ CI job is too slow a feedback loop for selector work.
   a `<title>`. Tasks are hidden until the legend's "Tasks" button is
   pressed. Drag one with in-page touch events, as for nodes, and read
   `vertex_positions` from `GET /api/graph`. Fixtures hold `e2e gx`.
-- **The Agenda** (#453, agenda.spec.ts): `agenda`, with `agenda-day`
-  (`data-date`) holding an `h3` of its words and `agenda-event` rows
-  (`agenda-time`, `agenda-label`, `agenda-node`, `agenda-prep`). Other
-  specs' events can be in the window: filter rows by the spec's stamp,
-  and fake `/api/events` (`isEvents`) and `/api/tasks/all` to test the
-  empty strip, which is `agenda-empty` inside `agenda` (words, not
-  absence, since 2026-12-22). The
-  window's last day is two working days on (`lastOffset`).
+- **The Agenda** (agenda.spec.ts; My Day's main list since 2026-12-22):
+  `agenda`, holding `overdue-section` (`zone-overdue`) and `agenda-day`s
+  (`data-date`, an `h3` of its words) with `agenda-event` rows
+  (`agenda-time`, `agenda-label`, `agenda-node`, `agenda-prep`) and task
+  rows, which are ordinary `[data-task-id]` rows: Today's are in
+  `zone-today`, a later day's in `agenda-tasks`. There is no separate
+  Today zone and no fold on Overdue. A row's tick is
+  `button[title="Toggle done"]` (not a checkbox role); a carried one has
+  `carryover-prompt`. `zone-today` and `overdue-section` exist only when
+  they hold a task: wait on a row, or on `zone-backlog`, which is always
+  there. Other specs' tasks and events can be on it: filter by the
+  spec's stamp, and fake `/api/events` (`isEvents`) and `/api/tasks/all`
+  to test the empty line (`agenda-empty`). The window's last day is three
+  working days on (`lastOffset`).
 - **The prep sheet** (#449, prep_sheet.spec.ts): `prep-sheet`, with
   `prep-brief`, `prep-moves` (`prep-we-owe`, `prep-they-owe`; a row is
   `prep-task` with `data-prep-task`, its age `prep-changed`),
