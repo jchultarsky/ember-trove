@@ -8,9 +8,14 @@
 //!   listed and in what order is `common::agenda::agenda`; whether Prep
 //!   is offered is `offers_prep` (the event's `node_kind`, as the server
 //!   answered it).
-//! - **No empty state and no skeleton**: while loading, and with nothing
-//!   in the window, the strip is not there. A failed read is one line and
-//!   a retry (`LoadError`): My Day's tasks below are untouched.
+//! - **No skeleton, and an empty state in words** (owner decision,
+//!   2026-12-22): while loading the strip is not there. With nothing to
+//!   list it stays and says so (`common::agenda::nothing_words`,
+//!   `agenda-empty`), but only once the tasks read has answered well too:
+//!   "nothing" must not be said over tasks not yet read or not readable
+//!   (the backlog below says a failed tasks read). A failed events read
+//!   is one line and a retry (`LoadError`): My Day's tasks below are
+//!   untouched.
 //! - A title, a label and a name are text. A node's name and Prep are
 //!   `<a href>`.
 //! - **Tasks due on the later days** (#467) come from My Day's own read of
@@ -24,7 +29,7 @@
 //!   day it was carried from (`carried_from`, `agenda-carried`), as text
 //!   only: keeping or removing it is the row's own control below.
 
-use common::agenda::{agenda, carried_from, in_focus, offers_prep, window};
+use common::agenda::{agenda, carried_from, in_focus, nothing_words, offers_prep, window};
 use common::event::ListedEvent;
 use common::task::MyDayTask;
 use common::when::Strf;
@@ -46,7 +51,9 @@ pub fn AgendaStrip(
     let (from, to) = window(today);
     let read = LocalResource::new(move || crate::api::fetch_events(from, to));
     move || {
-        let open: Vec<MyDayTask> = tasks.get().and_then(Result::ok).unwrap_or_default();
+        let tasks_read = tasks.get();
+        let tasks_known = matches!(tasks_read, Some(Ok(_)));
+        let open: Vec<MyDayTask> = tasks_read.and_then(Result::ok).unwrap_or_default();
         read.get().and_then(|answer| match answer {
             Err(_) => Some(
                 view! {
@@ -58,7 +65,29 @@ pub fn AgendaStrip(
             ),
             Ok(list) => {
                 let days = agenda(&list.events, &open, today);
-                (!days.is_empty()).then(|| {
+                if days.is_empty() {
+                    // Said only when both reads answered well.
+                    return tasks_known.then(|| {
+                        view! {
+                            <section
+                                data-testid="agenda"
+                                aria-labelledby="agenda-h"
+                                class="rounded-lg border border-stone-200 dark:border-stone-800
+                                    bg-white dark:bg-stone-900 px-4 py-3 flex flex-wrap items-baseline gap-x-3 gap-y-1"
+                            >
+                                <h2 id="agenda-h" class="text-xs font-semibold uppercase tracking-wide
+                                    text-stone-500 dark:text-stone-400">
+                                    "Agenda"
+                                </h2>
+                                <p class="text-sm text-stone-500 dark:text-stone-400" data-testid="agenda-empty">
+                                    {nothing_words(today)}
+                                </p>
+                            </section>
+                        }
+                        .into_any()
+                    });
+                }
+                Some(()).map(|()| {
                     view! {
                         <section
                             data-testid="agenda"

@@ -10,6 +10,8 @@
 //! - The days are the reader's own (`local_today` in the page), as on
 //!   the Calendar. The events come from the calendar's read, which holds
 //!   its own rule of sight.
+//! - **An empty window is said** ([`nothing_words`], owner decision
+//!   2026-12-22): the strip is always there once its reads have answered.
 //! - **Tasks due on the later days** (#467, the "Tomorrow" proposal): a
 //!   task still to do, due after today inside the window, from My Day's
 //!   own read of the reader's open tasks. Not one My Day already shows
@@ -174,6 +176,18 @@ pub fn agenda(events: &[ListedEvent], tasks: &[MyDayTask], today: Date) -> Vec<A
     days
 }
 
+/// What the Agenda says when [`agenda`] lists nothing (owner decision,
+/// 2026-12-22): the strip stays, and says how far it looked. Hidden, an
+/// empty window read as "the Agenda is broken" the morning after its
+/// only tasks came due. The window is at most five days, so a weekday's
+/// name says which day.
+#[must_use]
+pub fn nothing_words(today: Date) -> String {
+    use crate::when::Strf;
+    let (_, to) = window(today);
+    format!("Nothing on the agenda through {}.", to.strf("%A"))
+}
+
 /// Whether a row offers its node's prep sheet: the node is one that has
 /// one (a Project, the prep page's own rule).
 #[must_use]
@@ -220,6 +234,20 @@ mod tests {
             debriefed: false,
             no_debrief_needed: false,
         }
+    }
+
+    #[test]
+    fn an_empty_agenda_says_how_far_it_looked() {
+        assert_eq!(
+            nothing_words(day(9)),
+            "Nothing on the agenda through Friday."
+        );
+        // Over a weekend the last day is the second working day.
+        assert_eq!(
+            nothing_words(day(11)),
+            "Nothing on the agenda through Tuesday."
+        );
+        assert!(agenda(&[], &[], day(9)).is_empty());
     }
 
     #[test]

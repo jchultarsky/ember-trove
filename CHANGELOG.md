@@ -6,6 +6,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- My Day's Agenda stays on screen when it has nothing to list and says
+  how far it looked ("Nothing on the agenda through Thursday."). It used
+  to disappear, which read as broken the morning after its only tasks
+  came due. It is still not shown while loading, or when the tasks could
+  not be read.
+
 ### Added
 
 - **Admin → Usage is a report over time.** Above the tables it now shows
