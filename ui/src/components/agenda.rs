@@ -18,7 +18,7 @@
 //!   untouched.
 //! - A title, a label and a name are text. A node's name and Prep are
 //!   `<a href>`.
-//! - **Tasks due on the later days** (#467) come from My Day's own read of
+//! - **Tasks due in the window, today included** (#467) come from My Day's own read of
 //!   the open tasks (`tasks`), never a read of the strip's own; which ones
 //!   is `common::agenda::listed_task`. A failed or pending tasks read
 //!   leaves the events on screen. A task row goes to the task's row on My

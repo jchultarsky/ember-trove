@@ -718,6 +718,9 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   Every task in My Day's focus list is on the Agenda's Today
   (`agenda::in_focus`, #482), whatever its due date; only finishing it
   or taking it off My Day removes it. Don't filter it by date again.
+  A task due today that is not in the focus list is on Today too
+  (2026-12-22): no zone above shows it, and left out it vanished on its
+  due date.
 - **The prep sheet is a view over reads that exist** (#449;
   `prep_sheet.rs`, rules in `common::prep`): the node, its Brief, tasks,
   events (`NodeEvents`), People, the reader's own company links, notes

@@ -6,6 +6,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- My Day's Agenda lists a task on the day it is due. A task due today
+  that was not in the focus list was shown nowhere above the Backlog: the
+  Agenda listed it under "Tomorrow" the day before and dropped it on the
+  day itself.
+
 ### Changed
 
 - My Day's Agenda stays on screen when it has nothing to list and says
