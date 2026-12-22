@@ -6,6 +6,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-22
+
+My Day is one list of what to do next: the Agenda. No migration.
+
+### Changed
+
+- **My Day is one list of what to do next** (owner decisions,
+  2026-12-22). The Agenda is now the page's main list: overdue tasks
+  first, then Today (every task marked for today whatever its due date,
+  tasks due today, and today's events), then each of the next three
+  working days (it was two). Every task on it is a full row: tick it,
+  mark it for today or take it off, edit it. The separate "Today" zone
+  and the folding Overdue section are gone, since the Agenda holds both;
+  Decisions stay pinned above, and the Backlog below holds everything
+  else. Dropping a task on the Agenda marks it for today.
+
 ## [4.4.0] - 2026-12-22
 
 A usage report over time, a token scope to correct a token-written note,

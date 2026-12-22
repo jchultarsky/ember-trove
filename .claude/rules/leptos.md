@@ -139,8 +139,8 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   only.
 - **A My Day row decides with `MyDayTask::in_my_day` /
   `in_overdue_zone`**, never with the task alone: they carry the
-  project's state. Both zones filter their own feed with the same rule
-  (the feeds are fetched apart). `KanbanTaskRow` takes `project_state`
+  project's state. The Agenda and the Backlog are split by one listing
+  (`common::agenda::agenda`), built on those rules. `KanbanTaskRow` takes `project_state`
   and says "Project parked" (`quiet_project_badge_view`) on a row whose
   project is not active. `toggle_done` takes the project's state too:
   only a task that was carried into Today is stamped "done today".
@@ -150,7 +150,7 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   line, and `j`/`k` reach them only while it is open. Closed on every
   load (`show_set_aside`), like the dashboard's `ParkedGroup`. Never
   hide them outright: the count says they exist. The Agenda leaves them
-  out (`agenda::listed_task`). Search and node pages are not filtered.
+  out (`common::agenda::agenda`), but for one its person marked for today. Search and node pages are not filtered.
 - **Parking asks for a handover note** (#443). `project_state::declare`
   with Parked opens the app's one park dialog
   (`modals/park_handover.rs`, mounted in `Layout`): the Brief editor in
@@ -705,22 +705,26 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     name is text. It opens on double-click, Enter or a tap, as a node
     does.
   - The tag filter and the orphans lens hide the new kinds.
-- **The Agenda on My Day** (#453; `agenda.rs`, rules in
-  `common::agenda`) is the calendar's events read over `window(today)`
-  (today plus two working days, the reader's own `local_today`). What it
-  lists and in what order is `agenda`; Prep is `offers_prep`, from the
-  event's `node_kind` as the server answered it. No skeleton: loading is no
-  strip. Nothing to list is said in words (`nothing_words`,
-  `agenda-empty`; owner decision 2026-12-22), and only when the tasks
-  read answered well too; a failed events read is a `LoadError`. My Day's Enter key leaves a focused link to the
-  browser (`active_element_is_link`): Enter on an Agenda link opened the
-  highlighted task.
-  Every task in My Day's focus list is on the Agenda's Today
-  (`agenda::in_focus`, #482), whatever its due date; only finishing it
-  or taking it off My Day removes it. Don't filter it by date again.
-  A task due today that is not in the focus list is on Today too
-  (2026-12-22): no zone above shows it, and left out it vanished on its
-  due date.
+- **The Agenda is My Day's main list** (#453; owner decisions
+  2026-12-22: it replaced the Today/Focus zone and the Overdue section).
+  `AgendaZone` in `my_day_view.rs` draws `common::agenda::agenda(events,
+  feed, open, today)`: Overdue, Today (the focus list, due today, events),
+  then three working days ahead. Don't filter, order or place a task in
+  the page.
+  - Three reads: the calendar's events over `window(today)`, My Day's
+    feed (it holds tasks finished today), and the open tasks. Each fails
+    on its own; "nothing" (`nothing_words`, `agenda-empty`) is said only
+    when all three answered well. A failed feed is a `LoadError` in the
+    Agenda's place; failed events are a line inside it.
+  - Every task is the shared `KanbanTaskRow` (`zone` is `Today` for a
+    task `in_focus`, else `Backlog`: it decides ☀ or ×). A task is on the
+    page once: the Backlog is what `Agenda::holds` does not, less
+    Decisions and what is marked for today. The keyboard's order
+    (`flat_tasks`) is built from the same listing.
+  - A drop on the Agenda marks for today, on the Backlog takes off
+    (`drop_task`). An event row is `agenda::agenda_row`.
+  - My Day's Enter key leaves a focused link to the browser
+    (`active_element_is_link`).
 - **The prep sheet is a view over reads that exist** (#449;
   `prep_sheet.rs`, rules in `common::prep`): the node, its Brief, tasks,
   events (`NodeEvents`), People, the reader's own company links, notes
@@ -771,13 +775,12 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
 - **Decisions and undated work** (#467):
   - My Day's **Decisions** zone is filtered from the page's `/tasks/all`
     read with `MyDayTask::asks_for_decision`; a pinned task is in no
-    other zone (Today waits for that read before leaving one out). It
+    other zone (`agenda::in_focus` leaves it out of the Agenda). It
     takes no drop. The switch is `DecisionSwitch` in the shared
     `TaskEditor`, part of the draft and Save, shown only while the
     picked state is Open; `changed_decision` sends it only when changed.
-  - The **Agenda's tasks** come from My Day's own read, handed to
-    `AgendaStrip` (`tasks`); which ones is `common::agenda::listed_task`.
-    A task row carries `data-agenda-task`, never `data-task-id`.
+  - The **Agenda's tasks** come from My Day's own reads; which ones is
+    `common::agenda::agenda` (a pinned task is on Decisions alone).
   - The **review's sweep** (`UndatedSection`) is the tasks read plus the
     reader's keeps; `common::review::undated` decides. Each row's write
     applies at once and the row leaves.

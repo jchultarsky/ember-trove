@@ -74,13 +74,13 @@ test('a decision pins a task to My Day, and leaving Open clears it', async ({ pa
 test('the agenda lists a task due today or on a later day', async ({ page, request }) => {
   const stamp = Date.now();
   const project = await createProject(request, `${PREFIX}agenda ${stamp}`);
-  // Tomorrow is always in the window (today and two working days on).
+  // Tomorrow is always in the window (today and three working days on).
   const task = await addTask(request, project.id, {
     title: `due tomorrow ${stamp}`,
     due_date: localISO(1),
   });
   await myDay(page);
-  const row = page.locator(`[data-agenda-task="${task.id}"]`);
+  const row = page.getByTestId('agenda').locator(`[data-task-id="${task.id}"]`);
   await expect(row).toBeVisible();
   await expect(row).toContainText(`due tomorrow ${stamp}`);
   // Due today and in no focus list: no zone above shows it, so the
@@ -91,7 +91,7 @@ test('the agenda lists a task due today or on a later day', async ({ page, reque
   });
   await myDay(page);
   const todays = page.locator(`[data-testid="agenda-day"][data-date="${localISO(0)}"]`);
-  await expect(todays.locator(`[data-agenda-task="${today.id}"]`)).toBeVisible();
+  await expect(todays.locator(`[data-task-id="${today.id}"]`)).toBeVisible();
 });
 
 test('the review sweeps undated tasks: date, decide or keep', async ({ page, request }) => {

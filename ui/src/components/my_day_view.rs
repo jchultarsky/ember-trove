@@ -1,44 +1,40 @@
-//! My Day — two-zone vertical Kanban (v2.6.0+) with keyboard triage (v2.7.0).
+//! My Day: what to do next, across every Project.
 //!
-//! Top zone:  tasks with `focus_date` set and on-or-before today — "what I'm
-//!            doing today".  Sticky: once committed to My Day a task stays
-//!            here until completed or removed; it never auto-drops at midnight.
-//! Bottom:    every open task with no `focus_date` (or a future one) — the
-//!            "everything else" backlog.
+//! Top to bottom (owner decisions, 2026-12-22):
+//! - **Decisions** (#467): tasks that wait for a decision, pinned.
+//! - **Agenda**: overdue tasks; today (the focus list whatever the due
+//!   dates, tasks due today, today's events); then each of the next three
+//!   working days. It took the place of the Today/Focus zone and of the
+//!   Overdue section. What it lists is `common::agenda::agenda`; the page
+//!   only draws it.
+//! - **Backlog**: every other task still to do, with a closed fold for the
+//!   tasks of parked projects (#478).
+//!
+//! Every task row is the shared `KanbanTaskRow`: tick it, mark it for
+//! today (☀) or take it off (×), edit it. A task marked for today stays
+//! on the Agenda's Today until it is finished or taken off; one carried
+//! from an earlier day says so on its row.
 //!
 //! ## Mouse + touch
 //!
-//! Tap the ☀ "Add to today" button (in backlog) or × "Remove from today"
-//! button (in today) on any row.  Drag the row body across the divider
-//! (desktop only — touch never fires HTML5 dragstart).  Both paths run
-//! the same `PATCH /api/tasks/:id`.
+//! Tap ☀ / × on a row, or drag a row onto the Agenda (marks it for today)
+//! or onto the Backlog (takes it off). Both run `PATCH /api/tasks/:id`.
 //!
-//! ## Keyboard (v2.7.0)
+//! ## Keyboard
 //!
-//! Global keydown handler attached while this view is mounted.  Skipped
-//! when an `<input>`, `<textarea>`, `<select>`, `[contenteditable]`, or
-//! a `<button>` has focus, so typing in the inline edit form, or
-//! tabbing to action buttons, never triggers a shortcut.
+//! A window keydown handler while this view is mounted, skipped while a
+//! field, a button or a task editor has the focus.
 //!
-//!   `j` / `↓`   focus next row (across both zones, in display order)
-//!   `k` / `↑`   focus previous row
-//!   `Enter`     open the focused task in its parent node
-//!   `Space`     toggle done on the focused task
-//!   `t`         toggle the focused task between Today and Backlog
-//!   `e`         open inline edit on the focused task
-//!   `d`         delete the focused task
-//!
-//! `s` (snooze) is intentionally absent — `focus_date` is binary in this
-//! model (today | None), so "snooze" is the same gesture as "remove from
-//! today" (the `t` toggle from the Today zone).
-//!
-//! ## Carry-over
-//!
-//! Tasks committed to a previous day that aren't done stay in the Today
-//! zone (sticky My Day) with a small "carried from May 2" badge (rendered
-//! by `KanbanTaskRow`) so the user sees how long they've lingered.  They
-//! leave My Day only when completed or tapped/dragged back to the backlog.
+//!   `j` / `↓`   next row, in the order shown
+//!   `k` / `↑`   previous row
+//!   `Enter`     open the task in its node
+//!   `Space`     toggle done
+//!   `t`         mark for today, or take off
+//!   `e`         edit in place
+//!   `d`         delete
 
+use common::agenda::{Agenda, agenda, in_focus, nothing_words, window};
+use common::event::EventList;
 use common::id::TaskId;
 use common::task::{MyDayTask, UpdateTaskRequest};
 #[allow(unused_imports)]
@@ -91,61 +87,61 @@ pub fn MyDayView() -> impl IntoView {
     // Saved inline-editor heights for the rows.
     TaskEditorHeights::provide();
 
-    // ── Flat task list in display order — fed to the keyboard handler.
-    // Today zone first, backlog second.  Updated whenever either
-    // resource changes.  Stored in a separate signal (vs derived from
-    // resources every keypress) so the keydown handler can read it
-    // untracked without touching the reactive graph.
-    // Overdue section fold state — expanded by default, session-local.
-    let show_overdue = RwSignal::new(true);
+    // The Agenda's events: the calendar's read over the window.
+    let (from, to) = window(today);
+    let events = LocalResource::new(move || crate::api::fetch_events(from, to));
+
     // The fold of tasks on parked or closed projects (#478): closed by
     // default (owner decision, 2026-12-14), session-local.
     let show_set_aside = RwSignal::new(false);
 
+    // The Agenda as it stands: one rule (`common::agenda::agenda`) over
+    // the three reads. A read still on its way, or failed, counts as
+    // empty here; each zone says its own failure.
+    let listing = move || -> Agenda {
+        let feed = today_tasks.get().and_then(Result::ok).unwrap_or_default();
+        let open = all_open.get().and_then(Result::ok).unwrap_or_default();
+        let evs = events
+            .get()
+            .and_then(Result::ok)
+            .map(|l: EventList| l.events)
+            .unwrap_or_default();
+        agenda(&evs, &feed, &open, today)
+    };
+    // The Backlog: still to do, not pinned, not marked for today, and not
+    // on the Agenda. Set-aside tasks are split off by the caller.
+    let backlog_of = move |listed: &Agenda| -> Vec<MyDayTask> {
+        all_open
+            .get()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| !t.asks_for_decision() && !t.in_my_day(today) && !listed.holds(t.task.id))
+            .collect()
+    };
+
+    // ── Flat task list in display order, fed to the keyboard handler.
+    // Kept in a signal so the keydown handler reads it untracked.
     let flat_tasks: RwSignal<Vec<MyDayTask>> = RwSignal::new(Vec::new());
     Effect::new(move |_| {
-        let today_raw = today_tasks.get().and_then(|r| r.ok()).unwrap_or_default();
-        let all_raw = all_open.get().and_then(|r| r.ok()).unwrap_or_default();
-        // Decisions first (#467): pinned there and in no other zone.
-        let decisions: Vec<MyDayTask> = all_raw
-            .iter()
-            .filter(|t| t.asks_for_decision())
-            .cloned()
-            .collect();
-        let pinned = |t: &MyDayTask| decisions.iter().any(|d| d.task.id == t.task.id);
-        // One rule decides both zones (`MyDayTask::in_my_day`): the two
-        // feeds are fetched apart, and a zone that trusted its own feed
-        // could show a task the other zone shows too, or neither does.
-        let today_zone: Vec<MyDayTask> = today_raw
+        let listed = listing();
+        let mut flat: Vec<MyDayTask> = all_open
+            .get()
+            .and_then(Result::ok)
+            .unwrap_or_default()
             .into_iter()
-            .filter(|t| t.in_my_day(today) && !pinned(t))
+            .filter(MyDayTask::asks_for_decision)
             .collect();
-        let backlog_zone: Vec<MyDayTask> = all_raw
-            .into_iter()
-            // Everything still to do that isn't in today's zone. Not "no
-            // focus date": a waiting task focused on an earlier day is
-            // here, not carried over and not lost (S5a).
-            .filter(|t| !t.in_my_day(today) && !pinned(t))
-            .collect();
-        // Mirror the display order: today → overdue (only while the section
-        // is expanded — j/k must not focus hidden rows) → upcoming.
-        let (overdue, upcoming) =
-            crate::components::task_common::partition_overdue(backlog_zone, today);
+        flat.extend(listed.tasks().cloned());
         // Set aside (#478): only in j/k's order while their fold is open.
-        let (set_aside, upcoming): (Vec<MyDayTask>, Vec<MyDayTask>) =
-            upcoming.into_iter().partition(MyDayTask::set_aside);
-        let mut flat = decisions.clone();
-        flat.extend(today_zone);
-        if show_overdue.get() {
-            flat.extend(overdue);
-        }
-        flat.extend(upcoming);
+        let (set_aside, backlog): (Vec<MyDayTask>, Vec<MyDayTask>) = backlog_of(&listed)
+            .into_iter()
+            .partition(MyDayTask::set_aside);
+        flat.extend(backlog);
         if show_set_aside.get() {
             flat.extend(set_aside);
         }
-        // Drop the focus cursor if it now points at a task that
-        // disappeared (deleted, completed, etc.) — k/j start from the
-        // top next time.
+        // Drop the cursor if its task is gone: j/k start from the top.
         if let Some(fid) = focused_id.get_untracked()
             && !flat.iter().any(|t| t.task.id == fid)
         {
@@ -376,11 +372,6 @@ pub fn MyDayView() -> impl IntoView {
             // ── Two-zone scroll surface ─────────────────────────────────
             <div class="flex-1 overflow-auto p-4 md:p-6 space-y-6">
 
-                // The Agenda (#453; tasks due, #467): today's and the next two working
-                // days' events, each one click from its prep sheet. Not
-                // there while loading or when there is nothing.
-                <crate::components::agenda::AgendaStrip tasks=all_open />
-
                 // Decisions (#467): Open tasks that ask their person for a
                 // decision, whatever their date, on a Project that asks for
                 // attention. From the backlog's read; not there while it
@@ -412,44 +403,33 @@ pub fn MyDayView() -> impl IntoView {
                     })
                 }}
 
-                // Top zone: focus_date == today
+                // The Agenda: overdue, today, three working days ahead.
                 <Transition fallback=move || view! {
-                    <crate::components::skeleton::SkeletonList rows=3 />
+                    <crate::components::skeleton::SkeletonList rows=4 />
                 }>
                     {move || {
                         // A failed load is not an empty day (#281, 1.7).
-                        let raw = match today_tasks.get() {
-                            Some(Err(_)) => return view! {
+                        if matches!(today_tasks.get(), Some(Err(_))) {
+                            return view! {
                                 <LoadError
                                     what="today\u{2019}s tasks"
                                     on_retry=Callback::new(move |()| task_refresh.update(|n| *n += 1))
                                 />
-                            }.into_any(),
-                            other => other.and_then(Result::ok).unwrap_or_default(),
-                        };
-                        // A task pinned under Decisions is there alone, once
-                        // the read that pins it has answered (#467).
-                        let pinned: Vec<TaskId> = all_open
-                            .get()
-                            .and_then(Result::ok)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter(MyDayTask::asks_for_decision)
-                            .map(|t| t.task.id)
-                            .collect();
-                        let scoped: Vec<MyDayTask> = raw.into_iter()
-                            .filter(|t| t.in_my_day(today) && !pinned.contains(&t.task.id))
-                            .collect();
+                            }.into_any();
+                        }
+                        // "Nothing" is said only over reads that answered.
+                        let known = matches!(today_tasks.get(), Some(Ok(_)))
+                            && matches!(all_open.get(), Some(Ok(_)))
+                            && matches!(events.get(), Some(Ok(_)));
+                        let events_failed = matches!(events.get(), Some(Err(_)));
                         view! {
-                            <KanbanZoneRow
-                                title="Today"
-                                subtitle="Tasks you're focused on today"
-                                zone=KanbanZone::Today
-                                empty_msg="Nothing on today's list — drag or tap ☀ on a backlog task below."
-                                tasks=scoped
+                            <AgendaZone
+                                listed=listing()
+                                known=known
+                                events_failed=events_failed
+                                on_retry_events=Callback::new(move |()| events.refetch())
                                 today=today
                                 refresh=task_refresh
-                                accent_class="bg-amber-50/30 dark:bg-amber-950/10 border-amber-200 dark:border-amber-900/40"
                             />
                         }.into_any()
                     }}
@@ -457,7 +437,7 @@ pub fn MyDayView() -> impl IntoView {
 
                 <div class="border-t border-dashed border-stone-300 dark:border-stone-700"></div>
 
-                // Bottom zone: every open task NOT focused on today
+                // The Backlog: everything still to do that the Agenda does not hold
                 <Transition fallback=move || view! {
                     <crate::components::skeleton::SkeletonList rows=8 />
                 }>
@@ -471,62 +451,25 @@ pub fn MyDayView() -> impl IntoView {
                             }.into_any(),
                             other => other.and_then(Result::ok).unwrap_or_default(),
                         };
-                        let scoped: Vec<MyDayTask> = raw.into_iter()
-                            .filter(|t| !t.in_my_day(today) && !t.asks_for_decision())
-                            .collect();
-                        // Overdue tasks get their own foldable section instead
-                        // of mixing into (and topping) the backlog — visible by
-                        // default, but collapsible so they never become a
-                        // pinned guilt pile (2026-06-09 review).
-                        let (overdue, upcoming) =
-                            crate::components::task_common::partition_overdue(scoped, today);
+                        drop(raw);
                         // Tasks of parked or closed projects go to a closed
                         // fold under the Backlog (#478; the rule is
-                        // `MyDayTask::set_aside`). Overdue already leaves
-                        // them out (`in_overdue_zone`).
+                        // `MyDayTask::set_aside`).
                         let (set_aside, upcoming): (Vec<MyDayTask>, Vec<MyDayTask>) =
-                            upcoming.into_iter().partition(MyDayTask::set_aside);
+                            backlog_of(&listing()).into_iter().partition(MyDayTask::set_aside);
                         let set_aside_words = common::task::set_aside_words(&set_aside);
-                        let overdue_count = overdue.len();
                         let count = upcoming.len();
                         let subtitle = if count == 0 {
                             "Your backlog is empty.".to_string()
                         } else {
-                            format!("{count} open · sorted by deadline first, then priority")
+                            format!("{count} more · sorted by deadline first, then priority")
                         };
                         view! {
-                            {(overdue_count > 0).then(|| view! {
-                                <div data-testid="overdue-section">
-                                    <button
-                                        class="flex items-center gap-1.5 mb-2 text-xs font-semibold
-                                               uppercase tracking-wide text-red-600 dark:text-red-400
-                                               hover:opacity-80 transition-opacity cursor-pointer"
-                                        on:click=move |_| show_overdue.update(|v| *v = !*v)
-                                    >
-                                        <span class="material-symbols-outlined" style="font-size:14px;">
-                                            {move || if show_overdue.get() { "expand_more" } else { "chevron_right" }}
-                                        </span>
-                                        {format!("Overdue · {overdue_count}")}
-                                    </button>
-                                    {move || show_overdue.get().then(|| view! {
-                                        <KanbanZoneRow
-                                            title="Overdue"
-                                            subtitle="Past their deadline — reschedule, do, or drop"
-                                            zone=KanbanZone::Backlog
-                                            empty_msg=""
-                                            tasks=overdue.clone()
-                                            today=today
-                                            refresh=task_refresh
-                                            accent_class="bg-red-50/30 dark:bg-red-950/10 border-red-200 dark:border-red-900/40"
-                                        />
-                                    })}
-                                </div>
-                            })}
                             <KanbanZoneRow
                                 title="Backlog"
                                 subtitle=subtitle
                                 zone=KanbanZone::Backlog
-                                empty_msg="No open tasks elsewhere across your Projects."
+                                empty_msg="Nothing else to do across your Projects."
                                 tasks=upcoming
                                 today=today
                                 refresh=task_refresh
@@ -593,48 +536,13 @@ fn KanbanZoneRow(
 ) -> impl IntoView {
     let drag_over = RwSignal::new(false);
 
-    // Drop handler — pulls the task id from dataTransfer and PATCHes
-    // focus_date to match this zone.  Same code path as the per-row tap
-    // buttons so behaviour is identical.
     let on_drop = move |ev: web_sys::DragEvent| {
-        ev.prevent_default();
         drag_over.set(false);
         if decisions {
+            ev.prevent_default();
             return;
         }
-        let Some(dt) = ev.data_transfer() else {
-            return;
-        };
-        let Ok(raw) = dt.get_data("text/plain") else {
-            return;
-        };
-        let Ok(uuid) = raw.parse::<uuid::Uuid>() else {
-            return;
-        };
-        let task_id = TaskId(uuid);
-        let new_focus = match zone {
-            KanbanZone::Today => Some(today),
-            KanbanZone::Backlog => None,
-        };
-        let success_msg = match zone {
-            KanbanZone::Today => "Added to today",
-            KanbanZone::Backlog => "Removed from today",
-        };
-        let req = UpdateTaskRequest {
-            focus_date: Some(new_focus),
-            ..Default::default()
-        };
-        patch_task(
-            task_id,
-            req,
-            PatchOpts {
-                ok_toast: Some(success_msg),
-                err_prefix: "Drop failed",
-                refresh: Some(refresh),
-                ..Default::default()
-            },
-            |_| {},
-        );
+        drop_task(&ev, zone, today, refresh);
     };
 
     view! {
@@ -705,7 +613,159 @@ fn KanbanZoneRow(
     }
 }
 
+// ── AgendaZone ───────────────────────────────────────────────────────────────
+
+/// The Agenda as `common::agenda::agenda` answered it. A task dropped on
+/// it is marked for today.
+#[component]
+fn AgendaZone(
+    listed: Agenda,
+    /// Every read answered well: only then is "nothing" said.
+    known: bool,
+    events_failed: bool,
+    on_retry_events: Callback<()>,
+    today: Date,
+    refresh: RwSignal<u32>,
+) -> impl IntoView {
+    let drag_over = RwSignal::new(false);
+    let empty = listed.is_empty();
+    let Agenda { overdue, days } = listed;
+    let overdue_count = overdue.len();
+    let row = move |t: MyDayTask| {
+        let zone = if in_focus(&t, today) {
+            KanbanZone::Today
+        } else {
+            KanbanZone::Backlog
+        };
+        let MyDayTask {
+            task,
+            node_title,
+            project_state,
+            blocked_by,
+            mentions,
+            waiting,
+        } = t;
+        view! {
+            <KanbanTaskRow
+                task=task
+                node_title=node_title
+                project_state=project_state
+                blocked_by=blocked_by
+                today=today
+                zone=zone
+                refresh=refresh
+                mentions=mentions
+                waiting=waiting
+            />
+        }
+    };
+    const GROUP_H: &str =
+        "font-display text-[14px] font-semibold text-stone-700 dark:text-stone-200";
+    const ROWS: &str = "divide-y divide-stone-100 dark:divide-stone-800";
+    view! {
+        <section
+            aria-labelledby="agenda-h"
+            data-testid="agenda"
+            class=move || format!(
+                "rounded-lg border p-3 transition-colors space-y-3 \
+                 bg-amber-50/30 dark:bg-amber-950/10 border-amber-200 dark:border-amber-900/40 {}",
+                if drag_over.get() { "ring-2 ring-amber-400 ring-offset-1" } else { "" }
+            )
+            on:dragover=move |ev| {
+                ev.prevent_default();
+                if let Some(dt) = ev.data_transfer() {
+                    dt.set_drop_effect("move");
+                }
+                drag_over.set(true);
+            }
+            on:dragleave=move |_| drag_over.set(false)
+            on:drop=move |ev: web_sys::DragEvent| {
+                drag_over.set(false);
+                drop_task(&ev, KanbanZone::Today, today, refresh);
+            }
+        >
+            <div class="flex flex-wrap items-baseline gap-x-2">
+                <h2 id="agenda-h" class="font-display text-[15px] font-semibold text-stone-800 dark:text-stone-200">
+                    "Agenda"
+                </h2>
+                <span class="text-xs text-stone-500 dark:text-stone-400">
+                    "What is next \u{b7} tap ☀ on a task below to mark it for today"
+                </span>
+            </div>
+            {events_failed.then(|| view! {
+                <LoadError what="your events" on_retry=on_retry_events />
+            })}
+            {(empty && known).then(|| view! {
+                <p class="text-sm text-stone-500 dark:text-stone-400 px-3" data-testid="agenda-empty">
+                    {nothing_words(today)}
+                </p>
+            })}
+            {(overdue_count > 0).then(|| view! {
+                <div data-testid="overdue-section">
+                    <h3 class="text-xs font-semibold uppercase tracking-wide text-red-600 dark:text-red-400 mb-1">
+                        {format!("Overdue \u{b7} {overdue_count}")}
+                    </h3>
+                    <div class=ROWS data-testid="zone-overdue">
+                        {overdue.into_iter().map(row).collect_view()}
+                    </div>
+                </div>
+            })}
+            {days.into_iter().map(|d| {
+                let is_today = d.day == today;
+                view! {
+                    <div data-testid="agenda-day" data-date=d.day.to_string()>
+                        <h3 class=GROUP_H>{d.words}</h3>
+                        {(!d.events.is_empty()).then(|| view! {
+                            <ul class="space-y-1 px-3 py-1 min-w-0">
+                                {d.events.into_iter().map(crate::components::agenda::agenda_row).collect_view()}
+                            </ul>
+                        })}
+                        {(!d.tasks.is_empty()).then(|| view! {
+                            <div class=ROWS data-testid=if is_today { "zone-today" } else { "agenda-tasks" }>
+                                {d.tasks.into_iter().map(row).collect_view()}
+                            </div>
+                        })}
+                    </div>
+                }
+            }).collect_view()}
+        </section>
+    }
+}
+
 // ── helpers ─────────────────────────────────────────────────────────────────
+
+/// A row dropped on a zone: the Agenda marks it for today, the Backlog
+/// takes it off. The same PATCH as the row's own ☀ / × buttons.
+fn drop_task(ev: &web_sys::DragEvent, zone: KanbanZone, today: Date, refresh: RwSignal<u32>) {
+    ev.prevent_default();
+    let Some(dt) = ev.data_transfer() else {
+        return;
+    };
+    let Ok(raw) = dt.get_data("text/plain") else {
+        return;
+    };
+    let Ok(uuid) = raw.parse::<uuid::Uuid>() else {
+        return;
+    };
+    let (new_focus, success_msg) = match zone {
+        KanbanZone::Today => (Some(today), "Added to today"),
+        KanbanZone::Backlog => (None, "Removed from today"),
+    };
+    patch_task(
+        TaskId(uuid),
+        UpdateTaskRequest {
+            focus_date: Some(new_focus),
+            ..Default::default()
+        },
+        PatchOpts {
+            ok_toast: Some(success_msg),
+            err_prefix: "Drop failed",
+            refresh: Some(refresh),
+            ..Default::default()
+        },
+        |_| {},
+    );
+}
 
 /// Scroll the row matching `task_id` into view (no flash — the focus
 /// ring is the visual anchor).  Called after j/k navigation.

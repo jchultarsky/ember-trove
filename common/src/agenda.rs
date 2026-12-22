@@ -1,42 +1,40 @@
-//! The Agenda on My Day (readiness, slice 4; #453): the reader's events
-//! for today and the next two working days, each one click from its
-//! Project's prep sheet (#449).
+//! The Agenda on My Day: what to do next, across every Project (owner
+//! decisions of 2026-12-22, which made it the page's main list and took
+//! the separate Today/Focus zone and Overdue section away).
 //!
-//! - **Every event**, not only calls (owner decision, 2026-12-09): a
-//!   label rule would be one more thing to keep up. A call is an event
-//!   Muse adds with `events:write`, labelled `call`; the label is shown.
-//! - **Working days**: today plus the next two weekdays, so on a Friday
-//!   Monday is in view. A weekend event inside the window still shows.
-//! - The days are the reader's own (`local_today` in the page), as on
-//!   the Calendar. The events come from the calendar's read, which holds
-//!   its own rule of sight.
-//! - **An empty window is said** ([`nothing_words`], owner decision
-//!   2026-12-22): the strip is always there once its reads have answered.
-//! - **Tasks due in the window** (#467, the "Tomorrow" proposal; today
-//!   included since 2026-12-22): a task still to do, due from today to
-//!   the window's end, from My Day's own read of the reader's open tasks.
-//!   Not one pinned under Decisions. A task due today that is not in the
-//!   focus list is in no zone of My Day above, so the Agenda is where it
-//!   is seen on its day.
-//! - **Every task in My Day's focus list** (#482, owner decision
-//!   2026-12-15): a task marked for My Day ([`MyDayTask::in_my_day`]:
-//!   focused today, or carried from an earlier day) is on the Agenda's
-//!   Today whatever its due date, so the calendar never hides it. Only
-//!   finishing it, or taking it off My Day, does. This repeats the Today
-//!   list on purpose (accepted overlap); [`carried_from`] keeps its
-//!   carried day visible.
+//! In order:
+//! 1. **Overdue**: tasks past their due date that ask for attention
+//!    ([`MyDayTask::in_overdue_zone`]) and are not in the focus list.
+//! 2. **Today**: today's events; every task in My Day's focus list,
+//!    whatever its due date (#482; a carried one too, and one finished
+//!    today stays, ticked); and tasks due today.
+//! 3. **Each later day** to the third working day after today
+//!    ([`window`]): its events and the tasks due on it. A weekend day
+//!    inside the window still shows what it holds.
+//!
+//! - A task pinned under Decisions (#467) is there alone.
+//! - A task of a parked or closed Project is not listed (#478), unless
+//!   its person put it in today's focus list themself.
+//! - A task is listed once. What the Agenda does not hold is the Backlog's
+//!   ([`Agenda::holds`]): one rule decides both, so no task is in neither.
+//! - An empty Agenda is said in words ([`nothing_words`]).
+//! - The days are the reader's own (`local_today` in the page). Events
+//!   come from the calendar's read, which holds its own rule of sight.
+
+use std::collections::HashSet;
 
 use time::Weekday;
 
 use crate::event::ListedEvent;
+use crate::id::TaskId;
 use crate::node::NodeType;
 use crate::ontology::{Capability, allows};
 use crate::plan::day_words;
-use crate::task::MyDayTask;
+use crate::task::{MyDayTask, TaskPriority};
 use crate::when::Date;
 
 /// How many working days after today the Agenda looks ahead.
-pub const AHEAD_WORKING_DAYS: usize = 2;
+pub const AHEAD_WORKING_DAYS: usize = 3;
 
 fn is_weekend(day: Date) -> bool {
     matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday)
@@ -66,69 +64,70 @@ pub struct AgendaDay {
     pub words: String,
     /// Events with no time first, then by time, then by title.
     pub events: Vec<ListedEvent>,
-    /// The day's tasks ([`listed_task`], placed by [`task_day`]), by
-    /// priority, then title.
+    /// The day's tasks. Today: the focus list first (still to do before
+    /// finished), then those due today. By priority, then title.
     pub tasks: Vec<MyDayTask>,
 }
 
-/// Whether a task is in My Day's focus list for the Agenda (#482): still
-/// to do, its project active ([`MyDayTask::set_aside`]), and focused
-/// today or carried ([`MyDayTask::in_my_day`]). Its due date plays no
-/// part: completion, or taking it off My Day, is what ends it.
+/// The whole Agenda ([`agenda`]).
+#[derive(Debug, Clone, Default)]
+pub struct Agenda {
+    /// Past due and asking for attention, the longest overdue first.
+    pub overdue: Vec<MyDayTask>,
+    /// Today and the days ahead that hold something, in order.
+    pub days: Vec<AgendaDay>,
+}
+
+impl Agenda {
+    /// Nothing overdue and nothing in the window.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.overdue.is_empty() && self.days.is_empty()
+    }
+
+    /// Every task listed, in the order shown (the keyboard's order).
+    pub fn tasks(&self) -> impl Iterator<Item = &MyDayTask> {
+        self.overdue
+            .iter()
+            .chain(self.days.iter().flat_map(|d| d.tasks.iter()))
+    }
+
+    /// Whether the Agenda lists the task. The Backlog is every other task
+    /// still to do that Decisions does not pin.
+    #[must_use]
+    pub fn holds(&self, id: TaskId) -> bool {
+        self.tasks().any(|t| t.task.id == id)
+    }
+}
+
+fn rank(t: &MyDayTask) -> u8 {
+    match t.task.priority {
+        TaskPriority::High => 0,
+        TaskPriority::Medium => 1,
+        TaskPriority::Low => 2,
+    }
+}
+
+/// Whether a task of My Day's own feed is in the focus list: marked for
+/// today, or carried from an earlier day ([`MyDayTask::in_my_day`]), and
+/// not pinned under Decisions. Its due date plays no part, and a task
+/// finished today stays (the feed still holds it): only taking it off My
+/// Day removes it.
 #[must_use]
 pub fn in_focus(t: &MyDayTask, today: Date) -> bool {
-    !t.task.status.is_terminal() && !t.set_aside() && t.in_my_day(today)
+    t.in_my_day(today) && !t.asks_for_decision()
 }
 
-/// The day a focus task was carried from (#482): its focus date, when
-/// that is before `today` and the task is [`in_focus`]. `None` for a task
-/// focused today or not in focus.
+/// The Agenda: `events` from the calendar's read over [`window`], `focus`
+/// from My Day's feed (it holds tasks finished today too), `open` the
+/// reader's tasks still to do.
 #[must_use]
-pub fn carried_from(t: &MyDayTask, today: Date) -> Option<Date> {
-    t.task
-        .focus_date
-        .filter(|d| *d < today)
-        .filter(|_| in_focus(t, today))
-}
-
-/// Whether the Agenda lists a task. Every task [`in_focus`] (#482), and
-/// any other task still to do, due inside [`window`], today included,
-/// that no zone of My Day above the Agenda shows (Decisions; #467).
-///
-/// Today was left out until 2026-12-22, on the belief that My Day's own
-/// list shows a task due today. It does not: that list is the focus list,
-/// and Overdue starts the day after. So a task shown under "Tomorrow"
-/// vanished from the page on the day it was due. Never a task whose project is parked or closed (#478,
-/// [`MyDayTask::set_aside`]); a waiting one still is.
-#[must_use]
-pub fn listed_task(t: &MyDayTask, today: Date) -> bool {
-    if in_focus(t, today) {
-        return true;
-    }
-    let (_, to) = window(today);
-    t.task.due_date.is_some_and(|d| d >= today && d <= to)
-        && !t.task.status.is_terminal()
-        && !t.set_aside()
-        && !t.asks_for_decision()
-}
-
-/// The day of the Agenda a [`listed_task`] goes under: Today for a task
-/// [`in_focus`] (it was marked for today, whatever its due date), its due
-/// day for the rest.
-#[must_use]
-pub fn task_day(t: &MyDayTask, today: Date) -> Option<Date> {
-    if in_focus(t, today) {
-        Some(today)
-    } else {
-        t.task.due_date
-    }
-}
-
-/// The reader's events in the window and the tasks [`listed_task`] lets
-/// through, by day. Days with nothing are left out, so an empty Agenda is
-/// an empty list.
-#[must_use]
-pub fn agenda(events: &[ListedEvent], tasks: &[MyDayTask], today: Date) -> Vec<AgendaDay> {
+pub fn agenda(
+    events: &[ListedEvent],
+    focus: &[MyDayTask],
+    open: &[MyDayTask],
+    today: Date,
+) -> Agenda {
     let (from, to) = window(today);
     let mut listed: Vec<&ListedEvent> = events
         .iter()
@@ -141,50 +140,75 @@ pub fn agenda(events: &[ListedEvent], tasks: &[MyDayTask], today: Date) -> Vec<A
             .then_with(|| a.event.title.cmp(&b.event.title))
     });
     let mut days: Vec<AgendaDay> = Vec::new();
-    for e in listed {
-        match days.last_mut() {
-            Some(d) if d.day == e.event.on_day => d.events.push(e.clone()),
-            _ => days.push(AgendaDay {
-                day: e.event.on_day,
-                words: day_words(e.event.on_day, today),
-                events: vec![e.clone()],
-                tasks: Vec::new(),
-            }),
-        }
-    }
-    let mut due: Vec<&MyDayTask> = tasks.iter().filter(|t| listed_task(t, today)).collect();
-    due.sort_by(|a, b| {
-        let rank = |t: &MyDayTask| match t.task.priority {
-            crate::task::TaskPriority::High => 0,
-            crate::task::TaskPriority::Medium => 1,
-            crate::task::TaskPriority::Low => 2,
+    fn day_of(days: &mut Vec<AgendaDay>, on: Date, today: Date) -> &mut AgendaDay {
+        let at = match days.iter().position(|d| d.day == on) {
+            Some(at) => at,
+            None => {
+                days.push(AgendaDay {
+                    day: on,
+                    words: day_words(on, today),
+                    events: Vec::new(),
+                    tasks: Vec::new(),
+                });
+                days.len() - 1
+            }
         };
-        rank(a)
-            .cmp(&rank(b))
+        &mut days[at]
+    }
+    for e in listed {
+        day_of(&mut days, e.event.on_day, today)
+            .events
+            .push(e.clone());
+    }
+
+    // The focus list, on Today: still to do before finished.
+    let mut seen: HashSet<TaskId> = HashSet::new();
+    let mut focused: Vec<&MyDayTask> = focus
+        .iter()
+        .filter(|t| in_focus(t, today) && seen.insert(t.task.id))
+        .collect();
+    focused.sort_by(|a, b| {
+        let key = |t: &MyDayTask| (t.task.status.is_terminal(), rank(t));
+        key(a)
+            .cmp(&key(b))
             .then_with(|| a.task.title.cmp(&b.task.title))
     });
-    for t in due {
-        let Some(on) = task_day(t, today) else {
+    for t in focused {
+        day_of(&mut days, today, today).tasks.push(t.clone());
+    }
+
+    // The rest of what is still to do: overdue, or due in the window.
+    let mut rest: Vec<&MyDayTask> = open
+        .iter()
+        .filter(|t| {
+            !t.task.status.is_terminal()
+                && !t.set_aside()
+                && !t.asks_for_decision()
+                && !seen.contains(&t.task.id)
+        })
+        .collect();
+    rest.sort_by(|a, b| {
+        (a.task.due_date, rank(a))
+            .cmp(&(b.task.due_date, rank(b)))
+            .then_with(|| a.task.title.cmp(&b.task.title))
+    });
+    let mut overdue = Vec::new();
+    for t in rest {
+        if !seen.insert(t.task.id) {
             continue;
-        };
-        match days.iter_mut().find(|d| d.day == on) {
-            Some(d) => d.tasks.push(t.clone()),
-            None => days.push(AgendaDay {
-                day: on,
-                words: day_words(on, today),
-                events: Vec::new(),
-                tasks: vec![t.clone()],
-            }),
+        }
+        if t.in_overdue_zone(today) {
+            overdue.push(t.clone());
+        } else if let Some(due) = t.task.due_date.filter(|d| *d >= today && *d <= to) {
+            day_of(&mut days, due, today).tasks.push(t.clone());
         }
     }
     days.sort_by_key(|d| d.day);
-    days
+    Agenda { overdue, days }
 }
 
 /// What the Agenda says when [`agenda`] lists nothing (owner decision,
-/// 2026-12-22): the strip stays, and says how far it looked. Hidden, an
-/// empty window read as "the Agenda is broken" the morning after its
-/// only tasks came due. The window is at most five days, so a weekday's
+/// 2026-12-22): it stays, and says how far it looked. The window is at most five days, so a weekday's
 /// name says which day.
 #[must_use]
 pub fn nothing_words(today: Date) -> String {
@@ -245,24 +269,25 @@ mod tests {
     fn an_empty_agenda_says_how_far_it_looked() {
         assert_eq!(
             nothing_words(day(9)),
-            "Nothing on the agenda through Friday."
+            "Nothing on the agenda through Monday."
         );
-        // Over a weekend the last day is the second working day.
+        // Over a weekend the last day is the third working day.
         assert_eq!(
             nothing_words(day(11)),
-            "Nothing on the agenda through Tuesday."
+            "Nothing on the agenda through Wednesday."
         );
-        assert!(agenda(&[], &[], day(9)).is_empty());
+        assert!(agenda(&[], &[], &[], day(9)).is_empty());
     }
 
     #[test]
-    fn the_window_is_today_and_two_working_days() {
+    fn the_window_is_today_and_three_working_days() {
         assert_eq!(day(9).weekday(), Weekday::Wednesday);
-        assert_eq!(window(day(9)), (day(9), day(11)), "Wed to Fri");
-        assert_eq!(window(day(10)), (day(10), day(14)), "Thu to Mon");
-        assert_eq!(window(day(11)), (day(11), day(15)), "Fri to Tue");
-        assert_eq!(window(day(12)), (day(12), day(15)), "Sat to Tue");
-        assert_eq!(window(day(13)), (day(13), day(15)), "Sun to Tue");
+        assert_eq!(window(day(9)), (day(9), day(14)), "Wed to Mon");
+        assert_eq!(window(day(10)), (day(10), day(15)), "Thu to Tue");
+        assert_eq!(window(day(11)), (day(11), day(16)), "Fri to Wed");
+        assert_eq!(window(day(12)), (day(12), day(16)), "Sat to Wed");
+        assert_eq!(window(day(13)), (day(13), day(16)), "Sun to Wed");
+        assert_eq!(window(day(7)), (day(7), day(10)), "Mon to Thu");
     }
 
     #[test]
@@ -280,10 +305,11 @@ mod tests {
             event("saturday", day(12), None, None),
             event("friday all day", today, None, None),
             event("friday 09:30", today, Some((9, 30)), None),
-            event("wednesday", day(16), None, None),
+            event("thursday", day(17), None, None),
             event("monday early", day(14), Some((8, 0)), None),
         ];
-        let said: Vec<(String, Vec<String>)> = agenda(&events, &[], today)
+        let said: Vec<(String, Vec<String>)> = agenda(&events, &[], &[], today)
+            .days
             .into_iter()
             .map(|d| {
                 (
@@ -304,7 +330,7 @@ mod tests {
                 (s("Mon 14"), vec![s("monday early"), s("monday late")]),
             ]
         );
-        assert!(agenda(&[], &[], today).is_empty());
+        assert!(agenda(&[], &[], &[], today).is_empty());
     }
 
     fn task(title: &str, due: Option<Date>, status: TaskStatus) -> MyDayTask {
@@ -332,8 +358,94 @@ mod tests {
         }
     }
 
+    fn titles(tasks: &[MyDayTask]) -> Vec<&str> {
+        tasks.iter().map(|t| t.task.title.as_str()).collect()
+    }
+
+    fn focus(title: &str, due: Option<Date>, focused: Date) -> MyDayTask {
+        let mut t = task(title, due, TaskStatus::Open);
+        t.task.focus_date = Some(focused);
+        t
+    }
+
+    /// The order of the whole list: overdue, today (the focus list, then
+    /// what is due), then each later day of the window.
+    #[test]
+    fn the_agenda_is_overdue_then_today_then_the_days_ahead() {
+        let today = day(11); // Friday: the window runs to Wednesday 16.
+        let mut high = task("b high monday", Some(day(14)), TaskStatus::Open);
+        high.task.priority = TaskPriority::High;
+        let mut decision = task("a decision", Some(day(14)), TaskStatus::Open);
+        decision.task.decision_since = Some(day(1));
+        let focused = focus("focused, due monday", Some(day(14)), today);
+        let carried = focus("carried, past due", Some(day(9)), day(10));
+        let open = vec![
+            task("due today", Some(today), TaskStatus::Open),
+            task("z monday", Some(day(14)), TaskStatus::Open),
+            high,
+            task("waiting saturday", Some(day(12)), TaskStatus::Waiting),
+            task("wednesday", Some(day(16)), TaskStatus::Open),
+            task("thursday", Some(day(17)), TaskStatus::Open),
+            task("undated", None, TaskStatus::Open),
+            task("late since tuesday", Some(day(8)), TaskStatus::Open),
+            task("late since thursday", Some(day(10)), TaskStatus::Open),
+            // Past due and waiting: it asks for nothing now.
+            task("late and waiting", Some(day(8)), TaskStatus::Waiting),
+            decision,
+            // The open read holds the focus list's tasks too: listed once.
+            focused.clone(),
+            carried.clone(),
+        ];
+        let events = vec![event("monday call", day(14), Some((9, 0)), None)];
+        let all = agenda(&events, &[focused, carried], &open, today);
+        assert_eq!(
+            titles(&all.overdue),
+            ["late since tuesday", "late since thursday"]
+        );
+        let said: Vec<(&str, Vec<&str>, Vec<&str>)> = all
+            .days
+            .iter()
+            .map(|d| {
+                (
+                    d.words.as_str(),
+                    d.events.iter().map(|e| e.event.title.as_str()).collect(),
+                    titles(&d.tasks),
+                )
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (
+                    "Today",
+                    vec![],
+                    vec!["carried, past due", "focused, due monday", "due today"]
+                ),
+                ("Tomorrow", vec![], vec!["waiting saturday"]),
+                (
+                    "Mon 14",
+                    vec!["monday call"],
+                    vec!["b high monday", "z monday"]
+                ),
+                ("Wed 16", vec![], vec!["wednesday"]),
+            ]
+        );
+        // Each task once, and the Backlog is exactly what is left.
+        let listed: Vec<&str> = all.tasks().map(|t| t.task.title.as_str()).collect();
+        let mut once = listed.clone();
+        once.sort_unstable();
+        once.dedup();
+        assert_eq!(once.len(), listed.len(), "{listed:?}");
+        let backlog: Vec<&str> = open
+            .iter()
+            .filter(|t| !all.holds(t.task.id) && !t.asks_for_decision())
+            .map(|t| t.task.title.as_str())
+            .collect();
+        assert_eq!(backlog, ["thursday", "undated", "late and waiting"]);
+    }
+
     /// #478: a parked or closed project's tasks are not on the Agenda; a
-    /// waiting task of an active project still is.
+    /// waiting task of an active project still is on its due day.
     #[test]
     fn the_agenda_leaves_out_the_tasks_of_a_project_that_is_not_active() {
         let today = day(11);
@@ -345,136 +457,65 @@ mod tests {
             (Some(ProjectState::Cancelled), false),
         ] {
             for status in [TaskStatus::Open, TaskStatus::Waiting] {
-                let words = format!("{state:?} {status:?}");
-                let mut t = task("monday", Some(day(14)), status);
-                t.project_state = state;
-                assert_eq!(listed_task(&t, today), listed, "{words}");
+                for due in [day(14), day(9)] {
+                    let mut t = task("t", Some(due), status.clone());
+                    t.project_state = state;
+                    let all = agenda(&[], &[], std::slice::from_ref(&t), today);
+                    // A waiting task past due asks for nothing (S5a).
+                    let expected = listed && !(due < today && status == TaskStatus::Waiting);
+                    assert_eq!(all.holds(t.task.id), expected, "{state:?} {status:?} {due}");
+                }
             }
         }
     }
 
-    /// #467: tasks due on the window's later days, by priority, each on
-    /// its day; never a finished one or a decision. A focus task is on
-    /// Today instead (#482).
+    /// #482: every task in My Day's focus list is on Today, whatever its
+    /// due date; one finished today stays, after those still to do. A
+    /// task pinned under Decisions is not, and one not in the feed's
+    /// focus list is placed by its due date alone.
     #[test]
-    fn the_agenda_lists_tasks_due_in_the_window_that_no_zone_above_shows() {
-        let today = day(11); // Friday: the window runs to Tuesday 15.
-        let mut high = task("b high monday", Some(day(14)), TaskStatus::Open);
-        high.task.priority = TaskPriority::High;
-        let mut focused = task("focused today", Some(day(14)), TaskStatus::Open);
-        focused.task.focus_date = Some(today);
-        let mut decision = task("a decision", Some(day(14)), TaskStatus::Open);
-        decision.task.decision_since = Some(day(1));
-        let tasks = vec![
-            task("due today", Some(today), TaskStatus::Open),
-            task("z monday", Some(day(14)), TaskStatus::Open),
-            high,
-            task("waiting saturday", Some(day(12)), TaskStatus::Waiting),
-            task("done monday", Some(day(14)), TaskStatus::Done),
-            task("cancelled monday", Some(day(14)), TaskStatus::Cancelled),
-            task("wednesday", Some(day(16)), TaskStatus::Open),
-            task("undated", None, TaskStatus::Open),
-            focused,
-            decision,
-        ];
-        let events = vec![event("monday call", day(14), Some((9, 0)), None)];
-        let said: Vec<(String, Vec<String>, Vec<String>)> = agenda(&events, &tasks, today)
-            .into_iter()
-            .map(|d| {
-                (
-                    d.words,
-                    d.events.into_iter().map(|e| e.event.title).collect(),
-                    d.tasks.into_iter().map(|t| t.task.title).collect(),
-                )
-            })
-            .collect();
-        let s = |x: &str| x.to_string();
-        assert_eq!(
-            said,
-            [
-                // Due today and marked for nothing: it is in no zone
-                // above (not focused, not overdue), so it is listed here.
-                (s("Today"), vec![], vec![s("due today"), s("focused today")]),
-                (s("Tomorrow"), vec![], vec![s("waiting saturday")]),
-                (
-                    s("Mon 14"),
-                    vec![s("monday call")],
-                    vec![s("b high monday"), s("z monday")]
-                ),
-            ]
-        );
-    }
-
-    /// #482: every task in My Day's focus list is on the Agenda's Today,
-    /// whatever its due date (today, past, later, beyond the window,
-    /// none); a carried one says the day it was carried from. Finishing
-    /// it, or taking it off My Day, takes it off.
-    #[test]
-    fn every_task_in_my_day_is_on_the_agendas_today_whatever_its_due_date() {
+    fn the_focus_list_is_on_today_whatever_the_due_dates() {
         let today = day(11);
-        let focus = |title: &str, due: Option<Date>, focused: Date| {
-            let mut t = task(title, due, TaskStatus::Open);
-            t.task.focus_date = Some(focused);
-            t
-        };
-        let due_today = focus("a due today", Some(today), today);
-        let carried = focus("b carried past due", Some(day(9)), day(10));
-        let later = focus("c due monday", Some(day(14)), today);
-        let beyond = focus("d due next month", Some(day(30)), today);
-        let undated = focus("e undated", None, today);
-        let mut done = focus("done", Some(today), today);
+        let mut done = focus("done today", Some(today), today);
         done.task.status = TaskStatus::Done;
-        let mut parked = focus("parked", Some(today), today);
+        // Its person put it in today's list themself: it stays, parked or not.
+        let mut parked = focus("parked, marked today", None, today);
         parked.project_state = Some(ProjectState::Parked);
-        // A waiting task focused earlier is not carried (S5a): it left My Day.
+        // Carried from an earlier day only while it asks for attention.
+        let mut parked_earlier = focus("parked, marked earlier", None, day(10));
+        parked_earlier.project_state = Some(ProjectState::Parked);
         let mut waited = focus("waited", Some(day(9)), day(10));
         waited.task.status = TaskStatus::Waiting;
-        // Taken off My Day, and due outside the window: nothing lists it.
-        // (Due inside it, its due date would: the other test's "due today".)
-        let removed = task("removed from my day", Some(day(30)), TaskStatus::Open);
-        let mut decision = focus("f decision", None, today);
+        let mut decision = focus("decision", None, today);
         decision.task.decision_since = Some(day(1));
-        let tasks = vec![
-            undated.clone(),
-            later.clone(),
-            beyond.clone(),
-            carried.clone(),
-            due_today.clone(),
-            decision.clone(),
-            done.clone(),
-            parked.clone(),
-            waited.clone(),
-            removed.clone(),
+        let feed = vec![
+            focus("e undated", None, today),
+            focus("c due monday", Some(day(14)), today),
+            focus("d due next month", Some(day(30)), today),
+            focus("b carried past due", Some(day(9)), day(10)),
+            focus("a due today", Some(today), today),
+            done,
+            parked,
+            parked_earlier,
+            waited,
+            decision,
         ];
-        let days = agenda(&[], &tasks, today);
-        assert_eq!(days.len(), 1, "{days:?}");
-        assert_eq!(days[0].day, today);
-        assert_eq!(days[0].words, "Today");
-        let titles: Vec<&str> = days[0]
-            .tasks
-            .iter()
-            .map(|t| t.task.title.as_str())
-            .collect();
+        let all = agenda(&[], &feed, &[], today);
+        assert!(all.overdue.is_empty(), "{:?}", all.overdue);
+        assert_eq!(all.days.len(), 1, "{:?}", all.days);
+        assert_eq!(all.days[0].words, "Today");
         assert_eq!(
-            titles,
+            titles(&all.days[0].tasks),
             [
                 "a due today",
                 "b carried past due",
                 "c due monday",
                 "d due next month",
                 "e undated",
-                "f decision"
+                "parked, marked today",
+                "done today",
             ]
         );
-        assert_eq!(carried_from(&carried, today), Some(day(10)));
-        for t in [&due_today, &later, &undated] {
-            assert_eq!(carried_from(t, today), None, "{}", t.task.title);
-        }
-        for t in [&done, &parked, &waited, &removed] {
-            assert!(!in_focus(t, today), "{}", t.task.title);
-            assert_eq!(carried_from(t, today), None, "{}", t.task.title);
-            assert!(!listed_task(t, today), "{}", t.task.title);
-        }
     }
 
     #[test]
