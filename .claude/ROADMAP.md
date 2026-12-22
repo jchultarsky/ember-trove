@@ -28,10 +28,13 @@ Dependabot ignores it until then.
   before it hold none of this. The usage report over time (weeks, rhythm,
   features by purpose; `common::usage_report`) followed on 2026-12-21,
   from the same counts: nothing new is stored (shipped in 4.4.0).
-  **Next (owner decisions 2026-12-22):** the Agenda replaces My Day's
-  Today/Focus zone: Overdue first, then Today (focus tasks whatever
-  their date, due today, events), then three working days ahead, with
-  full task rows; Decisions stay separate; the Overdue section goes.
+
+- **v4.5.0 shipped 2026-12-22** (PR #525; no migration; owner decisions
+  of the day): the Agenda is My Day's one list of what to do next. It
+  replaced the Today/Focus zone and the Overdue section: Overdue first,
+  then Today (tasks marked for today whatever their date, due today,
+  events), then three working days ahead, with full task rows.
+  Decisions stay pinned; the Backlog holds the rest.
 
 - **v4.2.0 shipped 2026-12-19** (PR #518, #517; no migration): the
   `files:delete` token scope (its Activity line written with the delete

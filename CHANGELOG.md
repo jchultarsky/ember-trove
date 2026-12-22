@@ -6,6 +6,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-22
+
+My Day is one list of what to do next: the Agenda. No migration.
+
 ### Changed
 
 - **My Day is one list of what to do next** (owner decisions,
