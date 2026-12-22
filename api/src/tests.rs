@@ -16026,6 +16026,57 @@ async fn token_calls_are_counted_by_route_and_outcome_with_no_token_or_path() {
     assert_eq!(usage.recorded.lock().unwrap().len(), 1);
 }
 
+/// Production mounts the API under `/api`, so the matched pattern carries
+/// the prefix. Counted without it in mind, every token call was `closed`
+/// (found in the production counts, 2026-12-21).
+#[tokio::test]
+async fn token_calls_are_counted_by_route_where_the_api_is_mounted_under_its_prefix() {
+    use common::api_token::Scope;
+    use common::usage::{ApiRoute, Event, Outcome};
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesRead],
+    );
+    let usage = StubUsageRepo::default();
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens);
+    state.usage = Arc::new(usage.clone());
+    let node = Uuid::from_u128(AZ_MY_PROJECT);
+    for (uri, want) in [
+        (format!("/api/nodes/{node}"), StatusCode::OK),
+        ("/api/tokens/current".to_string(), StatusCode::OK),
+        ("/api/people".to_string(), StatusCode::FORBIDDEN),
+    ] {
+        let req = Request::builder()
+            .method("GET")
+            .uri(&uri)
+            .header("x-forwarded-for", "127.0.0.1")
+            .header("authorization", format!("Bearer {TOKEN_A}"))
+            .body(Body::empty())
+            .unwrap();
+        let app = Router::new().nest("/api", build_router(state.clone()).unwrap());
+        let status = app.oneshot(req).await.unwrap().status();
+        assert_eq!(status, want, "GET {uri}");
+    }
+    state.flush_api_usage().await;
+    let recorded = usage.recorded.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 1);
+    let read = ApiRoute::of("GET", Some("/nodes/{id}"));
+    assert_eq!(read.as_string(), "GET /nodes/{id}");
+    assert_eq!(
+        recorded[0].events,
+        vec![
+            (Event::Api(read, Outcome::Ok), 1),
+            (Event::Api(ApiRoute::OwnRecord, Outcome::Ok), 1),
+            (Event::Api(ApiRoute::Closed, Outcome::Refused), 1),
+        ]
+    );
+}
+
 /// The app with one token of `scopes` for the caller, and the stubs a
 /// debrief writes through.
 fn debrief_token_state(

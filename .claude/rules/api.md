@@ -2636,7 +2636,13 @@ cargo check && cargo clippy -- -D warnings
   (`common::usage::ApiCounter`), and written by `flush_api_usage` once a
   minute (main.rs). The route is an index into `api_token::ROUTES`,
   `SELF_ROUTE` or `Closed`, never a path: a new route joins the names by
-  joining `ROUTES`. `tally` drops `api:` names, so a browser can't write
+  joining `ROUTES`. The pattern is read with
+  `common::api_token::bare_pattern`, the gate's own reading: production
+  nests the router under `/api`, and read as matched every call was
+  counted as `closed` until 2026-12-21 (those counts stay so). A test of
+  it mounts the router under `/api`
+  (`token_calls_are_counted_by_route_where_the_api_is_mounted_under_its_prefix`).
+  `tally` drops `api:` names, so a browser can't write
   one. No token id: `token_calls_are_counted_by_route_and_outcome_with_no_token_or_path`. The daily loop in `main.rs` deletes
   days older than `KEPT_DAYS` (400).
 

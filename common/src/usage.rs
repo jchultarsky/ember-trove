@@ -31,6 +31,7 @@ pub enum Page {
     NodeNew,
     Node,
     NodeEdit,
+    PrepSheet,
     Tags,
     Notes,
     People,
@@ -38,8 +39,10 @@ pub enum Page {
     Companies,
     Company,
     Events,
+    Review,
     Templates,
     DataHealth,
+    Vaults,
     Webhooks,
     AdminUsers,
     AdminPermissions,
@@ -61,6 +64,7 @@ wire_enum!(Page {
     NodeNew => "node_new",
     Node => "node",
     NodeEdit => "node_edit",
+    PrepSheet => "prep_sheet",
     Tags => "tags",
     Notes => "notes",
     People => "people",
@@ -68,8 +72,10 @@ wire_enum!(Page {
     Companies => "companies",
     Company => "company",
     Events => "events",
+    Review => "review",
     Templates => "templates",
     DataHealth => "data_health",
+    Vaults => "vaults",
     Webhooks => "webhooks",
     AdminUsers => "admin_users",
     AdminPermissions => "admin_permissions",
@@ -98,6 +104,7 @@ impl Page {
             ["nodes", "new"] => Page::NodeNew,
             ["nodes", _] => Page::Node,
             ["nodes", _, "edit"] => Page::NodeEdit,
+            ["nodes", _, "prep"] => Page::PrepSheet,
             ["tags"] => Page::Tags,
             ["notes"] => Page::Notes,
             ["people"] => Page::People,
@@ -105,6 +112,8 @@ impl Page {
             ["companies"] => Page::Companies,
             ["companies", _] => Page::Company,
             ["events"] => Page::Events,
+            ["review"] => Page::Review,
+            ["vaults"] => Page::Vaults,
             ["templates"] => Page::Templates,
             ["data-health"] => Page::DataHealth,
             ["webhooks"] => Page::Webhooks,
@@ -140,6 +149,14 @@ pub enum Action {
     EventAdded,
     PersonAdded,
     FocusAdded,
+    /// A Project declared parked (with or without a handover note).
+    ProjectParked,
+    /// A debrief saved for a call.
+    Debriefed,
+    /// A Waiting task given a party or a day.
+    WaitingOnSet,
+    /// A task marked "Decision needed".
+    DecisionMarked,
     PaletteOpened,
     PaletteCommand,
     Shortcut,
@@ -156,6 +173,10 @@ wire_enum!(Action {
     EventAdded => "event_added",
     PersonAdded => "person_added",
     FocusAdded => "focus_added",
+    ProjectParked => "project_parked",
+    Debriefed => "debriefed",
+    WaitingOnSet => "waiting_on_set",
+    DecisionMarked => "decision_marked",
     PaletteOpened => "palette_opened",
     PaletteCommand => "palette_command",
     Shortcut => "shortcut",
@@ -214,11 +235,12 @@ pub enum ApiRoute {
 }
 
 impl ApiRoute {
-    /// The route `method` `pattern` (the router's matched pattern, under
-    /// `/api`) stands for.
+    /// The route `method` `pattern` stands for. `pattern` is the router's
+    /// matched pattern, with or without the `/api` it is nested under: it
+    /// is read as the gate reads it ([`crate::api_token::bare_pattern`]).
     #[must_use]
     pub fn of(method: &str, pattern: Option<&str>) -> ApiRoute {
-        let Some(pattern) = pattern else {
+        let Some(pattern) = pattern.map(crate::api_token::bare_pattern) else {
             return ApiRoute::Closed;
         };
         if (method, pattern) == crate::api_token::SELF_ROUTE {
@@ -580,6 +602,9 @@ mod tests {
         assert_eq!(Page::of_path("/nodes/new"), Page::NodeNew);
         assert_eq!(Page::of_path(&format!("/people/{id}")), Page::Person);
         assert_eq!(Page::of_path(&format!("/companies/{id}")), Page::Company);
+        assert_eq!(Page::of_path(&format!("/nodes/{id}/prep")), Page::PrepSheet);
+        assert_eq!(Page::of_path("/review"), Page::Review);
+        assert_eq!(Page::of_path("/vaults"), Page::Vaults);
         assert_eq!(Page::of_path("/admin"), Page::AdminUsers);
         assert_eq!(Page::of_path("/admin/usage"), Page::AdminUsage);
         assert_eq!(Page::of_path("/nodes/a/b/c"), Page::Other);
@@ -702,6 +727,11 @@ mod tests {
     fn labels_are_words() {
         assert_eq!(label("page:my_day"), "Opened My day");
         assert_eq!(label("action:note_added"), "note added");
+        assert_eq!(label("page:prep_sheet"), "Opened Prep sheet");
+        assert_eq!(label("action:project_parked"), "project parked");
+        assert_eq!(label("action:debriefed"), "debriefed");
+        assert_eq!(label("action:waiting_on_set"), "waiting on set");
+        assert_eq!(label("action:decision_marked"), "decision marked");
         assert_eq!(label("weird"), "weird");
     }
 
@@ -769,6 +799,15 @@ mod tests {
             ApiRoute::of("GET", Some("/tokens/current")),
             ApiRoute::OwnRecord
         );
+        // The pattern as production matches it: nested under `/api`
+        // (2026-12-21: every call was counted as `closed` without this).
+        assert_eq!(ApiRoute::of("PUT", Some("/api/nodes/{id}")), save);
+        assert_eq!(ApiRoute::of("PUT", Some("/api/nodes/{id}/")), save);
+        assert_eq!(
+            ApiRoute::of("GET", Some("/api/tokens/current")),
+            ApiRoute::OwnRecord
+        );
+        assert_eq!(ApiRoute::of("GET", Some("/api/people")), ApiRoute::Closed);
         // A route no scope opens, and no route at all.
         assert_eq!(ApiRoute::of("GET", Some("/people")), ApiRoute::Closed);
         assert_eq!(ApiRoute::of("GET", None), ApiRoute::Closed);
@@ -777,6 +816,22 @@ mod tests {
         assert_eq!(Event::parse("api:ok:GET /people"), None);
         assert_eq!(Event::parse("api:maybe:closed"), None);
         assert_eq!(Event::parse("api:closed"), None);
+    }
+
+    /// The counter and the gate must read a pattern the same way: a route
+    /// a token is let through to is never counted as `closed`.
+    #[test]
+    fn a_route_the_gate_opens_is_never_counted_as_closed() {
+        for (method, pattern, scope) in crate::api_token::ROUTES {
+            for mounted in [(*pattern).to_string(), format!("/api{pattern}")] {
+                assert!(
+                    crate::api_token::token_may_call(&[*scope], method, &mounted),
+                    "{method} {mounted}"
+                );
+                let route = ApiRoute::of(method, Some(&mounted));
+                assert_eq!(route.as_string(), format!("{method} {pattern}"));
+            }
+        }
     }
 
     #[test]

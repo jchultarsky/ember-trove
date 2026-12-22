@@ -1218,7 +1218,12 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   `api/` function itself where it has one caller's meaning (create a
   note, a task, a node…), so every place in the app that does it is
   counted once. Counts live in memory only (never localStorage) and a
-  failed send is dropped. Never count anything a person typed, and never
+  failed send is dropped. **A new page or a new kind of write gets its
+  name in the change that adds it** (`Page::of_path`, an `Action`): the
+  review, the prep sheet, Vaults, parking, the debrief, "waiting on" and
+  decisions went uncounted until 2026-12-21, so the first weeks of the
+  readiness work can't be read from the counts. Never count anything a
+  person typed, and never
   a path: `visit` takes the pathname and keeps only its route. The Usage
   page puts `api:` names (token calls, counted by the API, #470) in a
   table of their own (`usage-api`).

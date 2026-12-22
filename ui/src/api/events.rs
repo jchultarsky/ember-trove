@@ -94,5 +94,7 @@ pub async fn save_debrief(
     node: common::id::NodeId,
     req: &common::debrief::DebriefRequest,
 ) -> Result<common::debrief::DebriefSaved, UiError> {
-    super::post_json(&format!("/nodes/{node}/debrief"), req).await
+    super::post_json(&format!("/nodes/{node}/debrief"), req)
+        .await
+        .inspect(|_| crate::usage::did(common::usage::Action::Debriefed))
 }

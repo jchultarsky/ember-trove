@@ -6,6 +6,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Usage: a call made with an API token is counted under its route. Every
+  such call was counted as `closed` in production, because the counter
+  compared the matched route with its `/api` prefix while the scope gate
+  compared it without. Counts stored before this stay `closed`: they hold
+  no route to re-attribute.
+
+### Changed
+
+- Usage counts three more pages (the weekly review, the prep sheet and
+  Vaults, which were all "other") and four more actions: a Project parked,
+  a debrief saved, who a Waiting task waits on set, and a task marked
+  "Decision needed". Names only, as before: no id, no text, no account.
+
 ### Tooling
 
 - The e2e birthday privacy test compares the sharee's whole answer instead

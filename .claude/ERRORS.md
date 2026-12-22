@@ -570,3 +570,17 @@ Append new entries as you learn them. Format: **Symptom → Cause → Fix → da
   not the clock. A test may say "no longer than"; "at least this long" is a
   race with the machine. To reproduce one, put a sleep where the runner was
   slow.
+
+## Token calls all counted as `closed` in production (2026-12-21)
+
+- **Symptom:** the Usage page's token table holds two rows, `closed (ok)`
+  and `closed (refused)`, whatever was called. An "ok" call to a closed
+  route can't exist: the gate refuses those.
+- **Cause:** production nests the router under `/api` (`main.rs`), so
+  `MatchedPath` is `/api/nodes/{id}`. The gate stripped the prefix
+  (`scope_for`); `ApiRoute::of` compared the pattern as matched. The route
+  tests call `build_router` un-nested, so they passed.
+- **Fix:** one reading of a pattern, `common::api_token::bare_pattern`, for
+  both. A test of anything that reads `MatchedPath` mounts the router as
+  production does (`Router::new().nest("/api", build_router(state))`).
+  Counts stored before the fix stay `closed`: they hold no route.
