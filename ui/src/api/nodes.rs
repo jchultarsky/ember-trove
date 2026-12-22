@@ -133,8 +133,8 @@ pub async fn declare_project_state(
     )
     .await
     .inspect(|_| {
-        if state == ProjectState::Parked {
-            crate::usage::did(common::usage::Action::ProjectParked);
+        if let Some(action) = common::usage::Action::of_project_state(state) {
+            crate::usage::did(action);
         }
     })
 }

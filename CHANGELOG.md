@@ -14,6 +14,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   compared it without. Counts stored before this stay `closed`: they hold
   no route to re-attribute.
 
+### Added
+
+- Usage counts what an API token did under the same names as the app's
+  own actions (a note added, a task done, a node saved, a Project parked,
+  a debrief…), once per successful call. Admin → Usage shows each action
+  as one row, "In the app" beside "With a token", so work done through an
+  agent can be compared with work done by hand. Still names only: no
+  token, no id, no account. An action no token route does shows a dash,
+  not a zero.
+
 ### Changed
 
 - Usage counts three more pages (the weekly review, the prep sheet and

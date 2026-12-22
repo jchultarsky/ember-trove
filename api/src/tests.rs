@@ -16014,6 +16014,8 @@ async fn token_calls_are_counted_by_route_and_outcome_with_no_token_or_path() {
             (Event::Api(state_route, Outcome::Refused), 1),
             (Event::Api(ApiRoute::OwnRecord, Outcome::Ok), 1),
             (Event::Api(ApiRoute::Closed, Outcome::Refused), 1),
+            // The park that went through, under the app's own name for it.
+            (Event::ViaToken(common::usage::Action::ProjectParked), 1),
         ]
     );
     let names: Vec<String> = recorded[0].events.iter().map(|(e, _)| e.name()).collect();
@@ -16073,6 +16075,87 @@ async fn token_calls_are_counted_by_route_where_the_api_is_mounted_under_its_pre
             (Event::Api(read, Outcome::Ok), 1),
             (Event::Api(ApiRoute::OwnRecord, Outcome::Ok), 1),
             (Event::Api(ApiRoute::Closed, Outcome::Refused), 1),
+        ]
+    );
+}
+
+/// What a token did is counted under the name the app counts the same
+/// thing by (owner request, 2026-12-21: an agent makes most changes now),
+/// once per success and never for a refusal.
+#[tokio::test]
+async fn what_a_token_did_is_counted_under_the_apps_own_action_names() {
+    use common::api_token::Scope;
+    use common::usage::{Action, Event};
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NodesRead, Scope::NotesWrite, Scope::NodesWrite],
+    );
+    let usage = StubUsageRepo::default();
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens);
+    state.notes = Arc::new(RecordingNoteRepo::default());
+    state.usage = Arc::new(usage.clone());
+    let edit = az_node(AZ_EDIT_NODE).0;
+    let view = az_node(AZ_VIEW_NODE).0;
+    let project = Uuid::from_u128(AZ_MY_PROJECT);
+    let note = r#"{"body":"from the agent"}"#;
+    for (method, uri, body, want) in [
+        (
+            "POST",
+            format!("/nodes/{edit}/notes"),
+            note,
+            StatusCode::CREATED,
+        ),
+        (
+            "POST",
+            format!("/nodes/{edit}/notes"),
+            note,
+            StatusCode::CREATED,
+        ),
+        // Refused by the route's own rights check: not done, not counted.
+        (
+            "POST",
+            format!("/nodes/{view}/notes"),
+            note,
+            StatusCode::FORBIDDEN,
+        ),
+        // A read is no action.
+        ("GET", format!("/nodes/{edit}"), "", StatusCode::OK),
+        (
+            "PUT",
+            format!("/nodes/{project}/project-state"),
+            r#"{"state":"parked"}"#,
+            StatusCode::OK,
+        ),
+        // Making active is counted by the app as nothing, so here too.
+        (
+            "PUT",
+            format!("/nodes/{project}/project-state"),
+            r#"{"state":"active"}"#,
+            StatusCode::OK,
+        ),
+    ] {
+        let (status, text) = token_call_with(state.clone(), method, &uri, TOKEN_A, body).await;
+        assert_eq!(status, want, "{method} {uri}: {text}");
+    }
+    state.flush_api_usage().await;
+    let recorded = usage.recorded.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 1);
+    let did: Vec<(Event, u32)> = recorded[0]
+        .events
+        .iter()
+        .filter(|(e, _)| matches!(e, Event::ViaToken(_)))
+        .copied()
+        .collect();
+    assert_eq!(
+        did,
+        vec![
+            (Event::ViaToken(Action::NoteAdded), 2),
+            (Event::ViaToken(Action::ProjectParked), 1),
         ]
     );
 }

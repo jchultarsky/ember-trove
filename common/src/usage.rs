@@ -182,6 +182,77 @@ wire_enum!(Action {
     Shortcut => "shortcut",
 });
 
+impl Action {
+    /// What a task update is, by what it asks for: the one reading, for
+    /// the app's own count and for a token's ([`Event::ViaToken`]), so the
+    /// two can be compared.
+    #[must_use]
+    pub fn of_task_update(req: &crate::task::UpdateTaskRequest) -> Vec<Action> {
+        let mut did = Vec::new();
+        if req.status == Some(crate::task::TaskStatus::Done) {
+            did.push(Action::TaskDone);
+        }
+        if matches!(req.focus_date, Some(Some(_))) {
+            did.push(Action::TaskPlannedToday);
+        }
+        if req.decision == Some(true) {
+            did.push(Action::DecisionMarked);
+        }
+        did
+    }
+
+    /// What declaring a Project's state is: only parking is counted.
+    #[must_use]
+    pub fn of_project_state(state: crate::project_state::ProjectState) -> Option<Action> {
+        (state == crate::project_state::ProjectState::Parked).then_some(Action::ProjectParked)
+    }
+
+    /// The action a successful token call to this route is, where the
+    /// route alone says so. `PATCH /tasks/{id}` and the project-state
+    /// route depend on what was sent: their handlers count with
+    /// [`Action::of_task_update`] and [`Action::of_project_state`].
+    /// `pattern` is the matched route, with or without `/api`.
+    #[must_use]
+    pub fn of_token_route(method: &str, pattern: &str) -> Option<Action> {
+        match (method, crate::api_token::bare_pattern(pattern)) {
+            ("POST", "/nodes") => Some(Action::NodeCreated),
+            ("PUT", "/nodes/{id}") => Some(Action::NodeSaved),
+            ("POST", "/nodes/{node_id}/notes" | "/notes") => Some(Action::NoteAdded),
+            ("POST", "/nodes/{node_id}/tasks" | "/tasks") => Some(Action::TaskAdded),
+            ("POST", "/events") => Some(Action::EventAdded),
+            ("POST", "/people") => Some(Action::PersonAdded),
+            ("POST", "/nodes/{node_id}/debrief") => Some(Action::Debriefed),
+            _ => None,
+        }
+    }
+
+    /// Whether any token route does this. The rest (a capture, Focus, who
+    /// a task waits on, the palette, a shortcut) are the app's alone, and
+    /// the report shows no token count for them rather than a zero.
+    #[must_use]
+    pub fn open_to_tokens(self) -> bool {
+        match self {
+            Action::NodeCreated
+            | Action::NodeSaved
+            | Action::NoteAdded
+            | Action::TaskAdded
+            | Action::TaskDone
+            | Action::TaskPlannedToday
+            | Action::EventAdded
+            | Action::PersonAdded
+            | Action::ProjectParked
+            | Action::Debriefed
+            | Action::DecisionMarked => true,
+            Action::CaptureAdded
+            | Action::FocusAdded
+            | Action::WaitingOnSet
+            | Action::PaletteOpened
+            | Action::PaletteCommand
+            | Action::Shortcut => false,
+        }
+    }
+}
+
 /// How a call made with an API token ended (#470): by its status class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Outcome {
@@ -288,16 +359,22 @@ pub enum Event {
     /// Counted by the API itself, never read from a browser's batch
     /// ([`tally`] drops it).
     Api(ApiRoute, Outcome),
+    /// An [`Action`] done with an API token (2026-12-21): the same closed
+    /// list as the app's, so the two counts of one action can be set side
+    /// by side. Counted by the API on success, never read from a browser.
+    ViaToken(Action),
 }
 
 impl Event {
-    /// The stored name: `page:<page>` or `action:<action>`.
+    /// The stored name: `page:<page>`, `action:<action>`,
+    /// `api:<outcome>:<route>` or `token_action:<action>`.
     #[must_use]
     pub fn name(&self) -> String {
         match self {
             Event::Visit(p) => format!("page:{}", p.as_str()),
             Event::Did(a) => format!("action:{}", a.as_str()),
             Event::Api(r, o) => format!("api:{}:{}", o.as_str(), r.as_string()),
+            Event::ViaToken(a) => format!("token_action:{}", a.as_str()),
         }
     }
 
@@ -308,6 +385,8 @@ impl Event {
             Page::parse(p).map(Event::Visit)
         } else if let Some(a) = name.strip_prefix("action:") {
             Action::parse(a).map(Event::Did)
+        } else if let Some(a) = name.strip_prefix("token_action:") {
+            Action::parse(a).map(Event::ViaToken)
         } else if let Some(rest) = name.strip_prefix("api:") {
             let (o, r) = rest.split_once(':')?;
             Some(Event::Api(ApiRoute::parse(r)?, Outcome::parse(o)?))
@@ -500,12 +579,14 @@ pub struct UsageReport {
     pub paths: Vec<PathTotal>,
 }
 
-/// The API's own count of calls made with tokens (#470), between two
-/// writes to the database. Each key at most [`MAX_COUNT`] a minute, like a
-/// browser's batch; it holds at most one entry per route and outcome.
+/// The API's own count of calls made with tokens (#470) and of what they
+/// did, between two writes to the database. Each key at most
+/// [`MAX_COUNT`] a minute, like a browser's batch; it holds at most one
+/// entry per route and outcome, and one per action.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ApiCounter {
     calls: std::collections::BTreeMap<(ApiRoute, Outcome), u32>,
+    actions: std::collections::BTreeMap<Action, u32>,
 }
 
 impl ApiCounter {
@@ -518,12 +599,24 @@ impl ApiCounter {
         *slot = slot.saturating_add(1).min(MAX_COUNT);
     }
 
-    /// Everything counted since the last take, as a tally to store.
+    /// A token did `action` (the call succeeded).
+    pub fn did(&mut self, action: Action) {
+        let slot = self.actions.entry(action).or_default();
+        *slot = slot.saturating_add(1).min(MAX_COUNT);
+    }
+
+    /// Everything counted since the last take, as a tally to store: the
+    /// calls, then the actions, which is [`Event`]'s own order.
     pub fn take(&mut self) -> Tally {
         Tally {
             events: std::mem::take(&mut self.calls)
                 .into_iter()
                 .map(|((r, o), c)| (Event::Api(r, o), c))
+                .chain(
+                    std::mem::take(&mut self.actions)
+                        .into_iter()
+                        .map(|(a, c)| (Event::ViaToken(a), c)),
+                )
                 .collect(),
             paths: Vec::new(),
         }
@@ -543,7 +636,62 @@ pub fn label(name: &str) -> String {
         Some(Event::Visit(p)) => format!("Opened {}", page_label(p)),
         Some(Event::Did(a)) => a.as_str().replace('_', " "),
         Some(Event::Api(r, o)) => format!("{} ({})", r.as_string(), o.as_str()),
+        Some(Event::ViaToken(a)) => format!("{} (with a token)", a.as_str().replace('_', " ")),
         None => name.to_string(),
+    }
+}
+
+/// One count of an action in the report's window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub total: i64,
+    pub last_7: i64,
+    pub days_used: i64,
+}
+
+/// One action, as often as it was done in the app and with a token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActionRow {
+    pub action: Action,
+    pub in_app: Counts,
+    /// `None` where no token route does this ([`Action::open_to_tokens`]):
+    /// there is nothing to compare, which a zero would not say.
+    pub with_token: Option<Counts>,
+}
+
+/// The report's actions, the app's count beside the tokens' for each: the
+/// largest sum first, then the list's own order. An action counted by
+/// neither is left out, and so is a name this release doesn't know.
+#[must_use]
+pub fn actions_side_by_side(events: &[EventTotal]) -> Vec<ActionRow> {
+    let counts = |wanted: Event| {
+        events
+            .iter()
+            .find(|e| Event::parse(&e.name) == Some(wanted))
+            .map_or_else(Counts::default, |e| Counts {
+                total: e.total,
+                last_7: e.last_7,
+                days_used: e.days_used,
+            })
+    };
+    let mut rows: Vec<ActionRow> = Action::ALL
+        .iter()
+        .map(|a| ActionRow {
+            action: *a,
+            in_app: counts(Event::Did(*a)),
+            with_token: a.open_to_tokens().then(|| counts(Event::ViaToken(*a))),
+        })
+        .filter(|r| r.sum() > 0)
+        .collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.sum()));
+    rows
+}
+
+impl ActionRow {
+    fn sum(&self) -> i64 {
+        self.in_app
+            .total
+            .saturating_add(self.with_token.map_or(0, |c| c.total))
     }
 }
 
@@ -832,6 +980,167 @@ mod tests {
                 assert_eq!(route.as_string(), format!("{method} {pattern}"));
             }
         }
+    }
+
+    #[test]
+    fn a_token_route_is_the_action_the_app_counts_for_it() {
+        let of = |m, p| Action::of_token_route(m, p);
+        assert_eq!(of("POST", "/nodes"), Some(Action::NodeCreated));
+        assert_eq!(of("PUT", "/api/nodes/{id}"), Some(Action::NodeSaved));
+        assert_eq!(
+            of("POST", "/nodes/{node_id}/notes"),
+            Some(Action::NoteAdded)
+        );
+        assert_eq!(of("POST", "/notes"), Some(Action::NoteAdded));
+        assert_eq!(
+            of("POST", "/nodes/{node_id}/tasks"),
+            Some(Action::TaskAdded)
+        );
+        assert_eq!(of("POST", "/tasks"), Some(Action::TaskAdded));
+        assert_eq!(of("POST", "/events"), Some(Action::EventAdded));
+        assert_eq!(of("POST", "/people"), Some(Action::PersonAdded));
+        assert_eq!(
+            of("POST", "/api/nodes/{node_id}/debrief"),
+            Some(Action::Debriefed)
+        );
+        // What the request decides is not the route's to say.
+        assert_eq!(of("PATCH", "/tasks/{id}"), None);
+        assert_eq!(of("PUT", "/nodes/{id}/project-state"), None);
+        // A read, and a route no token may call.
+        assert_eq!(of("GET", "/nodes/{id}"), None);
+        assert_eq!(of("POST", "/captures"), None);
+        // Every route that is an action is one a scope opens, and every
+        // action a token can do says so.
+        for (m, p, _) in crate::api_token::ROUTES {
+            if let Some(a) = of(m, p) {
+                assert!(a.open_to_tokens(), "{m} {p}");
+            }
+        }
+        for a in Action::ALL {
+            let by_route = crate::api_token::ROUTES
+                .iter()
+                .any(|(m, p, _)| of(m, p) == Some(*a));
+            let by_request = matches!(
+                a,
+                Action::TaskDone
+                    | Action::TaskPlannedToday
+                    | Action::DecisionMarked
+                    | Action::ProjectParked
+            );
+            assert_eq!(a.open_to_tokens(), by_route || by_request, "{a:?}");
+        }
+    }
+
+    #[test]
+    fn a_task_update_and_a_state_are_the_same_actions_for_the_app_and_a_token() {
+        use crate::project_state::ProjectState;
+        use crate::task::{TaskStatus, UpdateTaskRequest};
+        let none = UpdateTaskRequest::default();
+        assert_eq!(Action::of_task_update(&none), vec![]);
+        let done = UpdateTaskRequest {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        };
+        assert_eq!(Action::of_task_update(&done), vec![Action::TaskDone]);
+        let all = UpdateTaskRequest {
+            status: Some(TaskStatus::Open),
+            decision: Some(true),
+            focus_date: Some(Some(crate::when::ymd(2026, 12, 21).unwrap())),
+            ..Default::default()
+        };
+        assert_eq!(
+            Action::of_task_update(&all),
+            vec![Action::TaskPlannedToday, Action::DecisionMarked]
+        );
+        let cleared = UpdateTaskRequest {
+            decision: Some(false),
+            focus_date: Some(None),
+            ..Default::default()
+        };
+        assert_eq!(Action::of_task_update(&cleared), vec![]);
+        assert_eq!(
+            Action::of_project_state(ProjectState::Parked),
+            Some(Action::ProjectParked)
+        );
+        assert_eq!(Action::of_project_state(ProjectState::Active), None);
+        assert_eq!(Action::of_project_state(ProjectState::Complete), None);
+    }
+
+    #[test]
+    fn a_token_action_has_a_name_of_its_own_and_a_browser_cannot_send_it() {
+        for a in Action::ALL {
+            let e = Event::ViaToken(*a);
+            assert_eq!(e.name(), format!("token_action:{}", a.as_str()));
+            assert_eq!(Event::parse(&e.name()), Some(e));
+            assert!(e.name().len() <= 64);
+        }
+        assert_eq!(
+            label("token_action:note_added"),
+            "note added (with a token)"
+        );
+        let batch = UsageBatch {
+            events: vec![NameCount {
+                name: "token_action:note_added".into(),
+                count: 5,
+            }],
+            paths: vec![],
+        };
+        assert!(tally(&batch).is_empty());
+        // The API's own counter holds them beside the calls, in the
+        // order the rows are locked in.
+        let mut c = ApiCounter::default();
+        c.did(Action::TaskDone);
+        c.did(Action::NoteAdded);
+        c.did(Action::NoteAdded);
+        c.count(ApiRoute::Closed, 403);
+        let events = c.take().events;
+        assert_eq!(
+            events,
+            vec![
+                (Event::Api(ApiRoute::Closed, Outcome::Refused), 1),
+                (Event::ViaToken(Action::NoteAdded), 2),
+                (Event::ViaToken(Action::TaskDone), 1),
+            ]
+        );
+        let mut sorted = events.clone();
+        sorted.sort();
+        assert_eq!(events, sorted);
+        assert!(c.take().is_empty());
+    }
+
+    #[test]
+    fn the_report_puts_the_app_and_tokens_side_by_side_per_action() {
+        let total = |name: &str, total, last_7, days_used| EventTotal {
+            name: name.into(),
+            total,
+            last_7,
+            days_used,
+        };
+        let rows = actions_side_by_side(&[
+            total("page:node", 100, 10, 9),
+            total("action:note_added", 6, 1, 4),
+            total("token_action:note_added", 40, 12, 8),
+            total("token_action:task_done", 3, 3, 1),
+            total("action:palette_opened", 12, 0, 3),
+            total("api:ok:PUT /nodes/{id}", 60, 15, 7),
+            total("action:from_the_future", 9, 9, 9),
+        ]);
+        let said: Vec<(Action, i64, Option<i64>)> = rows
+            .iter()
+            .map(|r| (r.action, r.in_app.total, r.with_token.map(|c| c.total)))
+            .collect();
+        assert_eq!(
+            said,
+            vec![
+                (Action::NoteAdded, 6, Some(40)),
+                // No token can open the palette: no count, not a zero.
+                (Action::PaletteOpened, 12, None),
+                (Action::TaskDone, 0, Some(3)),
+            ],
+            "the largest sum first; an action counted nowhere is left out"
+        );
+        assert_eq!(rows[0].with_token.map(|c| c.last_7), Some(12));
+        assert_eq!(rows[0].in_app.days_used, 4);
     }
 
     #[test]

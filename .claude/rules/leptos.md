@@ -1225,7 +1225,9 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   readiness work can't be read from the counts. Never count anything a
   person typed, and never
   a path: `visit` takes the pathname and keeps only its route. The Usage
-  page puts `api:` names (token calls, counted by the API, #470) in a
+  page's Actions table is `common::usage::actions_side_by_side`: one row
+  per action, the app's count beside the tokens' (a dash where no token
+  route does it). Don't join or sum counts in the page. It puts `api:` names (token calls, counted by the API, #470) in a
   table of their own (`usage-api`).
 - **Accessibility basics** (#281):
   - A row or card with `on:click` needs a keyboard way in: make its
