@@ -378,7 +378,9 @@ CI job is too slow a feedback loop for selector work.
   (`data-date`) holding an `h3` of its words and `agenda-event` rows
   (`agenda-time`, `agenda-label`, `agenda-node`, `agenda-prep`). Other
   specs' events can be in the window: filter rows by the spec's stamp,
-  and fake `/api/events` (`isEvents`) to test the empty strip. The
+  and fake `/api/events` (`isEvents`) and `/api/tasks/all` to test the
+  empty strip, which is `agenda-empty` inside `agenda` (words, not
+  absence, since 2026-12-22). The
   window's last day is two working days on (`lastOffset`).
 - **The prep sheet** (#449, prep_sheet.spec.ts): `prep-sheet`, with
   `prep-brief`, `prep-moves` (`prep-we-owe`, `prep-they-owe`; a row is
@@ -521,13 +523,23 @@ CI job is too slow a feedback loop for selector work.
   `projects:close` too: `makeToken` unticks it unless `also` names it.
   A `tasks:write` token is `{ tasksWrite: true }`; the create scopes
   are `{ also: ['nodes:create', …] }` (anchored names).
+  A `notes:edit` token is `{ also: ['notes:edit'] }`: its PATCH needs
+  the note's `updated_at` from `GET /api/nodes/{id}/notes`, read with a
+  `nodes:read` token or the session (#520).
   A `people:read` token is `{ peopleRead: true }`; its people are named
   `e2e tok person …` and `wipePeople` removes them before and after.
 
 - **Usage** (admin_usage.spec.ts): the tables are `usage-pages`,
   `usage-actions`, `usage-api` (token calls, #470) and `usage-paths`; a
   row is `usage-row` with `data-name`. An action's row
-  (`data-name="action:<name>"`) holds `in-app` and `with-token` cells. Token calls are written once a
+  (`data-name="action:<name>"`) holds `in-app` and `with-token` cells.
+  The report over time: `usage-weeks` (a week is `usage-week` with
+  `data-week="YYYY-MM-DD"`, its Monday; `focus()` it, then read
+  `usage-weeks-readout`), `usage-rhythm` (`usage-rhythm-row` with
+  `data-row` holds the name and "N of M days"; `usage-rhythm-cells`, also
+  with `data-row`, the day cells with `data-used`) and `usage-features` (`feature-row`
+  with `data-feature` and `data-quiet`, `feature-quiet`). The stubbed
+  report carries its own `today`, so no test there depends on the clock. Token calls are written once a
   minute by the API, so the page test serves the report; the counting
   itself is the route test's.
 - **Vault references** (#417, vault.spec.ts): a genuine chip is

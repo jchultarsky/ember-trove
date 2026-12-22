@@ -122,7 +122,7 @@ test('a call that has taken place offers its debrief instead of Prep', async ({ 
 const isEvents = (url: URL) => url.pathname === '/api/events';
 const isAllTasks = (url: URL) => url.pathname === '/api/tasks/all';
 
-test('the agenda is absent when the window is empty, and a failed read says so', async ({ page }) => {
+test('an empty window is said in words, and a failed read says so', async ({ page }) => {
   // Fake an empty window, so other specs' events can't fill it, and no
   // open tasks: other specs' focus and due tasks are on the Agenda too
   // (#467, #482).
@@ -132,10 +132,24 @@ test('the agenda is absent when the window is empty, and a failed read says so',
   await page.route(isEvents, empty);
   await page.route(isAllTasks, noTasks);
   await myDay(page);
+  // The strip stays and says how far it looked (owner decision, 2026-12-22).
+  const last = new Date();
+  last.setDate(last.getDate() + lastOffset());
+  const weekday = last.toLocaleDateString('en-US', { weekday: 'long' });
+  await expect(page.getByTestId('agenda-empty')).toHaveText(
+    `Nothing on the agenda through ${weekday}.`,
+  );
+  await expect(page.getByTestId('agenda').getByTestId('agenda-day')).toHaveCount(0);
+  await page.unroute(isAllTasks, noTasks);
+
+  // Not said over tasks that could not be read: the strip is not there.
+  const noAnswer = (route: import('@playwright/test').Route) => route.fulfill({ status: 500, body: '' });
+  await page.route(isAllTasks, noAnswer);
+  await myDay(page);
   await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('agenda')).toHaveCount(0);
+  await page.unroute(isAllTasks, noAnswer);
   await page.unroute(isEvents, empty);
-  await page.unroute(isAllTasks, noTasks);
 
   const failed = (route: import('@playwright/test').Route) => route.fulfill({ status: 500, body: '' });
   await page.route(isEvents, failed);

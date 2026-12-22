@@ -6,6 +6,59 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-22
+
+A usage report over time, a token scope to correct a token-written note,
+and an Agenda that lists a task on its due day and says when it has
+nothing. No migration.
+
+### Fixed
+
+- My Day's Agenda lists a task on the day it is due. A task due today
+  that was not in the focus list was shown nowhere above the Backlog: the
+  Agenda listed it under "Tomorrow" the day before and dropped it on the
+  day itself.
+
+### Changed
+
+- My Day's Agenda stays on screen when it has nothing to list and says
+  how far it looked ("Nothing on the agenda through Thursday."). It used
+  to disappear, which read as broken the morning after its only tasks
+  came due. It is still not shown while loading, or when the tasks could
+  not be read.
+
+### Added
+
+- **Admin → Usage is a report over time.** Above the tables it now shows
+  three views of the same anonymous counts: actions each week done in the
+  app beside those done with an API token; the days of the window on which
+  the app and a token were used; and every feature by purpose (journal,
+  planning, readiness, people, finding things) with how often it was used
+  from each side, on how many days, and when last. A feature not used in
+  the window, or not for 30 days, is marked quiet. `GET /api/admin/usage`
+  answers the window day by day for it (`today`, `daily`), still names and
+  counts only; a day's token calls are one row.
+
+- **API tokens can correct a note** (#520, owner decision 2026-12-21). A
+  new scope, `notes:edit`, opens `PATCH /api/notes/{id}` to a token for
+  the text of a note that was written with a token, on a node its owner
+  may still edit. The request carries the note's `updated_at` as read
+  (422 without it, 412 when the note changed since), so a token never
+  writes over an edit it has not seen. A note typed in the app is never
+  changed by a token: it answers 404, like a missing one. The colour
+  stays, and a request that sends one is refused. The note shows
+  "edited" and its mark names the editing token. A note has no versions,
+  so the replaced words are gone; that is why it is a scope of its own
+  that no other implies and no existing token holds. A token still
+  deletes no note. No migration.
+
+### Security
+
+- `notes:edit` (#520) is deny-by-default like every scope: the rights
+  check, "written with a token" and the version are all in the one
+  statement that writes, and a changed version is told apart from a
+  missing note only for a note the caller could have corrected.
+
 ## [4.3.0] - 2026-12-21
 
 The usage counts see what an agent does through the API: token calls are

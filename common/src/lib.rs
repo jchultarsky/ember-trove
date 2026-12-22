@@ -94,6 +94,7 @@ pub mod task_dependency;
 pub mod task_waiting;
 pub mod template;
 pub mod usage;
+pub mod usage_report;
 pub mod vault;
 pub mod version;
 pub mod webhook;

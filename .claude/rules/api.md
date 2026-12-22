@@ -377,7 +377,7 @@ cargo check && cargo clippy -- -D warnings
 - **The sync runs in the transaction that writes the text**, inside the
   four statements that write it: `insert_node`, `PgNodeRepo::save`
   (behind `update` and `restore_body`), `insert_note`,
-  `PgNoteRepo::update`. A new statement that writes a body or a note's
+  `PgNoteRepo::update` (and `correct`, a token's edit, #520). A new statement that writes a body or a note's
   text calls the sync on the same connection. (The wiki-link sync runs
   after the commit; that is fine for edges, which the text can rebuild.
   A mention row can't be rebuilt: it records who saved.) A save syncs
@@ -2385,7 +2385,8 @@ cargo check && cargo clippy -- -D warnings
 - **`notes:write` (stage 2, migration 069) adds notes, nothing else.**
   Its routes are the two note creates; `nodes_read_only_reads_and_notes_write_only_adds_notes`
   holds the table to that, and the edit, delete and restore of a note
-  stay closed (`a_notes_write_token_adds_notes_…`).
+  stay closed to it (`a_notes_write_token_adds_notes_…`). The edit is
+  `notes:edit`'s (#520, below).
   - The mark is `node_notes.via_token_id` / `via_token_name`, set by
     `NoteRepo::create_via` from `TokenCaller` (inserted by the token
     path, never read from the body: `a_note_typed_in_the_app_is_never_marked_…`).
@@ -2395,7 +2396,35 @@ cargo check && cargo clippy -- -D warnings
     calls it (`list_notes`, the feed, `saved`). A new one does too.
     Everyone is told *that* a token wrote it (`via_token`).
   - Not in a backup (`BackupNote::from` leaves it out): a restored note
-    loses the mark. An edit in the app keeps it.
+    loses the mark. An edit in the app keeps it; a token's edit
+    (`notes:edit`) moves it to that token.
+- **`notes:edit` corrects a token-written note** (#520, owner decision
+  2026-12-21; no migration): `PATCH /notes/{note_id}`, and nothing else.
+  Implied by no scope and implying none.
+  - **From the request alone** (`common::api_token::note_edit_refusal`,
+    422 before any lookup): no `color` (refused, not dropped; the stored
+    colour stays) and `expected_updated_at` required. The route reads
+    `UpdateNoteBody` to know what was sent. A session's edit is
+    unchanged and reads no version.
+  - **SECURITY: `NoteRepo::correct` holds every rule in the statement
+    that writes**: `author_may_write` (the session's rule),
+    `via_token_id IS NOT NULL` (a note typed in the app is never changed
+    by a token), not in the trash, `updated_at = $expected`. No row is
+    `NotFound` in the same words for all of those, and
+    `PreconditionFailed` only when the same rights and "written with a
+    token" hold without the version: a 412 can't probe a note. Don't
+    move any of them to the route.
+  - **No copy of the replaced words is kept** (owner decision): keeping
+    them would put a note's text in a second table. Widening the edit to
+    typed notes is a new decision, not a fix: "the words lost were a
+    script's" is what makes this acceptable.
+  - The mark (`via_token_id`, `via_token_name`) becomes the editing
+    token's; `created_at` is untouched and `edited_at` stamped as for any
+    edit. It is one of the statements that write a note's text, so it
+    calls `sync_note_on` on its connection.
+  - Delete and restore stay closed to every token.
+  `a_notes_edit_token_corrects_a_note_at_its_version_and_nothing_more`,
+  `a_token_corrects_only_a_token_written_note_at_the_version_it_read`.
 - **`nodes:write` (stage 3, migration 070) saves a body or a Brief,
   nothing else.** Routes: `PUT /nodes/{id}` and `PUT
   /nodes/{node_id}/brief`, and since #465 `PUT /nodes/{id}/project-state`
@@ -2628,6 +2657,15 @@ cargo check && cargo clippy -- -D warnings
   per table never meets the same row twice.
 - `GET /admin/usage` is `require_admin`; `report_days` holds the window
   to 1..=`KEPT_DAYS`.
+- **The report over time** (2026-12-21; `common::usage_report`): the
+  answer carries `today` (the database's `CURRENT_DATE`, never the
+  browser's) and `daily`, each name's count per day. A day's `api:` rows
+  are summed in SQL under one bound name (`API_CALLS`): by route the
+  series would grow with every route. The three readings (`weekly_actions`,
+  `rhythm`, `feature_use`) are pure functions over it. `FEATURES` groups
+  pages and actions by purpose; **a new `Action` joins one feature**
+  (`every_action_is_in_one_feature_and_nothing_is_in_two`), a new page
+  joins one or none. Nothing new is stored for the report.
 - Not account data: in no backup, no restore, no purge (the purge
   sweep test finds no owner column).
 - **Token calls** (#470) are `Event::Api(ApiRoute, Outcome)`, counted by

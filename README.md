@@ -664,6 +664,7 @@ of its scopes; every other route answers 403.
 |-------|--------|
 | `nodes:read` | `GET /api/nodes`, `/nodes/titles`, `/nodes/slug/{slug}`, `/nodes/{id}` and its `neighbors`, `backlinks`, `edges`, `blockers`, `home`, `tags`, `activity`, `versions`, `notes`, `tasks`, `brief`; `POST /api/search`, `/nodes/lookup`, `/nodes/resolve-titles`; `GET /api/graph`, `/api/tags` |
 | `notes:write` | `POST /api/nodes/{id}/notes`, `POST /api/notes`: add a note to a node the owner may edit. Nothing can be changed or deleted. The note says "via API token" in History (the token's name to its author only) |
+| `notes:edit` | `PATCH /api/notes/{id}` with `{"body", "expected_updated_at"}`: change the text of a note **that was written with a token**, on a node the owner may still edit, at the version it read (the note's `updated_at`; none is a 422, a stale one a 412). A note typed in the app answers 404, like a missing one. A colour is refused (422) and stays as it is. **A note has no versions**: the replaced words are gone. The note shows "edited" and its mark names the editing token. Its own scope, which no other implies; nothing is deleted. To read a note it needs `nodes:read` |
 | `nodes:write` | `PUT /api/nodes/{id}` with `{body, expected_updated_at}` only (anything else is 422; a stale version is 412), and `PUT /api/nodes/{id}/brief`, on a node the owner may edit. The old body stays in Versions, an old Brief goes to History; both writes are marked "via API token". `PUT /api/nodes/{id}/project-state {"state": "parked" \| "active"}` parks or re-opens a Project (a `PUT /api/nodes/{id}` that names `project_state` is 422). A `title` in that save needs `nodes:rename` too. No create, delete or status change |
 | `projects:close` | With `nodes:write`: `PUT /api/nodes/{id}/project-state {"state": "complete" \| "cancelled"}` closes a Project the owner may edit. **No confirmation**: what is still open under it closes too (open tasks cancelled, open sub-Projects closed), and re-opening brings none of it back. History marks it "via an API token" |
 | `tasks:write` | `POST /api/nodes/{id}/tasks`, `POST /api/tasks`, `PATCH /api/tasks/{id}`: add a task to a Project the owner may edit, and change one. The fields are `title`, `status` (`open`, `waiting`, `done`, `cancelled`), `priority` (`low`, `medium`, `high`), `due_date` and `focus_date` (`YYYY-MM-DD`; `null` clears, in a `PATCH`) and `node_id` (a creation through `POST /api/tasks` names it). A task has no body. An unknown field is ignored, not refused: older open tabs still send one. No delete, restore, reorder or dependency route |
@@ -738,7 +739,11 @@ actions (stored as `token_action:<action>`: a note added, a task done, a
 node saved, a Project parked, a debrief…), once per successful call.
 **Admin → Usage** shows each action as one row, "In the app" beside "With a
 token", so work done through an agent can be compared with work done by
-hand. An action no token route does shows a dash. Counts from before
+hand. An action no token route does shows a dash. Above the tables the
+page reads the counts over time: actions per week from each side, the days
+of use, and each feature with when it was last used ("quiet" after 30
+days). The report's `daily` series and its `today` are the database's own
+days (UTC), like every count. Counts from before
 2026-12-21 hold no token actions, and their token calls are all "closed" (the
 route was not recognised behind the `/api` prefix).
 
