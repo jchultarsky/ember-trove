@@ -587,16 +587,26 @@ pub fn name_for<'a>(reader: &str, author: &str, name: Option<&'a str>) -> Option
     (reader == author).then_some(name).flatten()
 }
 
+/// A matched route as [`ROUTES`] spells it: without the `/api` the router
+/// is nested under in production, and without a trailing slash. The one
+/// reading of a pattern, for the gate and for the usage counter alike
+/// (2026-12-21: the counter compared the pattern as matched, and counted
+/// every production call as `closed`).
+#[must_use]
+pub fn bare_pattern(pattern: &str) -> &str {
+    let pattern = pattern.strip_prefix("/api").unwrap_or(pattern);
+    if pattern.len() > 1 {
+        pattern.strip_suffix('/').unwrap_or(pattern)
+    } else {
+        pattern
+    }
+}
+
 /// The scope a call needs, or `None` when no token may make it. `pattern`
 /// is the matched route, with or without the `/api` it is nested under.
 #[must_use]
 pub fn scope_for(method: &str, pattern: &str) -> Option<Scope> {
-    let pattern = pattern.strip_prefix("/api").unwrap_or(pattern);
-    let pattern = if pattern.len() > 1 {
-        pattern.strip_suffix('/').unwrap_or(pattern)
-    } else {
-        pattern
-    };
+    let pattern = bare_pattern(pattern);
     ROUTES
         .iter()
         .find(|(m, p, _)| *m == method && *p == pattern)
@@ -652,8 +662,8 @@ pub const SELF_ROUTE: (&str, &str) = ("GET", "/tokens/current");
 /// record, or a route of one of its scopes. The auth layer's one rule.
 #[must_use]
 pub fn token_may_call(scopes: &[Scope], method: &str, pattern: &str) -> bool {
-    let bare = pattern.strip_prefix("/api").unwrap_or(pattern);
-    (method, bare) == SELF_ROUTE || scope_for(method, pattern).is_some_and(|s| scopes.contains(&s))
+    (method, bare_pattern(pattern)) == SELF_ROUTE
+        || scope_for(method, pattern).is_some_and(|s| scopes.contains(&s))
 }
 
 /// Whether `value` (an `Authorization: Bearer` value) has a token's shape.

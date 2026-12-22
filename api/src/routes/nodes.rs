@@ -170,6 +170,12 @@ async fn declare_project_state(
             .await?
     };
     let node = outcome.node;
+    // Usage: a token's park is counted as the app counts its own.
+    if token.is_some()
+        && let Some(action) = common::usage::Action::of_project_state(req.state)
+    {
+        state.count_token_action(action);
+    }
     // After the commit. A project whose state changed is updated, told to
     // its own owner's hooks (the master only when it was written: a
     // repeat of a declared state is no update). A project whose tasks

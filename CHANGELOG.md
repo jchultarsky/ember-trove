@@ -28,6 +28,37 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   statement that writes, and a changed version is told apart from a
   missing note only for a note the caller could have corrected.
 
+## [4.3.0] - 2026-12-21
+
+The usage counts see what an agent does through the API: token calls are
+counted by route again, and what a token did is counted under the app's own
+action names and shown beside the app's count. No migration.
+
+### Fixed
+
+- Usage: a call made with an API token is counted under its route. Every
+  such call was counted as `closed` in production, because the counter
+  compared the matched route with its `/api` prefix while the scope gate
+  compared it without. Counts stored before this stay `closed`: they hold
+  no route to re-attribute.
+
+### Added
+
+- Usage counts what an API token did under the same names as the app's
+  own actions (a note added, a task done, a node saved, a Project parked,
+  a debrief…), once per successful call. Admin → Usage shows each action
+  as one row, "In the app" beside "With a token", so work done through an
+  agent can be compared with work done by hand. Still names only: no
+  token, no id, no account. An action no token route does shows a dash,
+  not a zero.
+
+### Changed
+
+- Usage counts three more pages (the weekly review, the prep sheet and
+  Vaults, which were all "other") and four more actions: a Project parked,
+  a debrief saved, who a Waiting task waits on set, and a task marked
+  "Decision needed". Names only, as before: no id, no text, no account.
+
 ### Tooling
 
 - The e2e birthday privacy test compares the sharee's whole answer instead

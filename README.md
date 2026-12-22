@@ -734,6 +734,15 @@ written once a minute, so a restart can lose up to a minute of them; a
 browser can't send them. **Admin → Usage** lists them under "API calls
 with tokens".
 
+What a token did is counted too, under the same names as the app's own
+actions (stored as `token_action:<action>`: a note added, a task done, a
+node saved, a Project parked, a debrief…), once per successful call.
+**Admin → Usage** shows each action as one row, "In the app" beside "With a
+token", so work done through an agent can be compared with work done by
+hand. An action no token route does shows a dash. Counts from before
+2026-12-21 hold no token actions, and their token calls are all "closed" (the
+route was not recognised behind the `/api` prefix).
+
 ### Automatic backups
 
 An app backup is made **after every deploy** (the release workflow) and

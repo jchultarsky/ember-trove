@@ -529,7 +529,8 @@ CI job is too slow a feedback loop for selector work.
 
 - **Usage** (admin_usage.spec.ts): the tables are `usage-pages`,
   `usage-actions`, `usage-api` (token calls, #470) and `usage-paths`; a
-  row is `usage-row` with `data-name`. Token calls are written once a
+  row is `usage-row` with `data-name`. An action's row
+  (`data-name="action:<name>"`) holds `in-app` and `with-token` cells. Token calls are written once a
   minute by the API, so the page test serves the report; the counting
   itself is the route test's.
 - **Vault references** (#417, vault.spec.ts): a genuine chip is

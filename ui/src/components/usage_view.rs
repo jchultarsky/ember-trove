@@ -4,8 +4,15 @@
 //! What is shown is counts by day, summed: pages by their route, steps from
 //! page to page, and a short list of actions. No account, no time of day,
 //! nothing anyone typed.
+//!
+//! An action done with an API token is counted under the app's own name
+//! for it (2026-12-21), and the Actions table sets the two side by side
+//! (`common::usage::actions_side_by_side`): nothing is joined or summed
+//! here.
 
-use common::usage::{EventTotal, PathTotal, UsageReport, label, page_label};
+use common::usage::{
+    ActionRow, Counts, EventTotal, PathTotal, UsageReport, actions_side_by_side, label, page_label,
+};
 use leptos::prelude::*;
 
 use crate::api;
@@ -89,19 +96,23 @@ pub fn UsageView() -> impl IntoView {
 }
 
 fn report_view(r: UsageReport) -> impl IntoView {
+    // What was done, in the app and with a token, per action.
+    let actions = actions_side_by_side(&r.events);
     let (pages, rest): (Vec<EventTotal>, Vec<EventTotal>) = r
         .events
         .into_iter()
         .partition(|e| e.name.starts_with("page:"));
     // Calls made with API tokens (#470): counted by the API, not the app.
-    let (api, actions): (Vec<EventTotal>, Vec<EventTotal>) =
-        rest.into_iter().partition(|e| e.name.starts_with("api:"));
+    let api: Vec<EventTotal> = rest
+        .into_iter()
+        .filter(|e| e.name.starts_with("api:"))
+        .collect();
     view! {
         <p class="text-sm text-stone-500 dark:text-stone-400" data-testid="usage-days">
             {format!("{} of the last {} days have counts.", r.days_recorded, r.days)}
         </p>
         {totals_table("Pages", "usage-pages", pages)}
-        {totals_table("Actions", "usage-actions", actions)}
+        {actions_table(actions)}
         {totals_table("API calls with tokens", "usage-api", api)}
         {paths_table(r.paths)}
     }
@@ -138,6 +149,65 @@ fn totals_table(
                         .collect_view()}
                 </tbody>
             </table>
+        </section>
+    }
+}
+
+/// A token's count, or a dash where no token route does the action: a
+/// zero there would read as "never used", not "can't be".
+fn token_cell(counts: Option<Counts>, of: fn(Counts) -> i64) -> impl IntoView {
+    match counts {
+        Some(c) => view! { <span>{of(c)}</span> }.into_any(),
+        None => view! {
+            <span class="text-stone-400">
+                <span aria-hidden="true">"\u{2014}"</span>
+                <span class="sr-only">"not open to tokens"</span>
+            </span>
+        }
+        .into_any(),
+    }
+}
+
+fn actions_table(rows: Vec<ActionRow>) -> impl IntoView {
+    view! {
+        <section class="space-y-2" data-testid="usage-actions">
+            <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-200">"Actions"</h2>
+            <p class="text-xs text-stone-500 dark:text-stone-400">
+                "Each action as often as it was done in the app and with an API token."
+            </p>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm">
+                    <thead>
+                        <tr class="text-left text-xs text-stone-500 dark:text-stone-400">
+                            <th scope="col" class="py-1 pr-3 font-medium">"Action"</th>
+                            <th scope="col" class="py-1 pr-3 font-medium text-right">"In the app"</th>
+                            <th scope="col" class="py-1 pr-3 font-medium text-right">"With a token"</th>
+                            <th scope="col" class="py-1 pr-3 font-medium text-right">"Last 7 days, app"</th>
+                            <th scope="col" class="py-1 font-medium text-right">"Last 7 days, token"</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-stone-100 dark:divide-stone-800">
+                        {rows
+                            .into_iter()
+                            .map(|r| view! {
+                                <tr data-testid="usage-row" data-name=format!("action:{}", r.action.as_str())>
+                                    <th scope="row" class="py-1 pr-3 font-normal text-left text-stone-800 dark:text-stone-200">
+                                        {r.action.as_str().replace('_', " ")}
+                                    </th>
+                                    <td class="py-1 pr-3 text-right tabular-nums" data-testid="in-app">{r.in_app.total}</td>
+                                    <td class="py-1 pr-3 text-right tabular-nums" data-testid="with-token">
+                                        {token_cell(r.with_token, |c| c.total)}
+                                    </td>
+                                    <td class="py-1 pr-3 text-right tabular-nums">{r.in_app.last_7}</td>
+                                    <td class="py-1 text-right tabular-nums">
+                                        {token_cell(r.with_token, |c| c.last_7)}
+                                    </td>
+                                </tr>
+                            })
+                            .collect_view()}
+                    </tbody>
+                </table>
+            </div>
         </section>
     }
 }

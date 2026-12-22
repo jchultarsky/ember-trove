@@ -16,6 +16,9 @@ const REPORT = {
   events: [
     { name: 'page:node', total: 140, last_7: 30, days_used: 12 },
     { name: 'action:note_added', total: 25, last_7: 6, days_used: 9 },
+    { name: 'token_action:note_added', total: 80, last_7: 21, days_used: 11 },
+    { name: 'token_action:task_done', total: 5, last_7: 2, days_used: 3 },
+    { name: 'action:palette_opened', total: 12, last_7: 0, days_used: 3 },
     { name: 'page:my_day', total: 20, last_7: 4, days_used: 10 },
     { name: 'api:ok:PUT /nodes/{id}', total: 60, last_7: 15, days_used: 7 },
     { name: 'api:refused:PUT /nodes/{id}', total: 4, last_7: 1, days_used: 2 },
@@ -81,6 +84,19 @@ test('Admin → Usage shows pages, actions, token calls and steps', async ({ pag
   await expect(pages.first()).toContainText('Opened Node');
   await expect(pages.first()).toContainText('140');
   await expect(page.getByTestId('usage-actions')).toContainText('note added');
+  // An action is one row: the app's count beside the tokens'.
+  const actions = page.getByTestId('usage-actions').getByTestId('usage-row');
+  await expect(actions).toHaveCount(3);
+  const notes = page.locator('[data-name="action:note_added"]');
+  await expect(notes.getByTestId('in-app')).toHaveText('25');
+  await expect(notes.getByTestId('with-token')).toHaveText('80');
+  // Done only with a token: the app's side is a zero.
+  const done = page.locator('[data-name="action:task_done"]');
+  await expect(done.getByTestId('in-app')).toHaveText('0');
+  await expect(done.getByTestId('with-token')).toHaveText('5');
+  // No token can open the palette: said, not shown as a zero.
+  const palette = page.locator('[data-name="action:palette_opened"]');
+  await expect(palette.getByTestId('with-token')).toContainText('not open to tokens');
   // Token calls (#470) have their own table, by route and outcome.
   await expect(page.getByTestId('usage-actions')).not.toContainText('/nodes');
   const api = page.getByTestId('usage-api').getByTestId('usage-row');
