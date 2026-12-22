@@ -688,7 +688,7 @@ of its scopes; every other route answers 403.
 …, "label": "call", "on_day": "YYYY-MM-DD", "at_time": "HH:MM"}`, then
 `PUT /api/events/{id}/people/{person_id}` for each of the caller's People
 on it (ids from `people:read`'s directory). It shows on My Day's Agenda
-for today and the next two working days, with a link to the Project's
+for today and the next three working days, with a link to the Project's
 prep sheet, and in History once its day has passed. Trove reads no
 calendar: the caller decides what to record.
 

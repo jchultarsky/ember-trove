@@ -34,11 +34,11 @@ async function wipe(who: APIRequestContext) {
 test.beforeEach(async ({ request }) => wipe(request));
 test.afterEach(async ({ request }) => wipe(request));
 
-/** The browser's offset of the Agenda's last day: two working days on. */
+/** The browser's offset of the Agenda's last day: three working days on. */
 function lastOffset(): number {
   let n = 0;
   let counted = 0;
-  while (counted < 2) {
+  while (counted < 3) {
     n += 1;
     const d = new Date();
     d.setDate(d.getDate() + n);
@@ -142,12 +142,14 @@ test('an empty window is said in words, and a failed read says so', async ({ pag
   await expect(page.getByTestId('agenda').getByTestId('agenda-day')).toHaveCount(0);
   await page.unroute(isAllTasks, noTasks);
 
-  // Not said over tasks that could not be read: the strip is not there.
+  // Not said over tasks that could not be read: the Agenda is there
+  // (it is where a task is dropped), without the claim.
   const noAnswer = (route: import('@playwright/test').Route) => route.fulfill({ status: 500, body: '' });
   await page.route(isAllTasks, noAnswer);
   await myDay(page);
   await page.waitForLoadState('networkidle');
-  await expect(page.getByTestId('agenda')).toHaveCount(0);
+  await expect(page.getByTestId('agenda')).toBeVisible();
+  await expect(page.getByTestId('agenda-empty')).toHaveCount(0);
   await page.unroute(isAllTasks, noAnswer);
   await page.unroute(isEvents, empty);
 
@@ -155,12 +157,12 @@ test('an empty window is said in words, and a failed read says so', async ({ pag
   await page.route(isEvents, failed);
   await myDay(page);
   await expect(page.getByTestId('agenda').getByRole('alert')).toBeVisible();
-  // The tasks below are untouched.
-  await expect(page.getByTestId('zone-today')).toBeVisible();
+  // The tasks are untouched.
+  await expect(page.getByTestId('zone-backlog')).toBeVisible();
   await page.unroute(isEvents, failed);
 });
 
-test('every task in My Day is on the Agenda\'s Today, whatever its due date (#482)', async ({
+test('every task marked for today is on the Agenda\'s Today, whatever its due date (#482)', async ({
   page,
   request,
 }) => {
@@ -178,23 +180,32 @@ test('every task in My Day is on the Agenda\'s Today, whatever its due date (#48
   });
   await myDay(page);
   const todayDay = page.locator(`[data-testid="agenda-day"][data-date="${localISO(0)}"]`);
-  const rowOf = (id: string) => todayDay.locator(`[data-agenda-task="${id}"]`);
+  // Full task rows, in the Agenda's Today (there is no other Today list).
+  const rowOf = (id: string) => todayDay.getByTestId('zone-today').locator(`[data-task-id="${id}"]`);
   await expect(rowOf(dueToday.id)).toBeVisible();
-  await expect(rowOf(dueToday.id).getByTestId('agenda-carried')).toHaveCount(0);
+  await expect(rowOf(dueToday.id).getByTestId('carryover-prompt')).toHaveCount(0);
   await expect(rowOf(carried.id)).toBeVisible();
-  await expect(rowOf(carried.id).getByTestId('agenda-carried')).toBeVisible();
-  // The short My Day list still has both.
-  const zone = page.getByTestId('zone-today');
-  await expect(zone.locator(`[data-task-id="${dueToday.id}"]`)).toBeVisible();
-  await expect(zone.locator(`[data-task-id="${carried.id}"]`)).toBeVisible();
+  await expect(rowOf(carried.id).getByTestId('carryover-prompt')).toBeVisible();
+  // Each is on the page once: past due but marked for today is not also Overdue.
+  await expect(page.locator(`[data-task-id="${carried.id}"]`)).toHaveCount(1);
+  await expect(rowOf(carried.id).locator('button[title="Toggle done"]')).toBeVisible();
 
-  // Completing one, and taking the other off My Day, takes them off.
+  // One finished today stays, ticked. One taken off goes where its due
+  // date puts it: this one is past due, so Overdue, at the top.
   const done = await request.patch(`/api/tasks/${dueToday.id}`, { data: { status: 'done' } });
   expect(done.ok(), await done.text()).toBeTruthy();
   const off = await request.patch(`/api/tasks/${carried.id}`, { data: { focus_date: null } });
   expect(off.ok(), await off.text()).toBeTruthy();
   await myDay(page);
-  await expect(page.getByTestId('zone-today')).toBeVisible();
-  await expect(page.locator(`[data-agenda-task="${dueToday.id}"]`)).toHaveCount(0);
-  await expect(page.locator(`[data-agenda-task="${carried.id}"]`)).toHaveCount(0);
+  await expect(rowOf(dueToday.id)).toBeVisible();
+  await expect(rowOf(carried.id)).toHaveCount(0);
+  const agenda = page.getByTestId('agenda');
+  await expect(
+    agenda.getByTestId('overdue-section').locator(`[data-task-id="${carried.id}"]`),
+  ).toBeVisible();
+  // Overdue comes before the days.
+  const order = await agenda
+    .locator('[data-testid="overdue-section"], [data-testid="agenda-day"]')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
+  expect(order[0]).toBe('overdue-section');
 });

@@ -15,11 +15,12 @@ test('My Day says the load failed, and Try again loads it', async ({ page }) => 
   const error = page.getByTestId('load-error').first();
   await expect(error).toContainText('Couldn’t load today’s tasks');
   // Not the empty day.
-  await expect(page.getByText("Nothing on today's list")).toHaveCount(0);
+  await expect(page.getByTestId('agenda-empty')).toHaveCount(0);
+  await expect(page.getByTestId('agenda')).toHaveCount(0);
 
   fail = false;
   await error.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByText(/Nothing on today|Tasks you're focused on today/).first()).toBeVisible();
+  await expect(page.getByTestId('agenda')).toBeVisible();
   await expect(page.getByText('Couldn’t load today’s tasks')).toHaveCount(0);
 });
 

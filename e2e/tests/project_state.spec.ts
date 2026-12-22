@@ -536,7 +536,7 @@ test("a parked project's tasks leave Today, Overdue and the Agenda, and wait in 
   const overdue = page.getByTestId('overdue-section');
   const backlog = page.getByTestId('zone-backlog');
   const aside = page.getByTestId('set-aside-section');
-  const agenda = page.locator(`[data-agenda-task="${soon.id}"]`);
+  const agenda = page.getByTestId('agenda').locator(`[data-task-id="${soon.id}"]`);
   const rowIn = (zone: typeof today, id: string) => zone.locator(`[data-task-id="${id}"]`);
   // The fold of set-aside tasks is closed on every load (#478).
   const openAside = async () => {
