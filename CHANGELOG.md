@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-22
+
+A usage report over time, a token scope to correct a token-written note,
+and an Agenda that lists a task on its due day and says when it has
+nothing. No migration.
+
 ### Fixed
 
 - My Day's Agenda lists a task on the day it is due. A task due today
