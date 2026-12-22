@@ -30,7 +30,9 @@ pub async fn set_task_waiting(
     task_id: TaskId,
     input: &WaitingInput,
 ) -> Result<Option<Waiting>, UiError> {
-    super::put_json(&format!("/tasks/{task_id}/waiting"), input).await
+    super::put_json(&format!("/tasks/{task_id}/waiting"), input)
+        .await
+        .inspect(|_| crate::usage::did(common::usage::Action::WaitingOnSet))
 }
 
 // ── Dependencies (S5d) ──────────────────────────────────────────────────
@@ -102,11 +104,9 @@ pub async fn update_task(task_id: TaskId, req: &UpdateTaskRequest) -> Result<Tas
     }
     let req = &req;
     let saved: Task = patch_json(&format!("/tasks/{task_id}"), req).await?;
-    if req.status == Some(common::task::TaskStatus::Done) {
-        crate::usage::did(common::usage::Action::TaskDone);
-    }
-    if matches!(req.focus_date, Some(Some(_))) {
-        crate::usage::did(common::usage::Action::TaskPlannedToday);
+    // One reading with the API's count of a token's update.
+    for action in common::usage::Action::of_task_update(req) {
+        crate::usage::did(action);
     }
     Ok(saved)
 }

@@ -132,6 +132,11 @@ pub async fn declare_project_state(
         },
     )
     .await
+    .inspect(|_| {
+        if let Some(action) = common::usage::Action::of_project_state(state) {
+            crate::usage::did(action);
+        }
+    })
 }
 
 /// `GET /api/nodes/:id/project-state/cascade`: what declaring `state`

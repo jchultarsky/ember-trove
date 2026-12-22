@@ -3,13 +3,22 @@
 Living document: current state, backlog, and the decisions behind the architecture.
 Keep it current as part of each change (see `POLICY.md` §10).
 
-## Current state (2026-12-19)
+## Current state (2026-12-21)
 
-v4.2.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
+v4.3.0 is live. The ontology rewrite (#204, S0 to S13) and the readiness
 slices (prep, Agenda, waiting on, debrief, park with a handover, weekly
 review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
+
+- **v4.3.0 shipped 2026-12-21** (PR #522; no migration): usage counts
+  for work done through the API. Token calls are counted by route (every
+  one was `closed` in production: the `/api` prefix), what a token did is
+  counted under the app's own action names (`token_action:<action>`) and
+  shown beside the app's count, and the review, the prep sheet, Vaults,
+  parking, the debrief, waiting-on and decisions get names. Counts from
+  before it hold none of this. Proposed next: a usage report with a
+  per-day series (owner asked 2026-12-21; not decided).
 
 - **v4.2.0 shipped 2026-12-19** (PR #518, #517; no migration): the
   `files:delete` token scope (its Activity line written with the delete

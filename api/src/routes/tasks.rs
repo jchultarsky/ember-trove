@@ -377,6 +377,7 @@ async fn list_all_open(
 async fn update_task(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
     Path(id): Path<Uuid>,
     Json(req): Json<UpdateTaskRequest>,
 ) -> Result<Json<Task>, ApiError> {
@@ -420,7 +421,14 @@ async fn update_task(
         }
     }
 
+    let did = common::usage::Action::of_task_update(&req);
     let updated = state.tasks.update(TaskId(id), &claims.sub, req).await?;
+    // Usage: a token's update is counted as the app counts its own.
+    if caller.is_some() {
+        for action in did {
+            state.count_token_action(action);
+        }
+    }
 
     dispatch_task_event(
         state.webhooks.clone(),

@@ -137,6 +137,15 @@ pub async fn authenticate(
     let response = next.run(request).await;
     let status = response.status().as_u16();
     state.count_api_call(ApiRoute::of(&method, pattern.as_deref()), status);
+    // What it did, where the route alone says so, under the app's own name
+    // for it; the task and project-state handlers count theirs.
+    if status < 400
+        && let Some(action) = pattern
+            .as_deref()
+            .and_then(|p| common::usage::Action::of_token_route(&method, p))
+    {
+        state.count_token_action(action);
+    }
     tracing::info!(token_id = %token.id, route, status, "api token call");
     if let Err(e) = state
         .api_tokens

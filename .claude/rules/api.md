@@ -2636,7 +2636,28 @@ cargo check && cargo clippy -- -D warnings
   (`common::usage::ApiCounter`), and written by `flush_api_usage` once a
   minute (main.rs). The route is an index into `api_token::ROUTES`,
   `SELF_ROUTE` or `Closed`, never a path: a new route joins the names by
-  joining `ROUTES`. `tally` drops `api:` names, so a browser can't write
+  joining `ROUTES`. The pattern is read with
+  `common::api_token::bare_pattern`, the gate's own reading: production
+  nests the router under `/api`, and read as matched every call was
+  counted as `closed` until 2026-12-21 (those counts stay so). A test of
+  it mounts the router under `/api`
+  (`token_calls_are_counted_by_route_where_the_api_is_mounted_under_its_prefix`).
+- **What a token did** (2026-12-21, owner request: an agent makes most
+  changes now) is `Event::ViaToken(Action)`, stored as
+  `token_action:<action>`: the app's own closed list of actions, so the
+  report sets the two side by side (`actions_side_by_side`). Counted only
+  on success, by `state.count_token_action`:
+  - where the route alone says what was done, by the auth layer
+    (`Action::of_token_route`);
+  - where the request decides, by the handler, only when the call carries
+    `TokenCaller`: `update_task` (`Action::of_task_update`) and
+    `declare_project_state` (`Action::of_project_state`). The app counts
+    with the same two functions, so the counts mean one thing.
+  - **A new token route that does something the app counts joins
+    `of_token_route`** (or its handler counts), and `Action::open_to_tokens`;
+    `a_token_route_is_the_action_the_app_counts_for_it` holds the three
+    together. Still no token id and no path.
+- `tally` drops `api:` and `token_action:` names, so a browser can't write
   one. No token id: `token_calls_are_counted_by_route_and_outcome_with_no_token_or_path`. The daily loop in `main.rs` deletes
   days older than `KEPT_DAYS` (400).
 
