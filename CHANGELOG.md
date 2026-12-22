@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-21
+
+The usage counts see what an agent does through the API: token calls are
+counted by route again, and what a token did is counted under the app's own
+action names and shown beside the app's count. No migration.
+
 ### Fixed
 
 - Usage: a call made with an API token is counted under its route. Every
