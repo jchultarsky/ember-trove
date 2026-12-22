@@ -144,6 +144,25 @@ pub trait NoteRepo: Send + Sync {
         req: UpdateNoteRequest,
     ) -> Result<Note, EmberTroveError>;
 
+    /// A token's correction of a note (#520, `notes:edit`): the words
+    /// only, and only of a note that was written with a token, by its
+    /// author while they can still write on its node ([`NoteRepo::update`]'s
+    /// rule), at the version `expected` (the `updated_at` that was read).
+    /// The colour stays; the mark becomes `via`.
+    ///
+    /// A note the actor may not correct this way (hidden, not theirs,
+    /// typed in the app, in the trash, missing) is `NotFound`, in the same
+    /// words. Only for one they may is a changed version told apart:
+    /// `PreconditionFailed`.
+    async fn correct(
+        &self,
+        note_id: NoteId,
+        actor: NoteActor<'_>,
+        body: &str,
+        expected: Timestamp,
+        via: &ViaToken,
+    ) -> Result<Note, EmberTroveError>;
+
     /// Soft-delete a note (tombstone; restorable): its author while they
     /// can still write on its node, or an owner of the node.
     async fn delete(&self, note_id: NoteId, actor: NoteActor<'_>) -> Result<(), EmberTroveError>;
@@ -385,6 +404,80 @@ impl NoteRepo for PgNoteRepo {
         // statements that write text. Only the author gets this far
         // (`author_may_write`), and the rows are for the author's own
         // people.
+        let note = row.into_note();
+        super::mention::sync_note_on(&mut tx, note.id, &mentioned, &note.owner_id).await?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(note)
+    }
+
+    async fn correct(
+        &self,
+        note_id: NoteId,
+        actor: NoteActor<'_>,
+        body: &str,
+        expected: Timestamp,
+        via: &ViaToken,
+    ) -> Result<Note, EmberTroveError> {
+        let db_err =
+            |e: sqlx::Error| EmberTroveError::Internal(format!("correct note failed: {e}"));
+        let not_found = || EmberTroveError::NotFound("note not found".to_string());
+        // The scan stays out of the transaction, as for `update`.
+        let mentioned = common::mention::mentioned_ids(body);
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        // SECURITY (#520): the rights, "written with a token" and the
+        // version are all in the statement that writes. `color` is not
+        // written. The mark's two columns are set together.
+        let row = sqlx::query_as::<_, NoteRow>(AssertSqlSafe(format!(
+            r#"
+            UPDATE node_notes
+            SET body = $1,
+                edited_at = CASE WHEN body IS DISTINCT FROM $1
+                                 THEN clock_timestamp() ELSE edited_at END,
+                via_token_id = $5, via_token_name = $6
+            WHERE id = $2 AND deleted_at IS NULL AND {may}
+              AND via_token_id IS NOT NULL
+              AND updated_at = $7
+            RETURNING {cols}
+            "#,
+            may = author_may_write("node_notes", 3, 4),
+            cols = note_cols(""),
+        )))
+        .bind(body)
+        .bind(note_id.0)
+        .bind(actor.subject)
+        .bind(actor.admin)
+        .bind(via.id)
+        .bind(via.name.as_str())
+        .bind(expected)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        let Some(row) = row else {
+            // Told apart only for a note this actor could have corrected:
+            // the same rights and the same "written with a token", without
+            // the version. Anything else is the missing note.
+            let theirs: bool = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT EXISTS (SELECT 1 FROM node_notes
+                  WHERE id = $1 AND deleted_at IS NULL AND {may}
+                    AND via_token_id IS NOT NULL)",
+                may = author_may_write("node_notes", 2, 3),
+            )))
+            .bind(note_id.0)
+            .bind(actor.subject)
+            .bind(actor.admin)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_err)?;
+            return Err(if theirs {
+                EmberTroveError::PreconditionFailed(common::api_token::NOTE_CHANGED.to_string())
+            } else {
+                not_found()
+            });
+        };
+
+        // S9: a statement that writes a note's text syncs its mentions on
+        // the same connection. Only the author gets this far.
         let note = row.into_note();
         super::mention::sync_note_on(&mut tx, note.id, &mentioned, &note.owner_id).await?;
         tx.commit().await.map_err(db_err)?;

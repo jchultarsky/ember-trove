@@ -6,8 +6,11 @@ use utoipa::ToSchema;
 use crate::id::{NodeId, NoteId};
 use crate::mention::MentionName;
 
+/// The colour of a note nobody gave one.
+pub const DEFAULT_NOTE_COLOR: &str = "default";
+
 fn default_note_color() -> String {
-    "default".to_string()
+    DEFAULT_NOTE_COLOR.to_string()
 }
 
 /// A note on a node (ONTOLOGY §9.2). Every note has one: input that

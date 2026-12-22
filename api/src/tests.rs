@@ -1209,6 +1209,16 @@ impl NoteRepo for StubNoteRepo {
     ) -> Result<Note, EmberTroveError> {
         unimplemented!()
     }
+    async fn correct(
+        &self,
+        _: common::id::NoteId,
+        _: crate::repo::note::NoteActor<'_>,
+        _: &str,
+        _: Timestamp,
+        _: &common::note::ViaToken,
+    ) -> Result<Note, EmberTroveError> {
+        unimplemented!()
+    }
     async fn list_for_node(
         &self,
         node: NodeId,
@@ -13757,7 +13767,16 @@ async fn a_suspended_accounts_tokens_stop_at_once() {
 #[derive(Default, Clone)]
 struct RecordingNoteRepo {
     made: Arc<std::sync::Mutex<Vec<Option<common::note::ViaToken>>>>,
+    /// Each correction (#520): who, the words, the version, the mark.
+    corrected: Arc<std::sync::Mutex<Vec<Correction>>>,
 }
+
+type Correction = (String, bool, String, Timestamp, common::note::ViaToken);
+
+/// A note the recording repo says changed since it was read.
+const STALE_NOTE: u128 = 0x520_0001;
+/// One it says the caller may not correct (hidden, typed, missing).
+const NOT_THEIRS_NOTE: u128 = 0x520_0002;
 
 fn a_note(node: NodeId, owner: &str, via: Option<&common::note::ViaToken>) -> Note {
     Note {
@@ -13800,7 +13819,36 @@ impl NoteRepo for RecordingNoteRepo {
         _: crate::repo::note::NoteActor<'_>,
         _: common::note::UpdateNoteRequest,
     ) -> Result<Note, EmberTroveError> {
-        panic!("a token never reaches a note's edit")
+        panic!("a token's edit goes through correct, never update")
+    }
+    async fn correct(
+        &self,
+        id: common::id::NoteId,
+        actor: crate::repo::note::NoteActor<'_>,
+        body: &str,
+        expected: Timestamp,
+        via: &common::note::ViaToken,
+    ) -> Result<Note, EmberTroveError> {
+        match id.0.as_u128() {
+            STALE_NOTE => {
+                return Err(EmberTroveError::PreconditionFailed(
+                    common::api_token::NOTE_CHANGED.to_string(),
+                ));
+            }
+            NOT_THEIRS_NOTE => return Err(EmberTroveError::NotFound("note not found".into())),
+            _ => {}
+        }
+        self.corrected.lock().unwrap().push((
+            actor.subject.to_string(),
+            actor.admin,
+            body.to_string(),
+            expected,
+            via.clone(),
+        ));
+        let mut note = a_note(NodeId(Uuid::nil()), actor.subject, Some(via));
+        note.id = id;
+        note.body = body.to_string();
+        Ok(note)
     }
     async fn delete(
         &self,
@@ -13921,6 +13969,133 @@ async fn a_notes_write_token_adds_notes_that_carry_its_mark_and_nothing_more() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}");
         assert!(answer.contains("token's scopes"), "{m} {uri}: {answer}");
     }
+}
+
+// ── notes:edit (#520) ────────────────────────────────────────────────────────
+
+/// `notes:edit` corrects a note's words at the version read, marked with
+/// the editing token, and opens nothing else. What it may correct is the
+/// repo's rule (pg test `a_token_corrects_only_a_token_written_note_…`).
+#[tokio::test]
+async fn a_notes_edit_token_corrects_a_note_at_its_version_and_nothing_more() {
+    use common::api_token::Scope;
+    let tokens = StubTokenRepo::default();
+    let id = tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NotesEdit],
+    );
+    let notes = RecordingNoteRepo::default();
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens.clone());
+    state.notes = Arc::new(notes.clone());
+    let note = Uuid::new_v4();
+    let uri = format!("/notes/{note}");
+    let version = "2026-12-21T10:00:00.123456Z";
+
+    // Refused from the request alone: no version, or a colour. The repo
+    // is not asked, even for a note that would read as missing.
+    for (target, body, word) in [
+        (
+            uri.clone(),
+            r#"{"body":"fixed"}"#.to_string(),
+            "expected_updated_at",
+        ),
+        (
+            uri.clone(),
+            format!(r#"{{"body":"fixed","color":"rose","expected_updated_at":"{version}"}}"#),
+            "colour",
+        ),
+        (
+            format!("/notes/{}", Uuid::from_u128(NOT_THEIRS_NOTE)),
+            r#"{"body":"fixed"}"#.to_string(),
+            "expected_updated_at",
+        ),
+    ] {
+        let (status, answer) =
+            token_call_with(state.clone(), "PATCH", &target, TOKEN_A, &body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert!(answer.contains(word), "{answer}");
+    }
+    assert!(notes.corrected.lock().unwrap().is_empty());
+
+    // An empty text is refused as a session's is.
+    let (status, _) = token_call_with(
+        state.clone(),
+        "PATCH",
+        &uri,
+        TOKEN_A,
+        &format!(r#"{{"body":"","expected_updated_at":"{version}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(notes.corrected.lock().unwrap().is_empty());
+
+    let good = format!(r#"{{"body":"fixed","expected_updated_at":"{version}"}}"#);
+    let (status, answer) = token_call_with(state.clone(), "PATCH", &uri, TOKEN_A, &good).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let corrected = notes.corrected.lock().unwrap().clone();
+    assert_eq!(corrected.len(), 1);
+    let (subject, admin, body, expected, via) = &corrected[0];
+    assert_eq!(
+        (subject.as_str(), *admin, body.as_str()),
+        ("test-sub", false, "fixed")
+    );
+    assert_eq!(expected.rfc3339(), version);
+    assert_eq!((via.id, via.name.as_str()), (id, "stub"));
+    let saved: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(saved["via_token"], true);
+    assert_eq!(saved["body"], "fixed");
+
+    // A changed note is a 412 that says what to do; one the caller may
+    // not correct is the missing note.
+    let (status, answer) = token_call_with(
+        state.clone(),
+        "PATCH",
+        &format!("/notes/{}", Uuid::from_u128(STALE_NOTE)),
+        TOKEN_A,
+        &good,
+    )
+    .await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    assert!(answer.contains("read it again"), "{answer}");
+    let (status, _) = token_call_with(
+        state.clone(),
+        "PATCH",
+        &format!("/notes/{}", Uuid::from_u128(NOT_THEIRS_NOTE)),
+        TOKEN_A,
+        &good,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // It adds, deletes and restores nothing, and reads nothing.
+    let node = az_node(AZ_EDIT_NODE).0;
+    for (m, target) in [
+        ("POST", format!("/nodes/{node}/notes")),
+        ("POST", "/notes".to_string()),
+        ("DELETE", uri.clone()),
+        ("POST", format!("{uri}/restore")),
+        ("GET", format!("/nodes/{node}/notes")),
+    ] {
+        let (status, answer) = token_call_with(state.clone(), m, &target, TOKEN_A, &good).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {target}");
+        assert!(answer.contains("token's scopes"), "{m} {target}: {answer}");
+    }
+    assert_eq!(notes.corrected.lock().unwrap().len(), 1);
+
+    // No other scope opens the edit.
+    for scope in Scope::ALL.iter().filter(|s| **s != Scope::NotesEdit) {
+        let other = StubTokenRepo::default();
+        other.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, &[*scope]);
+        let mut state = state.clone();
+        state.api_tokens = Arc::new(other);
+        let (status, _) = token_call_with(state, "PATCH", &uri, TOKEN_A, &good).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope:?}");
+    }
+    assert_eq!(notes.corrected.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
