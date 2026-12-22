@@ -6,6 +6,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Admin → Usage is a report over time.** Above the tables it now shows
+  three views of the same anonymous counts: actions each week done in the
+  app beside those done with an API token; the days of the window on which
+  the app and a token were used; and every feature by purpose (journal,
+  planning, readiness, people, finding things) with how often it was used
+  from each side, on how many days, and when last. A feature not used in
+  the window, or not for 30 days, is marked quiet. `GET /api/admin/usage`
+  answers the window day by day for it (`today`, `daily`), still names and
+  counts only; a day's token calls are one row.
+
 ## [4.3.0] - 2026-12-21
 
 The usage counts see what an agent does through the API: token calls are

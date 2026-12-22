@@ -2628,6 +2628,15 @@ cargo check && cargo clippy -- -D warnings
   per table never meets the same row twice.
 - `GET /admin/usage` is `require_admin`; `report_days` holds the window
   to 1..=`KEPT_DAYS`.
+- **The report over time** (2026-12-21; `common::usage_report`): the
+  answer carries `today` (the database's `CURRENT_DATE`, never the
+  browser's) and `daily`, each name's count per day. A day's `api:` rows
+  are summed in SQL under one bound name (`API_CALLS`): by route the
+  series would grow with every route. The three readings (`weekly_actions`,
+  `rhythm`, `feature_use`) are pure functions over it. `FEATURES` groups
+  pages and actions by purpose; **a new `Action` joins one feature**
+  (`every_action_is_in_one_feature_and_nothing_is_in_two`), a new page
+  joins one or none. Nothing new is stored for the report.
 - Not account data: in no backup, no restore, no purge (the purge
   sweep test finds no owner column).
 - **Token calls** (#470) are `Event::Api(ApiRoute, Outcome)`, counted by

@@ -738,7 +738,11 @@ actions (stored as `token_action:<action>`: a note added, a task done, a
 node saved, a Project parked, a debrief…), once per successful call.
 **Admin → Usage** shows each action as one row, "In the app" beside "With a
 token", so work done through an agent can be compared with work done by
-hand. An action no token route does shows a dash. Counts from before
+hand. An action no token route does shows a dash. Above the tables the
+page reads the counts over time: actions per week from each side, the days
+of use, and each feature with when it was last used ("quiet" after 30
+days). The report's `daily` series and its `today` are the database's own
+days (UTC), like every count. Counts from before
 2026-12-21 hold no token actions, and their token calls are all "closed" (the
 route was not recognised behind the `/api` prefix).
 
