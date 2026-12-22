@@ -709,14 +709,18 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   `common::agenda`) is the calendar's events read over `window(today)`
   (today plus two working days, the reader's own `local_today`). What it
   lists and in what order is `agenda`; Prep is `offers_prep`, from the
-  event's `node_kind` as the server answered it. No skeleton and no
-  empty state: loading and nothing are both no strip; a failed read is
-  a `LoadError`. My Day's Enter key leaves a focused link to the
+  event's `node_kind` as the server answered it. No skeleton: loading is no
+  strip. Nothing to list is said in words (`nothing_words`,
+  `agenda-empty`; owner decision 2026-12-22), and only when the tasks
+  read answered well too; a failed events read is a `LoadError`. My Day's Enter key leaves a focused link to the
   browser (`active_element_is_link`): Enter on an Agenda link opened the
   highlighted task.
   Every task in My Day's focus list is on the Agenda's Today
   (`agenda::in_focus`, #482), whatever its due date; only finishing it
   or taking it off My Day removes it. Don't filter it by date again.
+  A task due today that is not in the focus list is on Today too
+  (2026-12-22): no zone above shows it, and left out it vanished on its
+  due date.
 - **The prep sheet is a view over reads that exist** (#449;
   `prep_sheet.rs`, rules in `common::prep`): the node, its Brief, tasks,
   events (`NodeEvents`), People, the reader's own company links, notes

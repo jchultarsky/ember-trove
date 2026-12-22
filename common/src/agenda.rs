@@ -10,11 +10,14 @@
 //! - The days are the reader's own (`local_today` in the page), as on
 //!   the Calendar. The events come from the calendar's read, which holds
 //!   its own rule of sight.
-//! - **Tasks due on the later days** (#467, the "Tomorrow" proposal): a
-//!   task still to do, due after today inside the window, from My Day's
-//!   own read of the reader's open tasks. Not one My Day already shows
-//!   above (today's list, Decisions), and not today's: those are My Day's
-//!   own zones.
+//! - **An empty window is said** ([`nothing_words`], owner decision
+//!   2026-12-22): the strip is always there once its reads have answered.
+//! - **Tasks due in the window** (#467, the "Tomorrow" proposal; today
+//!   included since 2026-12-22): a task still to do, due from today to
+//!   the window's end, from My Day's own read of the reader's open tasks.
+//!   Not one pinned under Decisions. A task due today that is not in the
+//!   focus list is in no zone of My Day above, so the Agenda is where it
+//!   is seen on its day.
 //! - **Every task in My Day's focus list** (#482, owner decision
 //!   2026-12-15): a task marked for My Day ([`MyDayTask::in_my_day`]:
 //!   focused today, or carried from an earlier day) is on the Agenda's
@@ -89,9 +92,13 @@ pub fn carried_from(t: &MyDayTask, today: Date) -> Option<Date> {
 }
 
 /// Whether the Agenda lists a task. Every task [`in_focus`] (#482), and
-/// any other task still to do, due on a day after `today` inside
-/// [`window`], that no zone of My Day above the Agenda shows (Decisions;
-/// #467). Never a task whose project is parked or closed (#478,
+/// any other task still to do, due inside [`window`], today included,
+/// that no zone of My Day above the Agenda shows (Decisions; #467).
+///
+/// Today was left out until 2026-12-22, on the belief that My Day's own
+/// list shows a task due today. It does not: that list is the focus list,
+/// and Overdue starts the day after. So a task shown under "Tomorrow"
+/// vanished from the page on the day it was due. Never a task whose project is parked or closed (#478,
 /// [`MyDayTask::set_aside`]); a waiting one still is.
 #[must_use]
 pub fn listed_task(t: &MyDayTask, today: Date) -> bool {
@@ -99,7 +106,7 @@ pub fn listed_task(t: &MyDayTask, today: Date) -> bool {
         return true;
     }
     let (_, to) = window(today);
-    t.task.due_date.is_some_and(|d| d > today && d <= to)
+    t.task.due_date.is_some_and(|d| d >= today && d <= to)
         && !t.task.status.is_terminal()
         && !t.set_aside()
         && !t.asks_for_decision()
@@ -174,6 +181,18 @@ pub fn agenda(events: &[ListedEvent], tasks: &[MyDayTask], today: Date) -> Vec<A
     days
 }
 
+/// What the Agenda says when [`agenda`] lists nothing (owner decision,
+/// 2026-12-22): the strip stays, and says how far it looked. Hidden, an
+/// empty window read as "the Agenda is broken" the morning after its
+/// only tasks came due. The window is at most five days, so a weekday's
+/// name says which day.
+#[must_use]
+pub fn nothing_words(today: Date) -> String {
+    use crate::when::Strf;
+    let (_, to) = window(today);
+    format!("Nothing on the agenda through {}.", to.strf("%A"))
+}
+
 /// Whether a row offers its node's prep sheet: the node is one that has
 /// one (a Project, the prep page's own rule).
 #[must_use]
@@ -220,6 +239,20 @@ mod tests {
             debriefed: false,
             no_debrief_needed: false,
         }
+    }
+
+    #[test]
+    fn an_empty_agenda_says_how_far_it_looked() {
+        assert_eq!(
+            nothing_words(day(9)),
+            "Nothing on the agenda through Friday."
+        );
+        // Over a weekend the last day is the second working day.
+        assert_eq!(
+            nothing_words(day(11)),
+            "Nothing on the agenda through Tuesday."
+        );
+        assert!(agenda(&[], &[], day(9)).is_empty());
     }
 
     #[test]
@@ -324,7 +357,7 @@ mod tests {
     /// its day; never a finished one or a decision. A focus task is on
     /// Today instead (#482).
     #[test]
-    fn the_agenda_lists_tasks_due_after_today_that_no_zone_above_shows() {
+    fn the_agenda_lists_tasks_due_in_the_window_that_no_zone_above_shows() {
         let today = day(11); // Friday: the window runs to Tuesday 15.
         let mut high = task("b high monday", Some(day(14)), TaskStatus::Open);
         high.task.priority = TaskPriority::High;
@@ -359,7 +392,9 @@ mod tests {
         assert_eq!(
             said,
             [
-                (s("Today"), vec![], vec![s("focused today")]),
+                // Due today and marked for nothing: it is in no zone
+                // above (not focused, not overdue), so it is listed here.
+                (s("Today"), vec![], vec![s("due today"), s("focused today")]),
                 (s("Tomorrow"), vec![], vec![s("waiting saturday")]),
                 (
                     s("Mon 14"),
@@ -394,7 +429,9 @@ mod tests {
         // A waiting task focused earlier is not carried (S5a): it left My Day.
         let mut waited = focus("waited", Some(day(9)), day(10));
         waited.task.status = TaskStatus::Waiting;
-        let removed = task("removed from my day", Some(today), TaskStatus::Open);
+        // Taken off My Day, and due outside the window: nothing lists it.
+        // (Due inside it, its due date would: the other test's "due today".)
+        let removed = task("removed from my day", Some(day(30)), TaskStatus::Open);
         let mut decision = focus("f decision", None, today);
         decision.task.decision_since = Some(day(1));
         let tasks = vec![

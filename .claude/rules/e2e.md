@@ -378,7 +378,9 @@ CI job is too slow a feedback loop for selector work.
   (`data-date`) holding an `h3` of its words and `agenda-event` rows
   (`agenda-time`, `agenda-label`, `agenda-node`, `agenda-prep`). Other
   specs' events can be in the window: filter rows by the spec's stamp,
-  and fake `/api/events` (`isEvents`) to test the empty strip. The
+  and fake `/api/events` (`isEvents`) and `/api/tasks/all` to test the
+  empty strip, which is `agenda-empty` inside `agenda` (words, not
+  absence, since 2026-12-22). The
   window's last day is two working days on (`lastOffset`).
 - **The prep sheet** (#449, prep_sheet.spec.ts): `prep-sheet`, with
   `prep-brief`, `prep-moves` (`prep-we-owe`, `prep-they-owe`; a row is
