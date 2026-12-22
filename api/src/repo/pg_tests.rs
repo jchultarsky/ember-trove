@@ -20213,6 +20213,217 @@ mod mentions {
         assert_eq!(brief_rows(&pool, own).await, [ada.id]);
         assert_eq!(brief_rows(&pool, node).await, [bea.id]);
     }
+
+    /// #520: a token corrects only a note that was written with a token,
+    /// only as its author while they still edit the node, and only at the
+    /// version it read. The colour and `created_at` stay, `edited_at` is
+    /// stamped, the mark becomes the editing token's, and the mentions
+    /// follow the note's ordinary rule.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_token_corrects_only_a_token_written_note_at_the_version_it_read(pool: PgPool) {
+        use crate::repo::note::NoteActor;
+        use common::note::ViaToken;
+        let notes = PgNoteRepo::new(pool.clone());
+        let node = a_node(&pool, "alice", "Journal").await;
+        let ada = someone(&pool, "alice", "Ada").await;
+        let bob = someone(&pool, "alice", "Bob").await;
+        let alice = NoteActor {
+            subject: "alice",
+            admin: false,
+        };
+        let first = ViaToken {
+            id: Uuid::new_v4(),
+            name: "Muse".into(),
+        };
+        let second = ViaToken {
+            id: Uuid::new_v4(),
+            name: "Muse, renewed".into(),
+        };
+        let written = notes
+            .create_via(
+                node,
+                "alice",
+                CreateNoteRequest {
+                    body: format!("Dec 19 (evening), with {}", token(&ada)),
+                    color: "rose".to_string(),
+                },
+                Some(&first),
+            )
+            .await
+            .expect("token note");
+        assert_eq!(note_rows(&pool, written.id).await, vec![ada.id]);
+        let typed = notes
+            .create(
+                node,
+                "alice",
+                CreateNoteRequest {
+                    body: "typed by hand".to_string(),
+                    color: "default".to_string(),
+                },
+            )
+            .await
+            .expect("typed note");
+
+        let missing = |r: Result<common::note::Note, EmberTroveError>, what: &str| match r {
+            Err(EmberTroveError::NotFound(m)) => assert_eq!(m, "note not found", "{what}"),
+            other => panic!("{what}: {other:?}"),
+        };
+        let stored = |id: NoteId| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_as::<_, (String, String, Option<Uuid>, Option<String>)>(
+                    "SELECT body, color, via_token_id, via_token_name
+                     FROM node_notes WHERE id = $1",
+                )
+                .bind(id.0)
+                .fetch_one(&pool)
+                .await
+                .expect("row")
+            }
+        };
+
+        // A note typed in the app is never changed by a token, at its
+        // right version too: it reads as the missing one.
+        missing(
+            notes
+                .correct(typed.id, alice, "changed", typed.updated_at, &second)
+                .await,
+            "typed",
+        );
+        assert_eq!(stored(typed.id).await.0, "typed by hand");
+        // Nor one that does not exist.
+        missing(
+            notes
+                .correct(
+                    NoteId(Uuid::new_v4()),
+                    alice,
+                    "x",
+                    written.updated_at,
+                    &second,
+                )
+                .await,
+            "missing",
+        );
+        // Nor by anyone but its author, an admin included, and they are
+        // not told that the version was wrong either.
+        for (who, admin) in [("mallory", false), ("mallory", true)] {
+            for version in [written.updated_at, written.created_at] {
+                missing(
+                    notes
+                        .correct(
+                            written.id,
+                            NoteActor {
+                                subject: who,
+                                admin,
+                            },
+                            "taken over",
+                            version,
+                            &second,
+                        )
+                        .await,
+                    "someone else",
+                );
+            }
+        }
+
+        // A version that is not the note's: 412 for its author, and
+        // nothing is written.
+        let stale = written.updated_at - common::when::Duration::seconds(1);
+        match notes
+            .correct(written.id, alice, "too late", stale, &second)
+            .await
+        {
+            Err(EmberTroveError::PreconditionFailed(m)) => {
+                assert_eq!(m, common::api_token::NOTE_CHANGED);
+            }
+            other => panic!("stale: {other:?}"),
+        }
+        let (body, _, mark, _) = stored(written.id).await;
+        assert!(body.starts_with("Dec 19"), "{body}");
+        assert_eq!(mark, Some(first.id));
+
+        // The correction itself.
+        let fixed = notes
+            .correct(
+                written.id,
+                alice,
+                &format!("Dec 21, with {}", token(&bob)),
+                written.updated_at,
+                &second,
+            )
+            .await
+            .expect("corrected");
+        assert_eq!(fixed.created_at, written.created_at);
+        assert!(fixed.edited_at.is_some());
+        assert_ne!(fixed.updated_at, written.updated_at);
+        assert_eq!(fixed.color, "rose");
+        assert!(fixed.via_token);
+        assert_eq!(fixed.via_token_name.as_deref(), Some("Muse, renewed"));
+        let (body, color, mark, name) = stored(written.id).await;
+        assert!(body.starts_with("Dec 21"), "{body}");
+        assert_eq!(color, "rose");
+        assert_eq!(mark, Some(second.id));
+        assert_eq!(name.as_deref(), Some("Muse, renewed"));
+        // The mentions are the new text's.
+        assert_eq!(note_rows(&pool, written.id).await, vec![bob.id]);
+
+        // The version it was made at is spent: an edit in the app or
+        // another correction since is never written over.
+        assert!(matches!(
+            notes
+                .correct(written.id, alice, "again", written.updated_at, &second)
+                .await,
+            Err(EmberTroveError::PreconditionFailed(_))
+        ));
+
+        // In the trash it is the missing note.
+        notes.delete(written.id, alice).await.expect("trashed");
+        let trashed: Timestamp =
+            sqlx::query_scalar("SELECT updated_at FROM node_notes WHERE id = $1")
+                .bind(written.id.0)
+                .fetch_one(&pool)
+                .await
+                .expect("version");
+        missing(
+            notes
+                .correct(written.id, alice, "from the trash", trashed, &second)
+                .await,
+            "trashed",
+        );
+
+        // An author who no longer edits the node corrects nothing there.
+        let shared = a_node(&pool, "bob-owner", "Shared").await;
+        share(&pool, shared, "bob-owner", "alice").await;
+        let theirs = notes
+            .create_via(
+                shared,
+                "alice",
+                CreateNoteRequest {
+                    body: "on a shared node".to_string(),
+                    color: "default".to_string(),
+                },
+                Some(&first),
+            )
+            .await
+            .expect("note on a shared node");
+        sqlx::query("DELETE FROM permissions WHERE node_id = $1 AND subject_id = 'alice'")
+            .bind(shared.0)
+            .execute(&pool)
+            .await
+            .expect("share ended");
+        missing(
+            notes
+                .correct(
+                    theirs.id,
+                    alice,
+                    "after the share",
+                    theirs.updated_at,
+                    &second,
+                )
+                .await,
+            "share ended",
+        );
+    }
 }
 
 // ── Companies (S10a, #368; ONTOLOGY §8) ──────────────────────────────────────

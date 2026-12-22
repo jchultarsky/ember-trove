@@ -11,6 +11,11 @@ review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
+- **Unreleased** (#520, owner decision 2026-12-21; no migration): the
+  `notes:edit` token scope. A token corrects the text of a token-written
+  note at the version it read; never a typed note, a colour or a delete;
+  no copy of the replaced words is kept.
+
 - **v4.3.0 shipped 2026-12-21** (PR #522; no migration): usage counts
   for work done through the API. Token calls are counted by route (every
   one was `closed` in production: the `/api` prefix), what a token did is

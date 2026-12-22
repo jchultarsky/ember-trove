@@ -521,6 +521,9 @@ CI job is too slow a feedback loop for selector work.
   `projects:close` too: `makeToken` unticks it unless `also` names it.
   A `tasks:write` token is `{ tasksWrite: true }`; the create scopes
   are `{ also: ['nodes:create', …] }` (anchored names).
+  A `notes:edit` token is `{ also: ['notes:edit'] }`: its PATCH needs
+  the note's `updated_at` from `GET /api/nodes/{id}/notes`, read with a
+  `nodes:read` token or the session (#520).
   A `people:read` token is `{ peopleRead: true }`; its people are named
   `e2e tok person …` and `wipePeople` removes them before and after.
 
