@@ -177,6 +177,7 @@ pub fn plan(req: &DebriefRequest, call: Option<Call<'_>>) -> Result<Plan, Debrie
         "" => None,
         text => {
             let note = CreateNoteRequest {
+                dated_at: None,
                 body: format!("{}\n\n{text}", heading(call)),
                 color: "default".to_string(),
             };

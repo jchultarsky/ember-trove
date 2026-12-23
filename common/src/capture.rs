@@ -449,6 +449,7 @@ mod tests {
             created_at: at,
             updated_at: at,
             edited_at: None,
+            dated_at: None,
         }
     }
 

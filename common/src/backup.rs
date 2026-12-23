@@ -182,7 +182,11 @@ pub struct EntityCounts {
 /// 28 (#467): a task carries its decision flag (`decision_since`). An
 /// older release would restore it unflagged and say nothing, so the
 /// number moves. Archives of 3 to 27 still restore, with no flag.
-pub const SCHEMA_VERSION: u32 = 28;
+/// 29: a note carries the date its author gave it (`dated_at`). An older
+/// release would put the note back where it was written and say nothing,
+/// so the number moves. Archives of 3 to 28 still restore: their notes
+/// stand where they were written.
+pub const SCHEMA_VERSION: u32 = 29;
 
 /// The oldest format this release restores. Format 3 differs from 4 only
 /// in holding captures as notes without a node, which restore converts
@@ -399,9 +403,24 @@ pub struct BackupNote {
         skip_serializing_if = "Option::is_none"
     )]
     pub edited_at: Option<Option<Timestamp>>,
+    /// The date its author gave the note (format 29). Absent when it has
+    /// none, and in every older archive: the two mean the same. Read
+    /// through [`BackupNote::restorable_dated_at`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dated_at: Option<Timestamp>,
 }
 
 impl BackupNote {
+    /// The date to restore: what the API would have taken
+    /// (`note::date_refusal`), else none. An archive is a file someone can
+    /// edit; a date that can't be is left out, and the note stands where it
+    /// was written.
+    #[must_use]
+    pub fn restorable_dated_at(&self, now: Timestamp) -> Option<Timestamp> {
+        self.dated_at
+            .filter(|at| crate::note::date_refusal(*at, now).is_none())
+    }
+
     /// The `edited_at` to restore (`note::restored_edited_at`).
     #[must_use]
     pub fn restored_edited_at(&self) -> Option<Timestamp> {
@@ -425,6 +444,7 @@ impl From<Note> for BackupNote {
             updated_at: n.updated_at,
             // Always written, null included: this release knows.
             edited_at: Some(n.edited_at),
+            dated_at: n.dated_at,
         }
     }
 }
@@ -1078,10 +1098,17 @@ mod tests {
             created_at: never.created_at,
             updated_at: never.updated_at,
             edited_at: None,
+            dated_at: Some(at),
             via_token: false,
             via_token_name: None,
         });
         assert_eq!(from_note.edited_at, Some(None));
+        // Format 29: the date its author gave it. An older archive has none.
+        assert_eq!(old.dated_at, None);
+        assert_eq!(from_note.restorable_dated_at(updated), Some(at));
+        // One the API would refuse (an edited archive) is left out.
+        let before = at - crate::when::Duration::hours(1);
+        assert_eq!(from_note.restorable_dated_at(before), None);
     }
 
     #[test]
@@ -1356,7 +1383,7 @@ mod tests {
     fn an_archive_carries_aliases_and_a_restore_takes_only_sound_ones() {
         use crate::id::{NodeId, NoteId, PersonId};
         use crate::mention::{BackupAlias, BackupMention, mention_token};
-        assert_eq!(SCHEMA_VERSION, 28);
+        assert_eq!(SCHEMA_VERSION, 29);
         let older: BackupData = serde_json::from_str(
             r#"{"nodes":[],"edges":[],"tags":[],"notes":[],"tasks":[],"attachments":[],"mentions":[]}"#,
         )

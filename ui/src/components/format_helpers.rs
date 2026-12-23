@@ -3,7 +3,8 @@
 //! Centralises locale-aware date/time formatting so every panel speaks
 //! the same language without duplicating JS interop boilerplate.
 
-use common::when::{Date, Timestamp};
+use common::when::{Date, TimeOfDay, Timestamp, date_text};
+
 /// Return today's date in the browser's local timezone.
 ///
 /// Uses `js_sys::Date` to read the browser clock, which respects the OS
@@ -24,6 +25,33 @@ pub fn local_date(ts: &Timestamp) -> Date {
     let d = js_date(ts);
     common::when::ymd(d.get_full_year() as i32, d.get_month() + 1, d.get_date())
         .unwrap_or_else(|| ts.date())
+}
+
+/// `ts` as the browser's own day and time, in the words a date box and a
+/// time box hold (`YYYY-MM-DD`, `HH:MM`). [`place_in_time`] is the way back.
+pub fn local_day_and_time(ts: &Timestamp) -> (String, String) {
+    let d = js_date(ts);
+    (
+        date_text(local_date(ts)),
+        format!("{:02}:{:02}", d.get_hours(), d.get_minutes()),
+    )
+}
+
+/// Where a day and a time fall in the reader's own time: the day and time as
+/// the reader's clock has them (the start of the day when it has no
+/// time). For an event among notes in History, and a note's own date.
+pub fn place_in_time(on_day: Date, at_time: Option<TimeOfDay>) -> Timestamp {
+    let t = at_time.unwrap_or(TimeOfDay::MIDNIGHT);
+    let local = js_sys::Date::new_with_year_month_day_hr_min_sec(
+        on_day.year().unsigned_abs(),
+        i32::from(u8::from(on_day.month())) - 1,
+        i32::from(on_day.day()),
+        i32::from(t.hour()),
+        i32::from(t.minute()),
+        0,
+    );
+    Timestamp::from_unix_millis(local.get_time() as i64)
+        .unwrap_or_else(|| Timestamp::from_utc(on_day, t.inner()))
 }
 
 /// The current local time as a short clock label ("4:02 PM" / "16:02",

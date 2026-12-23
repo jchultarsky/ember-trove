@@ -23,7 +23,6 @@
 //!   shows what it was given and says they are private. Naming a person
 //!   needs only sight of the event, not `may_edit`.
 
-use common::when::{Date, TimeOfDay, Timestamp};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::event::{
@@ -38,7 +37,7 @@ use leptos::prelude::*;
 
 use crate::components::data_health_view::InlineConfirm;
 use crate::components::empty_state::EmptyState;
-use crate::components::format_helpers::local_today;
+use crate::components::format_helpers::{local_today, place_in_time};
 use crate::components::icon_button::{IconButton, IconButtonVariant};
 use crate::components::load_error::LoadError;
 use crate::components::node_picker::NodePicker;
@@ -101,23 +100,6 @@ fn typed_event(
         node_id: node,
     })
     .map_err(|e| sentence(&e.to_string()))
-}
-
-/// Where an event falls in its reader's own time: its day and time as
-/// the reader's clock has them (the start of the day when it has no
-/// time). Only History needs it, to put an event among notes.
-fn place_in_time(on_day: Date, at_time: Option<TimeOfDay>) -> Timestamp {
-    let t = at_time.unwrap_or(TimeOfDay::MIDNIGHT);
-    let local = js_sys::Date::new_with_year_month_day_hr_min_sec(
-        on_day.year().unsigned_abs(),
-        i32::from(u8::from(on_day.month())) - 1,
-        i32::from(on_day.day()),
-        i32::from(t.hour()),
-        i32::from(t.minute()),
-        0,
-    );
-    Timestamp::from_unix_millis(local.get_time() as i64)
-        .unwrap_or_else(|| Timestamp::from_utc(on_day, t.inner()))
 }
 
 /// One node's events, read once for its page and shared by the Events

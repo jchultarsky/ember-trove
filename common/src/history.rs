@@ -33,7 +33,8 @@ pub struct OccurredEvent {
 /// One line of a History.
 #[derive(Debug, Clone)]
 pub enum HistoryItem {
-    /// A note, at the time it was written (never the time it was edited).
+    /// A note, at its own date (`Note::at`): the one its author gave it,
+    /// else when it was written. Never the time it was edited.
     Note(ReaderNote),
     /// A change, at the time it was made.
     Change(ActivityEntry),
@@ -47,7 +48,7 @@ impl HistoryItem {
     #[must_use]
     pub fn at(&self) -> Timestamp {
         match self {
-            Self::Note(note) => note.created_at,
+            Self::Note(note) => note.at(),
             Self::Change(change) => change.created_at,
             Self::Event(occurred) => occurred.at,
         }
@@ -196,8 +197,9 @@ mod tests {
                 color: "default".into(),
                 created_at: at(minutes),
                 updated_at: at(minutes),
-                // Edited much later: its place does not move.
+                // Edited much later: an edit does not move its place.
                 edited_at: Some(at(minutes + 10_000)),
+                dated_at: None,
                 via_token: false,
                 via_token_name: None,
             },
@@ -254,6 +256,19 @@ mod tests {
                 no_debrief_needed: false,
             },
         }
+    }
+
+    #[test]
+    fn a_note_given_a_date_stands_there_and_not_where_it_was_written() {
+        // Written last, about something before the first note.
+        let mut late = note(3, 90);
+        late.note.dated_at = Some(at(5));
+        let merged = merge(
+            vec![note(1, 10), note(2, 30), late],
+            vec![change(1, 20, ActivityAction::StatusChanged)],
+            false,
+        );
+        assert_eq!(keys(&merged), ["n2", "c1", "n1", "n3"]);
     }
 
     #[test]

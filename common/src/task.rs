@@ -462,7 +462,7 @@ fn a_move_not_a_detach(node_id: &Option<Option<NodeId>>, _ctx: &()) -> garde::Re
 /// - field absent        → `None`           (via `#[serde(default)]`)
 /// - field present/null  → `Some(None)`
 /// - field present/value → `Some(Some(v))`
-pub(crate) fn deser_double_opt<'de, T, D>(d: D) -> Result<Option<Option<T>>, D::Error>
+pub fn deser_double_opt<'de, T, D>(d: D) -> Result<Option<Option<T>>, D::Error>
 where
     T: serde::Deserialize<'de>,
     D: serde::Deserializer<'de>,

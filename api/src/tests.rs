@@ -1113,6 +1113,7 @@ impl crate::repo::capture::CaptureRepo for StubCaptureRepo {
                     created_at: Timestamp::now(),
                     updated_at: Timestamp::now(),
                     edited_at: None,
+                    dated_at: None,
                     via_token: false,
                     via_token_name: None,
                 })
@@ -1182,6 +1183,7 @@ fn echo_note(
             created_at: Timestamp::now(),
             updated_at: Timestamp::now(),
             edited_at: None,
+            dated_at: None,
             via_token: false,
             via_token_name: None,
         },
@@ -1214,6 +1216,7 @@ impl NoteRepo for StubNoteRepo {
         _: common::id::NoteId,
         _: crate::repo::note::NoteActor<'_>,
         _: &str,
+        _: Option<Option<Timestamp>>,
         _: Timestamp,
         _: &common::note::ViaToken,
     ) -> Result<Note, EmberTroveError> {
@@ -1259,6 +1262,7 @@ impl NoteRepo for StubNoteRepo {
             created_at: Timestamp::now(),
             updated_at: Timestamp::now(),
             edited_at: None,
+            dated_at: None,
             via_token: false,
             via_token_name: None,
         })
@@ -13788,6 +13792,7 @@ fn a_note(node: NodeId, owner: &str, via: Option<&common::note::ViaToken>) -> No
         created_at: Timestamp::now(),
         updated_at: Timestamp::now(),
         edited_at: None,
+        dated_at: None,
         via_token: via.is_some(),
         via_token_name: via.map(|v| v.name.clone()),
     }
@@ -13826,6 +13831,7 @@ impl NoteRepo for RecordingNoteRepo {
         id: common::id::NoteId,
         actor: crate::repo::note::NoteActor<'_>,
         body: &str,
+        dated_at: Option<Option<Timestamp>>,
         expected: Timestamp,
         via: &common::note::ViaToken,
     ) -> Result<Note, EmberTroveError> {
@@ -13848,6 +13854,7 @@ impl NoteRepo for RecordingNoteRepo {
         let mut note = a_note(NodeId(Uuid::nil()), actor.subject, Some(via));
         note.id = id;
         note.body = body.to_string();
+        note.dated_at = dated_at.flatten();
         Ok(note)
     }
     async fn delete(
@@ -14096,6 +14103,67 @@ async fn a_notes_edit_token_corrects_a_note_at_its_version_and_nothing_more() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{scope:?}");
     }
     assert_eq!(notes.corrected.lock().unwrap().len(), 1);
+}
+
+/// A note's date is checked before anything is written, on both creates
+/// and on an edit; with a token as in the app.
+#[tokio::test]
+async fn a_notes_date_is_refused_when_it_is_in_the_future() {
+    use common::api_token::Scope;
+    let notes = RecordingNoteRepo::default();
+    let mut state = test_state();
+    state.notes = Arc::new(notes.clone());
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NotesWrite, Scope::NotesEdit],
+    );
+    state.api_tokens = Arc::new(tokens);
+    let app = Router::new()
+        .nest(
+            "/nodes/{node_id}/notes",
+            crate::routes::notes::node_note_router(),
+        )
+        .nest("/notes", crate::routes::notes::note_router())
+        .layer(axum::Extension(fake_claims()))
+        .with_state(state.clone());
+    let edit = az_node(AZ_EDIT_NODE).0;
+    let on_node = format!("/nodes/{edit}/notes");
+    let one = format!("/notes/{}", Uuid::new_v4());
+    let ahead = (Timestamp::now() + common::when::Duration::days(2)).rfc3339();
+    let past = (Timestamp::now() - common::when::Duration::days(2)).rfc3339();
+    let body = |at: &str| format!(r#"{{"body":"x","node_id":"{edit}","dated_at":"{at}"}}"#);
+    // The recording repo panics on an edit that gets past the check.
+    for (method, target) in [
+        ("POST", on_node.as_str()),
+        ("POST", "/notes"),
+        ("PATCH", one.as_str()),
+    ] {
+        let (status, answer) = admin_call(&app, method, target, &body(&ahead)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert!(answer.contains("future"), "{method} {target}: {answer}");
+    }
+    assert!(notes.made.lock().unwrap().is_empty());
+    let (status, answer) = admin_call(&app, "POST", &on_node, &body(&past)).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+
+    let (status, _) = token_call_with(state.clone(), "POST", &on_node, TOKEN_A, &body(&past)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    // And a token's edit carries a date under the same rule.
+    let sent = |date: &str| {
+        format!(r#"{{"body":"x","dated_at":"{date}","expected_updated_at":"{past}"}}"#)
+    };
+    let (status, answer) =
+        token_call_with(state.clone(), "PATCH", &one, TOKEN_A, &sent(&ahead)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert!(notes.corrected.lock().unwrap().is_empty());
+    let (status, answer) = token_call_with(state, "PATCH", &one, TOKEN_A, &sent(&past)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let saved: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(saved["dated_at"], past);
 }
 
 #[tokio::test]
