@@ -251,6 +251,9 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
       missing or half typed is refused, never read as "no date".
     - The boxes are in the reader's own time (`local_day_and_time`,
       `place_in_time`), and `date_refusal` is asked before sending.
+    - The Notes page's From and To are the reader's days too:
+      `api::fetch_notes_feed` sends the instants they start and end at,
+      since the server doesn't know the zone.
     - A note just given a date may have left the lines on screen:
       `NoteCtx::reveal` opens the whole list and scrolls to it
       (`focus_note::reveal_note`) once the list holds it.

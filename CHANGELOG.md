@@ -21,6 +21,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   too (`notes:write` to add, `notes:edit` to correct). The migration
   changes no note. An older release refuses a format 29 archive.
 
+### Fixed
+
+- The Notes page's From and To dates are the reader's own days. They were
+  read as UTC days, so a note written late in the evening was missing from
+  its own day. `POST /api/notes/feed` takes an instant (RFC 3339) in `from`
+  and `to` as well as a day; a plain day still means a UTC day.
+
 ### Security
 
 - Only a note's author, while they may still edit its node, sets its date:

@@ -542,7 +542,7 @@ The caller's own Focus: private to each account, with no admin bypass.
 | POST | `/api/nodes/{id}/notes` | Append a note. An optional `dated_at` (RFC 3339) files it under the date it is about; a date in the future or before 1900 is a 422 |
 | PATCH | `/api/notes/{id}` | Edit a note: its author only, while they may still edit its node. `dated_at` is its date: absent keeps it, null puts the note back to when it was written, a value sets it (the create's rule). `created_at` never changes; `edited_at` is set when the words change, not for a date |
 | DELETE | `/api/notes/{id}` | Delete a note (soft delete — restorable for 30 days) |
-| POST | `/api/notes/feed` | Body `{node_id?, from?, to?, q?, sort?, page?, per_page?}`: the notes feed, filtered and sorted; `from`, `to` and the newest and oldest orders go by each note's date (`dated_at`, else `created_at`) |
+| POST | `/api/notes/feed` | Body `{node_id?, from?, to?, q?, sort?, page?, per_page?}`: the notes feed, filtered and sorted; `from`, `to` and the newest and oldest orders go by each note's date (`dated_at`, else `created_at`). `from` and `to` are a UTC day (`YYYY-MM-DD`, both included) or an instant (RFC 3339; `to` not included) |
 | POST | `/api/notes/{id}/restore` | Un-delete a note (backs the UI's undo toast) |
 | POST | `/api/notes` | A note on the node named in the body (`node_id` required; every note has a node); takes `dated_at` too |
 | GET | `/api/notes/feed` | Global notes feed (all accessible nodes, newest first; `sort=updated` is most recently edited first) |
