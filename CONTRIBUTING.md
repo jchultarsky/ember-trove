@@ -62,6 +62,10 @@ Formatting is enforced (default `rustfmt`, edition 2024). Run the full suite any
 cargo fmt --all --check && cargo clippy -- -D warnings && cargo check && cargo test
 ```
 
+A change to a shell script or to a file in `.github/workflows/` is checked by
+`./scripts/lint-scripts.sh` (shellcheck and actionlint, in Docker); CI runs it on
+every push.
+
 ---
 
 ## Git Flow

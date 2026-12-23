@@ -6,6 +6,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Tooling
+
+- **CI lints the shell scripts and the workflow files** (owner decision,
+  2026-12-22). A new job runs `scripts/lint-scripts.sh`: shellcheck over
+  every tracked shell script and the git hooks, and actionlint over
+  `.github/workflows/`, both from images pinned by digest. Until now a
+  mistake in `release.yml` or `app-backup.sh` showed only when the release
+  or the backup failed. The existing files passed as they were. Run it
+  locally with Docker: `./scripts/lint-scripts.sh`.
+
 ## [4.5.0] - 2026-12-22
 
 My Day is one list of what to do next: the Agenda. No migration.
