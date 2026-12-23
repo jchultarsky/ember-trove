@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     # Query statistics for performance work (P0, 2026-11-02):
     # pg_stat_statements keeps normalised statements ($1, never values) with
     # their timings; read them with scripts/perf/pg-top.sh. The extension is
@@ -31,7 +31,7 @@ services:
   # 2026). SeaweedFS: single container, S3 gateway on :9000; the admin identity
   # comes from AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY. Prod uses AWS S3.
   s3:
-    image: chrislusf/seaweedfs:4.58
+    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
     command: server -dir=/data -ip.bind=0.0.0.0 -s3 -s3.port=9000
     environment:
       AWS_ACCESS_KEY_ID: ember_trove
@@ -50,7 +50,7 @@ services:
   # The bucket stays PRIVATE: the API serves downloads via presigned URLs, so
   # anonymous read access is never needed. Idempotent across restarts.
   s3-init:
-    image: chrislusf/seaweedfs:4.58
+    image: chrislusf/seaweedfs:4.58@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
     depends_on:
       s3:
         condition: service_healthy

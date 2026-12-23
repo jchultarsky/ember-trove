@@ -34,6 +34,17 @@ env:
 # `stable` branch commit; the actual toolchain channel comes from rust-toolchain.toml.
 
 jobs:
+  # Shell scripts (shellcheck) and these workflow files (actionlint), from
+  # images pinned by digest in the script. Nothing read them before they
+  # ran until 2026-12-22.
+  lint-scripts:
+    name: shellcheck + actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: ./scripts/lint-scripts.sh
+
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest

@@ -30,7 +30,8 @@
 
 | Job | Details |
 |-----|---------|
-| **release** | Extracts release notes from CHANGELOG.md, creates GitHub Release via `gh release create` |
+| **ci** | Waits for the CI workflow to pass on the tagged commit (`scripts/wait-for-ci.sh`); every other job needs it |
+| **release** | Needs: ci. Extracts release notes from CHANGELOG.md, creates GitHub Release via `gh release create` |
 | **build** | Needs: release. Patches api/Cargo.toml version, logs into GHCR, builds & pushes Docker images (api + ui) to `ghcr.io/jchultarsky/ember-trove-{api,ui}` using Docker Buildx with GHA cache |
 | **deploy** | Needs: build, requires `DEPLOY_ENABLED=true`. SSH to Lightsail EC2, pulls pre-built images, fetches latest compose config from git main, restarts via docker-compose, verifies `localhost:3003/api/health`, cleans old images. Concurrency: `production-ec2-deploy` |
 

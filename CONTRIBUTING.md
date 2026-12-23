@@ -62,6 +62,10 @@ Formatting is enforced (default `rustfmt`, edition 2024). Run the full suite any
 cargo fmt --all --check && cargo clippy -- -D warnings && cargo check && cargo test
 ```
 
+A change to a shell script or to a file in `.github/workflows/` is checked by
+`./scripts/lint-scripts.sh` (shellcheck and actionlint, in Docker); CI runs it on
+every push.
+
 ---
 
 ## Git Flow
@@ -132,7 +136,13 @@ git branch -d release/1.1.0
 git push origin main develop --tags
 ```
 
-Pushing the tag runs `release.yml`. Besides the GitHub Release and the
+Pushing the tag runs `release.yml`. Its first job waits for CI on the
+tagged commit (`scripts/wait-for-ci.sh`), and every other job hangs on it:
+no GitHub Release, image or deploy for a commit whose tests have not
+passed. So a release takes about as long as CI plus the build. If CI
+fails, fix or re-run it, then re-run the Release run's failed jobs.
+
+Besides the GitHub Release and the
 images, it closes the issues the release ships
 (`scripts/close-shipped-issues.sh`): each issue a merged PR names with
 `Fixes #n`, `Closes #n` or `Resolves #n` gets a "Shipped in vX.Y.Z."
