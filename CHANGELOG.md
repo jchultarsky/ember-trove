@@ -6,6 +6,39 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-23
+
+A page to restore your deleted notes from, and a line in History when a
+note is deleted or brought back. No migration.
+
+### Added
+
+- **Deleted notes** (owner decision, 2026-12-23). A page, reached from the
+  Notes page's header, lists your own notes in the trash with when each was
+  deleted and how long it is kept, and restores one with a press. Until now
+  the only way back in the app was the Undo message. It lists the notes you
+  wrote and could still restore; one that a node's owner deleted is in its
+  author's list. In the API it is `GET /api/notes/trash`. No migration.
+
+### Changed
+
+- **History says when a note was deleted, and when one was brought back**
+  (owner decision, 2026-12-23; it reverses the rule that a note's delete is
+  logged nowhere). The line gives who, when and the date the note stood at,
+  and says when it was done with an API token. Deletes from before this
+  release have no line. Writing and editing a note still add none.
+
+### Security
+
+- The History line of a deleted note never holds its words: everyone who can
+  open the node reads that line. It is written in one transaction with the
+  delete, so a token can't delete a note without a trace. The list of
+  deleted notes is the caller's own, for an admin too, and no API token
+  reaches it.
+- `ammonia`, which sanitizes rendered Markdown, is 4.2.7 (RUSTSEC-2026-0716,
+  published 2026-12-22). The app was not exposed: the flaw needs the `math`
+  and `set` tags allowed, and no renderer allows either.
+
 ## [4.6.0] - 2026-12-23
 
 A note can carry the date it is about, and an API token can delete a note

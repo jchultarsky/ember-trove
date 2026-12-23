@@ -10,7 +10,7 @@ use common::{
     id::{NodeId, NoteId},
     note::{
         CreateFeedNoteRequest, CreateNoteRequest, FeedNote, Note, NoteFeedParams, NoteSort,
-        ReaderNote, SavedNote, UpdateNoteRequest,
+        NoteTrash, ReaderNote, SavedNote, UpdateNoteRequest,
     },
 };
 use garde::Validate;
@@ -34,6 +34,7 @@ pub fn note_router() -> Router<AppState> {
     Router::new()
         .route("/", post(create_note_on_node))
         .route("/feed", post(note_feed))
+        .route("/trash", get(note_trash))
         .route("/{note_id}", patch(update_note).delete(delete_note))
         .route("/{note_id}/restore", post(restore_note))
 }
@@ -269,8 +270,9 @@ async fn delete_note(
     Query(sent): Query<DeleteNoteParams>,
 ) -> Result<StatusCode, ApiError> {
     let id = NoteId(note_id);
+    let log = super::nodes::state_actor(&claims, caller.is_some());
     if caller.is_none() {
-        state.notes.delete(id, actor(&claims)).await?;
+        state.notes.delete(id, actor(&claims), &log).await?;
         return Ok(StatusCode::NO_CONTENT);
     }
     // From the request alone, before anything is looked up.
@@ -279,19 +281,41 @@ async fn delete_note(
             common::api_token::NOTE_DELETE_NEEDS_VERSION.to_string(),
         ));
     };
-    state.notes.delete_at(id, actor(&claims), expected).await?;
+    state
+        .notes
+        .delete_at(id, actor(&claims), expected, &log)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// POST /notes/:note_id/restore — un-delete a soft-deleted note (delete's
-/// authorization). Backs the undo toast.
+/// authorization). Backs the undo toast and the trash page.
 async fn restore_note(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
     Path(note_id): Path<Uuid>,
 ) -> Result<Json<SavedNote>, ApiError> {
-    let note = state.notes.restore(NoteId(note_id), actor(&claims)).await?;
+    let log = super::nodes::state_actor(&claims, false);
+    let note = state
+        .notes
+        .restore(NoteId(note_id), actor(&claims), &log)
+        .await?;
     Ok(Json(saved(&state, &claims, note).await?))
+}
+
+/// GET /notes/trash — the caller's own deleted notes that they could still
+/// restore, the last deleted first (2026-12-23). SECURITY: their own, an
+/// admin's too; and closed to every token (not in `api_token::ROUTES`), as
+/// the restore is.
+async fn note_trash(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+) -> Result<Json<NoteTrash>, ApiError> {
+    let mut trash = state.notes.trash(actor(&claims)).await?;
+    for n in &mut trash.notes {
+        n.note.for_reader(&claims.sub);
+    }
+    Ok(Json(trash))
 }
 
 /// POST /notes/feed — notes with node titles, filtered and sorted

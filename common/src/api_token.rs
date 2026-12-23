@@ -353,9 +353,9 @@ impl Scope {
             Scope::NotesDelete => {
                 "Delete a note you could delete in the app, typed there or written with a \
                  token, at the version it read: your own on a node you can edit, and anyone's \
-                 on a node you own. The note leaves History with nothing to say so. It stays \
-                 in the trash for 30 days, but the app has no page for the trash, and a token \
-                 can't restore a note. To read one it \
+                 on a node you own. History says that a note was deleted with a token, not what \
+                 it said. It stays in the trash for 30 days: you can restore your own from \
+                 Notes, Deleted notes. A token can't. To read a note it \
                  needs nodes:read."
             }
             Scope::ProjectsClose => {
@@ -1534,6 +1534,8 @@ mod tests {
                 !token_may_call(&[*s], "POST", "/api/notes/{note_id}/restore"),
                 "{s:?}"
             );
+            // Nor is the list of what is in the trash.
+            assert!(!token_may_call(&[*s], "GET", "/api/notes/trash"), "{s:?}");
             // Ticking anything else doesn't bring it.
             if *s != Scope::NotesDelete {
                 assert!(

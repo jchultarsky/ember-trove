@@ -551,6 +551,7 @@ pub fn Layout(auth_state: AuthState) -> impl IntoView {
                         <Route path=path!("/nodes/:id/prep") view=PrepSheetRoute />
                         <Route path=path!("/tags")           view=TagManager />
                         <Route path=path!("/notes")          view=NotesView />
+                        <Route path=path!("/notes/trash")    view=crate::components::note_trash::NoteTrashView />
                         <Route path=path!("/people")         view=crate::components::people_view::PeopleView />
                         <Route path=path!("/people/:id")     view=crate::components::people_view::PersonRoute />
                         <Route path=path!("/companies")      view=crate::components::companies_view::CompaniesView />

@@ -158,6 +158,47 @@ pub struct FeedNote {
     pub node_title: Option<String>,
 }
 
+/// How many days a deleted note, task or capture stays in the trash. The
+/// API's daily sweep then removes it for good.
+pub const TRASH_KEPT_DAYS: i64 = 30;
+
+/// How many deleted notes the trash page is given, the last deleted first.
+pub const TRASH_SHOWN: usize = 200;
+
+/// A note in the trash, as its author is shown it (`GET /notes/trash`).
+///
+/// It carries no names for the people it mentions: a note in the trash
+/// names nobody (S9).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TrashedNote {
+    #[serde(flatten)]
+    pub note: Note,
+    pub node_title: String,
+    pub deleted_at: Timestamp,
+}
+
+/// The answer of `GET /notes/trash`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NoteTrash {
+    /// The last deleted first, at most [`TRASH_SHOWN`].
+    pub notes: Vec<TrashedNote>,
+    /// There are more than these.
+    pub more: bool,
+}
+
+/// How long a note deleted at `deleted_at` can still be restored, in
+/// words. Whole days, rounded down: the page must not promise a day the
+/// sweep may take.
+#[must_use]
+pub fn trash_words(deleted_at: Timestamp, now: Timestamp) -> String {
+    let left = (deleted_at + Duration::days(TRASH_KEPT_DAYS) - now).whole_days();
+    match left {
+        ..=0 => "removed for good within a day".to_string(),
+        1 => "removed for good in 1 day".to_string(),
+        n => format!("removed for good in {n} days"),
+    }
+}
+
 /// Whether a note written before `edited_at` existed (migration 052)
 /// counts as edited, and since when: the mark its page showed then, which
 /// was "its row was last written three whole seconds or more after it was
@@ -660,5 +701,32 @@ mod tests {
         assert_eq!(note_title(""), UNTITLED_NOTE);
         assert_eq!(note_title("   \n\n"), UNTITLED_NOTE);
         assert_eq!(note_title("## \n**  **"), UNTITLED_NOTE);
+    }
+
+    #[test]
+    fn the_trash_never_promises_a_day_it_may_not_have() {
+        let deleted = crate::when::Timestamp::utc(2026, 12, 1, 12, 0, 0).expect("a date");
+        let after = |d: crate::when::Duration| super::trash_words(deleted, deleted + d);
+        assert_eq!(
+            after(crate::when::Duration::ZERO),
+            "removed for good in 30 days"
+        );
+        assert_eq!(
+            after(crate::when::Duration::minutes(1)),
+            "removed for good in 29 days"
+        );
+        assert_eq!(
+            after(crate::when::Duration::days(29)),
+            "removed for good in 1 day"
+        );
+        assert_eq!(
+            after(crate::when::Duration::days(29) + crate::when::Duration::hours(1)),
+            "removed for good within a day"
+        );
+        // Past its day, waiting for the daily sweep.
+        assert_eq!(
+            after(crate::when::Duration::days(31)),
+            "removed for good within a day"
+        );
     }
 }

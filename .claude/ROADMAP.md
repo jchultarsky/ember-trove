@@ -15,8 +15,13 @@ Dependabot ignores it until then.
   Lightsail snapshot). Tokens delete and correct any of their owner's notes
   (owner decisions, 2026-12-23): the new `notes:delete` scope, and
   `notes:edit` without its "written with a token" limit. The owner writes
-  through an assistant, so the mark says how, not whose. No page shows the
-  trash: a token's delete is undone by `POST /api/notes/{id}/restore`.
+  through an assistant, so the mark says how, not whose. No page showed the
+  trash until the entry below.
+- **Deleted notes** (v4.7.0, 2026-12-23, PR #536; owner decision; no
+  migration; with ammonia 4.2.7 for RUSTSEC-2026-0716):
+  `/notes/trash` lists a person's own deleted notes and restores them, and
+  History says when a note was deleted or brought back. Notes only: a
+  deleted task or capture has its Undo toast and no page.
 - **A note's own date** (v4.6.0, PR #532; owner decision 2026-12-23;
   migration 083, backup format 29). `node_notes.dated_at` is
   the date an author gives a note; its place is `Note::at()`. It reverses

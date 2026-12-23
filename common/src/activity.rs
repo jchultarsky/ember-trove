@@ -113,6 +113,14 @@ pub enum ActivityAction {
     /// A file was deleted from the node (#517). Metadata carries
     /// `filename`, and `via_token: true` when a token did it.
     AttachmentDeleted,
+    /// A note on the node went to the trash (§9.2, §10; owner decision,
+    /// 2026-12-23). The note leaves the chronology, so this line is what
+    /// says it was there. Metadata carries `note_id` and `note_at` (its
+    /// place in the chronology, RFC 3339), never its words: a note's text
+    /// stays in one table.
+    NoteDeleted,
+    /// A note came back from the trash. The same metadata.
+    NoteRestored,
 }
 
 /// The response header `GET /nodes/{id}/activity` sets (to `1`) when the
@@ -169,7 +177,7 @@ impl ActivityScope {
 
 impl ActivityAction {
     /// Every action this build knows, in declaration order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::Created,
         Self::Edited,
         Self::TagAdded,
@@ -187,6 +195,8 @@ impl ActivityAction {
         Self::LifecycleChanged,
         Self::Renamed,
         Self::AttachmentDeleted,
+        Self::NoteDeleted,
+        Self::NoteRestored,
     ];
 
     /// Whether this is part of the node's **History** (§10: what occurred
@@ -202,7 +212,9 @@ impl ActivityAction {
             | Self::BriefSuperseded
             | Self::ProjectStateChanged
             | Self::CascadeClosed
-            | Self::LifecycleChanged => true,
+            | Self::LifecycleChanged
+            | Self::NoteDeleted
+            | Self::NoteRestored => true,
             Self::Created
             | Self::Edited
             | Self::TagAdded
@@ -247,6 +259,8 @@ impl ActivityAction {
             Self::LifecycleChanged => "lifecycle_changed",
             Self::Renamed => "renamed",
             Self::AttachmentDeleted => "attachment_deleted",
+            Self::NoteDeleted => "note_deleted",
+            Self::NoteRestored => "note_restored",
         }
     }
 
@@ -269,6 +283,8 @@ impl ActivityAction {
             "lifecycle_changed" => Some(Self::LifecycleChanged),
             "renamed" => Some(Self::Renamed),
             "attachment_deleted" => Some(Self::AttachmentDeleted),
+            "note_deleted" => Some(Self::NoteDeleted),
+            "note_restored" => Some(Self::NoteRestored),
             _ => None,
         }
     }
@@ -294,7 +310,8 @@ impl ActivityAction {
             Self::LifecycleChanged => "move_item",
             // Both glyphs are in the font subset already (edit, delete).
             Self::Renamed => "edit",
-            Self::AttachmentDeleted => "delete",
+            Self::AttachmentDeleted | Self::NoteDeleted => "delete",
+            Self::NoteRestored => "restore",
         }
     }
 
@@ -320,6 +337,8 @@ impl ActivityAction {
             Self::LifecycleChanged => "changed stage",
             Self::Renamed => "renamed",
             Self::AttachmentDeleted => "deleted attachment",
+            Self::NoteDeleted => "deleted a note",
+            Self::NoteRestored => "restored a note",
         }
     }
 }
@@ -421,7 +440,9 @@ mod tests {
                 "brief_superseded",
                 "project_state_changed",
                 "cascade_closed",
-                "lifecycle_changed"
+                "lifecycle_changed",
+                "note_deleted",
+                "note_restored"
             ]
         );
         assert_eq!(history.len() + audit.len(), ActivityAction::ALL.len());
@@ -512,6 +533,8 @@ mod tests {
                 ActivityAction::LifecycleChanged => 14,
                 ActivityAction::Renamed => 15,
                 ActivityAction::AttachmentDeleted => 16,
+                ActivityAction::NoteDeleted => 17,
+                ActivityAction::NoteRestored => 18,
             }
         }
         for (i, a) in ActivityAction::ALL.iter().enumerate() {

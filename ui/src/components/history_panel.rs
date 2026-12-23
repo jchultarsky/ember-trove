@@ -164,8 +164,9 @@ fn template_icon(label: &str) -> &'static str {
 /// What every note card of one History shares.
 #[derive(Clone, Copy)]
 struct NoteCtx {
-    /// Bumped to read the notes again.
-    refresh: RwSignal<u32>,
+    /// Bumped when a note went to the trash or came back: History has a
+    /// line for each, so the notes and the changes are both read again.
+    trashed: RwSignal<u32>,
     /// The notes as last read.
     notes: RwSignal<Notes>,
     /// Notes collapsed to their title line: per account, in editor prefs.
@@ -444,7 +445,7 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
                                                                 crate::note_actions::delete_note_with_undo(
                                                                     note_id,
                                                                     ctx.deleting,
-                                                                    ctx.refresh,
+                                                                    ctx.trashed,
                                                                     ctx.toast,
                                                                 )
                                                             })
@@ -631,7 +632,7 @@ pub fn HistoryPanel(
     let notes_stale = RwSignal::new(false);
 
     let ctx = NoteCtx {
-        refresh,
+        trashed: RwSignal::new(0),
         notes,
         collapsed: RwSignal::new(HashSet::new()),
         force_open: RwSignal::new(
@@ -670,6 +671,7 @@ pub fn HistoryPanel(
     let changes_read = StoredValue::new(0u32);
     Effect::new(move |_| {
         refresh.track();
+        ctx.trashed.track();
         notes_read.update_value(|n| *n += 1);
         let this = notes_read.get_value();
         wasm_bindgen_futures::spawn_local(async move {
@@ -693,6 +695,7 @@ pub fn HistoryPanel(
     Effect::new(move |_| {
         changes_refresh.track();
         changes_retry.track();
+        ctx.trashed.track();
         changes_read.update_value(|n| *n += 1);
         let this = changes_read.get_value();
         wasm_bindgen_futures::spawn_local(async move {
