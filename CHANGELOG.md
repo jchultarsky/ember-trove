@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-23
+
+A note can carry the date it is about, and an API token can delete a note
+and correct any note its owner wrote. One migration (083), which adds a
+column and changes no note.
+
 ### Added
 
 - **API tokens can delete a note** (owner decision, 2026-12-23). A new
