@@ -133,6 +133,10 @@ Branching model (also in `CONTRIBUTING.md`):
   green** (`Release` *and* `CI`). After `git push origin main develop --tags`, poll
   `gh run list` until all runs `completed`; fix any `failure` at the root cause and ship a
   follow-up patch. A green Release beside a red CI still leaves `main` broken.
+  Since 2026-12-22 `release.yml` waits for CI on the tagged commit before it
+  publishes or deploys (`scripts/wait-for-ci.sh`; owner decision: reliable
+  over fast), so a red CI stops the release: fix or re-run CI, then re-run
+  the Release run's failed jobs. Never work round the wait.
 
 ## 9. Documentation is part of the change
 
