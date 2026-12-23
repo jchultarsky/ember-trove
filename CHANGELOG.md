@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.5.1] - 2026-12-22
+
+No change to the app. A release now waits for CI, the scripts and workflows
+are linted, and every image is named by digest. No migration; the deploy
+recreates the database's container on the current `postgres:16-alpine`.
+
 ### Security
 
 - **Every image is named by digest** (owner decision, 2026-12-22): the
