@@ -55,8 +55,8 @@ pub struct Note {
 
 impl Note {
     /// The note's place in the chronology (§9.2): the date its author
-    /// gave it, else when it was written. `repo::note::PLACE` is the same
-    /// rule in SQL.
+    /// gave it, else when it was written. `place` in the API's
+    /// `repo/note.rs` is the same rule in SQL.
     #[must_use]
     pub fn at(&self) -> Timestamp {
         self.dated_at.unwrap_or(self.created_at)

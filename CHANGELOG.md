@@ -6,6 +6,29 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **A note can carry a date of its own** (owner decision, 2026-12-23;
+  migration 083, backup format 29). Something remembered late is filed when
+  it took place: set the date when adding or editing a note in History, or
+  when adding one on the Notes page. The note takes its place there, in
+  History and in the Notes feed (its order and its date filter). When it
+  was written is kept, and a dated note says "added <day>" to every reader.
+  A date is never in the future (that is an event) nor before 1900, and
+  setting one is not an edit of the words: no "edited" mark. In the API it
+  is `dated_at` on `POST /api/notes`, `POST /api/nodes/{id}/notes` and
+  `PATCH /api/notes/{id}` (absent keeps it, null clears it), with a token
+  too (`notes:write` to add, `notes:edit` to correct). The migration
+  changes no note. An older release refuses a format 29 archive.
+
+### Security
+
+- Only a note's author, while they may still edit its node, sets its date:
+  it is written by the same statement, under the same check, as the words.
+  On a shared node the "added" day shows that a note was filed back, so
+  nobody slips a line into the past unseen. A restore leaves out a date the
+  API would refuse.
+
 ## [4.5.1] - 2026-12-22
 
 No change to the app. A release now waits for CI, the scripts and workflows

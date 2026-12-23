@@ -240,6 +240,20 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     owner, a shared editor or an admin. It was the owner's alone, and a
     shared editor, whom the API lets add notes, had no way to. The "edited" mark is
     `edited_at`; nothing reads a note's `updated_at` except the list key.
+  - **A note's date is `Note::at()`** (2026-12-23), never `created_at`
+    alone. `note_date.rs` holds all of it, shared with the Notes page:
+    `NoteDateLine` shows it ("added <day>" when the author dated the note,
+    then "edited" and the token mark), `NoteDateInput` over a
+    `NoteDateDraft` sets it.
+    - The draft's `change()` says what to send: nothing when the boxes
+      were left alone (they keep minutes, a note its seconds), null when
+      they are back at the day it was written, else the date. A day
+      missing or half typed is refused, never read as "no date".
+    - The boxes are in the reader's own time (`local_day_and_time`,
+      `place_in_time`), and `date_refusal` is asked before sending.
+    - A note just given a date may have left the lines on screen:
+      `NoteCtx::reveal` opens the whole list and scrolls to it
+      (`focus_note::reveal_note`) once the list holds it.
   - **A change line is text.** `activity_lines.rs` words every log entry
     for both History and Activity (`action_detail`, `change_details`).
     A status label and a Brief's words are free text: never

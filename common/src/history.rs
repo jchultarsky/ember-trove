@@ -197,7 +197,7 @@ mod tests {
                 color: "default".into(),
                 created_at: at(minutes),
                 updated_at: at(minutes),
-                // Edited much later: its place does not move.
+                // Edited much later: an edit does not move its place.
                 edited_at: Some(at(minutes + 10_000)),
                 dated_at: None,
                 via_token: false,

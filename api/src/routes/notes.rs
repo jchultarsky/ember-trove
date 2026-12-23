@@ -191,9 +191,9 @@ struct UpdateNoteBody {
 /// PATCH /notes/:note_id — edit an existing note: its author only, while
 /// they can still write on its node.
 ///
-/// With a token (`notes:edit`, #520): the words and the date, of a note that was
-/// written with a token, at the version read. The mark becomes this
-/// token's. A session's edit is as it was, and reads no version.
+/// With a token (`notes:edit`, #520): the words and the date, of a note
+/// that was written with a token, at the version read. The mark becomes
+/// this token's. A session's edit is as it was, and reads no version.
 async fn update_note(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,

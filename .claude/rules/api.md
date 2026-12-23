@@ -1227,7 +1227,7 @@ cargo check && cargo clippy -- -D warnings
   refresh → revoke + 401). Any new public route that mints a session must
   do the same.
 
-## What a backup holds (#281, format 5; Briefs made it 6, Focus 8, task states 9, project states 10, a note's edited date 11, no repeat rule 12, task dependencies 13, mentions 14, aliases of merged people 15, companies 16)
+## What a backup holds (#281, format 5; Briefs made it 6, Focus 8, task states 9, project states 10, a note's edited date 11, no repeat rule 12, task dependencies 13, mentions 14, aliases of merged people 15, companies 16; the later ones are described with their tables)
 
 - **One snapshot.** `create_backup` reads everything through
   `backup::read_snapshot` on `begin_snapshot`'s transaction
@@ -1507,10 +1507,27 @@ cargo check && cargo clippy -- -D warnings
   redaction stay in the one route that has them, and the notes still load
   when the changes don't. A server route that needs the merged list calls
   the same function.
-- **A note's `created_at` is never written after insert** (§9.2: its
-  place in the chronology). `edited_at` is stamped by `NoteRepo::update`
+- **A note's place is `Note::at()`**: `dated_at`, the date its author
+  gave it, else `created_at` (§9.2; owner decision, 2026-12-23; migration
+  083). In SQL it is `place(alias)` in repo/note.rs, which the index
+  `idx_node_notes_owner_place` is built on: a query that orders notes or
+  cuts them by date uses it, never `created_at`.
+  - **`created_at` is never written after insert.** A dated note shows it
+    ("added …") to every reader, so a line filed into the past of a shared
+    node is seen to be one. Don't drop it from an answer.
+  - `dated_at` is a double option on `PATCH` (`deser_double_opt`): absent
+    keeps it (an older tab), null clears it, a value sets it. On a create
+    it is plain. It is written by the statement that writes the words,
+    under `author_may_write`: no route of its own.
+  - The routes check `common::note::date_refusal` (`check_date`, 422):
+    not in the future (five minutes' slack for a browser's clock), not
+    before 1900. The message names the rule, never the date.
+  - **Backup format 29**: `BackupNote.dated_at`, restored through
+    `restorable_dated_at` (none where the API would refuse it). An older
+    archive's notes stand where they were written.
+- `edited_at` is stamped by `NoteRepo::update`
   when `body IS DISTINCT FROM` the new text, and by nothing else: not a
-  colour, not a delete or restore. Nothing a person reads may use a
+  colour, not a date, not a delete or restore. Nothing a person reads may use a
   note's `updated_at`, which every row write moves (the trigger). The
   feed's `sort=updated` orders by `COALESCE(edited_at, created_at)`.
 - **Notes read for a person are `ReaderNote`**: the note plus `may_edit`
@@ -2403,7 +2420,8 @@ cargo check && cargo clippy -- -D warnings
   Implied by no scope and implying none.
   - **From the request alone** (`common::api_token::note_edit_refusal`,
     422 before any lookup): no `color` (refused, not dropped; the stored
-    colour stays) and `expected_updated_at` required. The route reads
+    colour stays) and `expected_updated_at` required. `dated_at` is
+    allowed, as in the app (2026-12-23). The route reads
     `UpdateNoteBody` to know what was sent. A session's edit is
     unchanged and reads no version.
   - **SECURITY: `NoteRepo::correct` holds every rule in the statement

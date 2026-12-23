@@ -149,9 +149,10 @@ pub trait NoteRepo: Send + Sync {
     ///
     /// `created_at`, when the note was written, is never written again
     /// (§9.2). Its author may give it another date (`dated_at`), which moves
-    /// its place in the chronology and is not an edit of its words: a
-    /// request that says nothing of it leaves it. `edited_at` is stamped when the words change and only then:
-    /// a colour, or the same text saved again, leaves it.
+    /// its place in the chronology and is not an edit of its words; a
+    /// request that says nothing of it leaves it. `edited_at` is stamped
+    /// when the words change and only then: a colour, a date, or the same
+    /// text saved again, leaves it.
     async fn update(
         &self,
         note_id: NoteId,

@@ -59,7 +59,7 @@ test.afterEach(async ({ request, otherRequest }) => {
   await wipe(request);
 });
 
-test('a note is "edited" when its words change, and its date never moves', async ({ request }) => {
+test('a note is "edited" when its words change, and an edit never moves it', async ({ request }) => {
   const node = await createNode(request, `${PREFIX}marks ${Date.now()}`);
   const note = await addNote(request, node.id, 'first words');
   expect(note.edited_at).toBeNull();
