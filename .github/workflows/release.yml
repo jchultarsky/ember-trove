@@ -17,10 +17,34 @@ env:
   UI_IMAGE:  ghcr.io/${{ github.repository_owner }}/ember-trove-ui
 
 jobs:
+  # ── 0. Wait for CI on the tagged commit ────────────────────────────────────
+  # Every other job hangs on this one, so nothing is announced, published or
+  # deployed for a commit whose tests have not passed (2026-12-22, owner
+  # decision: a reliable release over a fast one). The tag and main are
+  # pushed together, so CI on that commit starts when this does; before,
+  # production was updated about ten minutes ahead of its result.
+  # If CI fails: fix or re-run CI, then re-run this workflow's failed jobs.
+  ci:
+    name: Wait for CI on this commit
+    runs-on: ubuntu-latest
+    # The script gives up after 90 minutes on its own; CI's slowest job has
+    # a 45-minute limit.
+    timeout-minutes: 100
+    permissions:
+      contents: read   # check out the script
+      actions: read    # read the CI run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Wait for CI to pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/wait-for-ci.sh "${{ github.repository }}" "${{ github.sha }}"
+
   # ── 1. Create the GitHub Release ───────────────────────────────────────────
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
+    needs: ci
     permissions:
       contents: write   # create the release
 
