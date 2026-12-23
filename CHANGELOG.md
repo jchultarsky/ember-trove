@@ -6,6 +6,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-23
+
+A page to restore your deleted notes from, and a line in History when a
+note is deleted or brought back. No migration.
+
 ### Added
 
 - **Deleted notes** (owner decision, 2026-12-23). A page, reached from the
