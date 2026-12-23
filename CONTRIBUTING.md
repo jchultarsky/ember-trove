@@ -136,7 +136,13 @@ git branch -d release/1.1.0
 git push origin main develop --tags
 ```
 
-Pushing the tag runs `release.yml`. Besides the GitHub Release and the
+Pushing the tag runs `release.yml`. Its first job waits for CI on the
+tagged commit (`scripts/wait-for-ci.sh`), and every other job hangs on it:
+no GitHub Release, image or deploy for a commit whose tests have not
+passed. So a release takes about as long as CI plus the build. If CI
+fails, fix or re-run it, then re-run the Release run's failed jobs.
+
+Besides the GitHub Release and the
 images, it closes the issues the release ships
 (`scripts/close-shipped-issues.sh`): each issue a merged PR names with
 `Fixes #n`, `Closes #n` or `Resolves #n` gets a "Shipped in vX.Y.Z."

@@ -533,11 +533,15 @@ Alternatively, users can be managed from within the app's **Admin** panel (admin
 
 Once the repository secrets `LIGHTSAIL_HOST` and `LIGHTSAIL_SSH_KEY` are set and the repository variable `DEPLOY_ENABLED=true` is configured, every push of a `v*.*.*` tag triggers the `release.yml` GitHub Actions workflow automatically:
 
-1. Creates a GitHub Release for the tag
-2. SSH-connects to the Lightsail instance
-3. Runs `docker compose build` (Rust + WASM compilation on the server)
-4. Force-recreates the `api` and `ui` containers
-5. Health-checks `GET /api/health` with retries (up to 60 s)
+1. Waits for the CI workflow to pass on the tagged commit; nothing below runs if it fails
+2. Creates a GitHub Release for the tag
+3. Builds the `api` and `ui` images and pushes them to GHCR
+4. SSH-connects to the Lightsail instance and pulls those images
+5. Force-recreates the `api`, `ui` and `proxy` containers
+6. Health-checks `GET /api/health` with retries (up to 60 s)
+
+The tag must be on a commit that was pushed to `main`: that push is what
+starts CI. A tag on a commit CI never ran on fails at step 1 after ten minutes.
 
 To trigger a deploy, simply tag and push:
 

@@ -15,6 +15,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   mistake in `release.yml` or `app-backup.sh` showed only when the release
   or the backup failed. The existing files passed as they were. Run it
   locally with Docker: `./scripts/lint-scripts.sh`.
+- **A release waits for CI** (owner decision, 2026-12-22: a reliable
+  release over a fast one). The Release workflow's first job waits for the
+  CI run on the tagged commit and passes only if it passed
+  (`scripts/wait-for-ci.sh`); the GitHub Release, the "Shipped in" comments,
+  the images and the deploy all hang on it. Before, a tag push started both
+  workflows at once and production was updated about ten minutes ahead of
+  the tests' result. A release now takes about as long as CI plus the
+  build. It fails closed: no CI run for the commit, a failed one, or one
+  that does not finish in 90 minutes stops the release.
 
 ## [4.5.0] - 2026-12-22
 
