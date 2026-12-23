@@ -2,10 +2,16 @@ use async_trait::async_trait;
 use common::when::Timestamp;
 use common::{
     EmberTroveError,
+    activity::ActivityAction,
     id::{NodeId, NoteId},
-    note::{CreateNoteRequest, FeedNote, Note, NoteSort, ReaderNote, UpdateNoteRequest, ViaToken},
+    note::{
+        CreateNoteRequest, FeedNote, Note, NoteSort, NoteTrash, ReaderNote, TRASH_SHOWN,
+        TrashedNote, UpdateNoteRequest, ViaToken,
+    },
 };
 use sqlx::{AssertSqlSafe, PgPool};
+
+use super::activity::{ActivityActor, record_in};
 use uuid::Uuid;
 
 /// Parsed filter for the notes feed (route maps `NoteFeedParams` → this).
@@ -183,7 +189,17 @@ pub trait NoteRepo: Send + Sync {
 
     /// Soft-delete a note (tombstone; restorable): its author while they
     /// can still write on its node, or an owner of the node.
-    async fn delete(&self, note_id: NoteId, actor: NoteActor<'_>) -> Result<(), EmberTroveError>;
+    ///
+    /// The node's History says so, by `log`: when, who, and the note's
+    /// date, never its words (owner decision, 2026-12-23). The line is
+    /// written in the delete's own transaction: a delete that can't write
+    /// it is not made.
+    async fn delete(
+        &self,
+        note_id: NoteId,
+        actor: NoteActor<'_>,
+        log: &ActivityActor,
+    ) -> Result<(), EmberTroveError>;
 
     /// [`NoteRepo::delete`], by the same rule, at the version `expected`
     /// (the `updated_at` that was read): a token's delete (`notes:delete`).
@@ -196,11 +212,21 @@ pub trait NoteRepo: Send + Sync {
         note_id: NoteId,
         actor: NoteActor<'_>,
         expected: Timestamp,
+        log: &ActivityActor,
     ) -> Result<(), EmberTroveError>;
 
-    /// Un-delete a tombstoned note. The same rule as [`NoteRepo::delete`].
-    async fn restore(&self, note_id: NoteId, actor: NoteActor<'_>)
-    -> Result<Note, EmberTroveError>;
+    /// Un-delete a tombstoned note. The same rule as [`NoteRepo::delete`],
+    /// and the same line in History.
+    async fn restore(
+        &self,
+        note_id: NoteId,
+        actor: NoteActor<'_>,
+        log: &ActivityActor,
+    ) -> Result<Note, EmberTroveError>;
+
+    /// The notes `reader` wrote that are in the trash and that they could
+    /// restore, the last deleted first.
+    async fn trash(&self, reader: NoteActor<'_>) -> Result<NoteTrash, EmberTroveError>;
 
     /// Hard-delete tombstones older than `cutoff`. Returns rows purged.
     async fn purge_deleted_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError>;
@@ -250,22 +276,78 @@ impl PgNoteRepo {
         note_id: NoteId,
         actor: NoteActor<'_>,
         expected: Option<Timestamp>,
+        log: &ActivityActor,
     ) -> Result<bool, EmberTroveError> {
-        let result = sqlx::query(AssertSqlSafe(format!(
+        let db_err = |e: sqlx::Error| EmberTroveError::Internal(format!("delete note failed: {e}"));
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        hold_node_of(&mut tx, note_id, actor)
+            .await
+            .map_err(db_err)?;
+        let row = sqlx::query_as::<_, NoteRow>(AssertSqlSafe(format!(
             "UPDATE node_notes SET deleted_at = now()
              WHERE id = $1 AND deleted_at IS NULL AND {may}
-               AND ($4::timestamptz IS NULL OR updated_at = $4)",
+               AND ($4::timestamptz IS NULL OR updated_at = $4)
+             RETURNING {cols}",
             may = may_remove("node_notes", 2, 3),
+            cols = note_cols(""),
         )))
         .bind(note_id.0)
         .bind(actor.subject)
         .bind(actor.admin)
         .bind(expected)
-        .execute(&self.pool)
+        .fetch_optional(&mut *tx)
         .await
-        .map_err(|e| EmberTroveError::Internal(format!("delete note failed: {e}")))?;
-        Ok(result.rows_affected() > 0)
+        .map_err(db_err)?;
+        let Some(row) = row else {
+            return Ok(false);
+        };
+        record_trash(&mut tx, &row.into_note(), ActivityAction::NoteDeleted, log).await?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(true)
     }
+}
+
+/// Hold the note's node before the note itself. The History line's foreign
+/// key takes this lock anyway, but after the note's row; deleting the node
+/// takes the node and then its notes, and the two would meet head on.
+/// Only for a note the actor may remove: nobody else's is waited on.
+async fn hold_node_of(
+    conn: &mut sqlx::PgConnection,
+    note_id: NoteId,
+    actor: NoteActor<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(AssertSqlSafe(format!(
+        "SELECT 1 FROM nodes nd JOIN node_notes n ON n.node_id = nd.id
+         WHERE n.id = $1 AND {may} FOR KEY SHARE OF nd",
+        may = may_remove("n", 2, 3),
+    )))
+    .bind(note_id.0)
+    .bind(actor.subject)
+    .bind(actor.admin)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The History line of a note's trip into the trash or out of it. It names
+/// the note by its id and its date; its text stays in `node_notes`.
+async fn record_trash(
+    conn: &mut sqlx::PgConnection,
+    note: &Note,
+    action: ActivityAction,
+    log: &ActivityActor,
+) -> Result<(), EmberTroveError> {
+    record_in(
+        conn,
+        note.node_id,
+        &log.subject_id,
+        action,
+        log.metadata_with(serde_json::json!({
+            "note_id": note.id,
+            "note_at": note.at().rfc3339(),
+        })),
+    )
+    .await
 }
 
 #[derive(sqlx::FromRow)]
@@ -320,6 +402,15 @@ impl ReaderRow {
             mentions: Vec::new(),
         }
     }
+}
+
+/// A note in the trash, with its node's title.
+#[derive(sqlx::FromRow)]
+struct TrashRow {
+    #[sqlx(flatten)]
+    note: NoteRow,
+    node_title: String,
+    deleted_at: Timestamp,
 }
 
 /// Feed row = a reader's note plus its parent node's title.
@@ -550,8 +641,13 @@ impl NoteRepo for PgNoteRepo {
         Ok(note)
     }
 
-    async fn delete(&self, note_id: NoteId, actor: NoteActor<'_>) -> Result<(), EmberTroveError> {
-        if self.tombstone(note_id, actor, None).await? {
+    async fn delete(
+        &self,
+        note_id: NoteId,
+        actor: NoteActor<'_>,
+        log: &ActivityActor,
+    ) -> Result<(), EmberTroveError> {
+        if self.tombstone(note_id, actor, None, log).await? {
             Ok(())
         } else {
             Err(EmberTroveError::NotFound("note not found".to_string()))
@@ -563,8 +659,9 @@ impl NoteRepo for PgNoteRepo {
         note_id: NoteId,
         actor: NoteActor<'_>,
         expected: Timestamp,
+        log: &ActivityActor,
     ) -> Result<(), EmberTroveError> {
-        if self.tombstone(note_id, actor, Some(expected)).await? {
+        if self.tombstone(note_id, actor, Some(expected), log).await? {
             return Ok(());
         }
         // Told apart only for a note this actor could have deleted.
@@ -590,8 +687,15 @@ impl NoteRepo for PgNoteRepo {
         &self,
         note_id: NoteId,
         actor: NoteActor<'_>,
+        log: &ActivityActor,
     ) -> Result<Note, EmberTroveError> {
-        let row = sqlx::query_as::<_, NoteRow>(AssertSqlSafe(format!(
+        let db_err =
+            |e: sqlx::Error| EmberTroveError::Internal(format!("restore note failed: {e}"));
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        hold_node_of(&mut tx, note_id, actor)
+            .await
+            .map_err(db_err)?;
+        let note = sqlx::query_as::<_, NoteRow>(AssertSqlSafe(format!(
             r#"
             UPDATE node_notes SET deleted_at = NULL
             WHERE id = $1 AND deleted_at IS NOT NULL AND {may}
@@ -603,12 +707,52 @@ impl NoteRepo for PgNoteRepo {
         .bind(note_id.0)
         .bind(actor.subject)
         .bind(actor.admin)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await
-        .map_err(|e| EmberTroveError::Internal(format!("restore note failed: {e}")))?
-        .ok_or_else(|| EmberTroveError::NotFound("deleted note not found".to_string()))?;
+        .map_err(db_err)?
+        .ok_or_else(|| EmberTroveError::NotFound("deleted note not found".to_string()))?
+        .into_note();
+        record_trash(&mut tx, &note, ActivityAction::NoteRestored, log).await?;
+        tx.commit().await.map_err(db_err)?;
+        Ok(note)
+    }
 
-        Ok(row.into_note())
+    async fn trash(&self, reader: NoteActor<'_>) -> Result<NoteTrash, EmberTroveError> {
+        // SECURITY: the reader's own notes, an admin's included, and only
+        // those a restore would bring back: `author_may_write` is the
+        // author's half of `may_remove`, so a note on a node whose share
+        // ended is not read here either.
+        let mut rows = sqlx::query_as::<_, TrashRow>(AssertSqlSafe(format!(
+            r#"
+            SELECT {cols}, nd.title AS node_title, n.deleted_at
+            FROM node_notes n
+            JOIN nodes nd ON nd.id = n.node_id
+            WHERE n.deleted_at IS NOT NULL AND {may}
+            ORDER BY n.deleted_at DESC, n.id DESC
+            LIMIT $3
+            "#,
+            cols = note_cols("n"),
+            may = author_may_write("n", 1, 2),
+        )))
+        .bind(reader.subject)
+        .bind(reader.admin)
+        .bind(i64::try_from(TRASH_SHOWN + 1).unwrap_or(i64::MAX))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| EmberTroveError::Internal(format!("list the note trash failed: {e}")))?;
+        let more = rows.len() > TRASH_SHOWN;
+        rows.truncate(TRASH_SHOWN);
+        Ok(NoteTrash {
+            notes: rows
+                .into_iter()
+                .map(|r| TrashedNote {
+                    note: r.note.into_note(),
+                    node_title: r.node_title,
+                    deleted_at: r.deleted_at,
+                })
+                .collect(),
+            more,
+        })
     }
 
     async fn purge_deleted_before(&self, cutoff: Timestamp) -> Result<u64, EmberTroveError> {

@@ -221,7 +221,7 @@ pub const FEATURES: &[Feature] = &[
     Feature {
         name: "Notes",
         purpose: Purpose::Journal,
-        pages: &[Page::Notes],
+        pages: &[Page::Notes, Page::NoteTrash],
         actions: &[Action::NoteAdded],
     },
     Feature {

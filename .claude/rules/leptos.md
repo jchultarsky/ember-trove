@@ -24,7 +24,7 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   <Route path=path!("/tasks/captures") view=|| view!{ <TasksView active=TasksTab::Captures/> } />
   ```
 - **URL map:** `/tasks/my-day` · `/tasks/captures` · `/tasks/calendar` · `/dashboard` ·
-  `/graph` · `/search` · `/notes` · `/people` · `/people/:id` · `/companies` · `/companies/:id` · `/events` · `/review` · `/nodes` · `/nodes/new` · `/nodes/:id` ·
+  `/graph` · `/search` · `/notes` · `/notes/trash` · `/people` · `/people/:id` · `/companies` · `/companies/:id` · `/events` · `/review` · `/nodes` · `/nodes/new` · `/nodes/:id` ·
   `/nodes/:id/edit` · `/tags` · `/templates` · `/data-health` · `/webhooks` · `/admin/users` · `/admin/permissions` ·
   `/admin/backup` · `/admin/performance`. Legacy `/my-day`, `/inbox`, `/calendar` redirect to `/tasks/...`
   (bookmarks/PWA shortcuts predating v2.3.0). The Inbox became Captures (S4c,
@@ -234,6 +234,12 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
     (`state_settled`), the status chip (`on_saved`), the Brief
     (`on_changed`). A new control that changes a node's status, state or
     Brief does the same.
+  - **Deleting a note, and its Undo, write History too**: both reads
+    follow `NoteCtx`'s `trashed` signal, so the line shows at once.
+  - **Deleted notes** (`note_trash.rs`, `/notes/trash`, 2026-12-23) shows
+    the server's list as it comes; the page works out no rights. It is
+    reached from the Notes page's header, not from the sidebar. Notes
+    there name nobody (`render_note(body, &[])`).
   - **A note's buttons come from its flags** (`ReaderNote.may_edit`,
     `may_remove`), never from who owns the node.
     The add-note box follows `ViewedNode::may_edit` (2026-12-05): an

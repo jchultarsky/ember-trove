@@ -1,8 +1,8 @@
 use common::{
     id::{NodeId, NoteId},
     note::{
-        CreateFeedNoteRequest, CreateNoteRequest, FeedNote, Note, NoteSort, ReaderNote, SavedNote,
-        UpdateNoteRequest,
+        CreateFeedNoteRequest, CreateNoteRequest, FeedNote, Note, NoteSort, NoteTrash, ReaderNote,
+        SavedNote, UpdateNoteRequest,
     },
 };
 
@@ -42,7 +42,13 @@ pub async fn delete_note(note_id: NoteId) -> Result<(), UiError> {
     delete_empty(&format!("/notes/{note_id}")).await
 }
 
-/// `POST /api/notes/:id/restore` — un-delete a soft-deleted note (undo toast).
+/// The reader's own deleted notes that they could restore.
+pub async fn fetch_note_trash() -> Result<NoteTrash, UiError> {
+    get_json("/notes/trash").await
+}
+
+/// `POST /api/notes/:id/restore` — un-delete a soft-deleted note (the undo
+/// toast and the trash page).
 pub async fn restore_note(note_id: NoteId) -> Result<Note, UiError> {
     post_json(&format!("/notes/{note_id}/restore"), &serde_json::json!({})).await
 }

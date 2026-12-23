@@ -320,7 +320,18 @@ pub fn NotesView() -> impl IntoView {
 
     view! {
         <div class="flex flex-col h-full">
-            <PageHeader icon="sticky_note_2" title="Notes" />
+            <PageHeader icon="sticky_note_2" title="Notes">
+                <a
+                    href="/notes/trash"
+                    class=crate::components::icon_button::icon_button_class(IconButtonVariant::Neutral)
+                    title="Deleted notes"
+                    aria-label="Deleted notes"
+                >
+                    <span class="material-symbols-outlined" aria-hidden="true">
+                        {crate::components::note_trash::NOTE_TRASH_ICON}
+                    </span>
+                </a>
+            </PageHeader>
 
             // ── Compose box ──────────────────────────────────────────────
             <div class="px-6 py-4 border-b border-stone-200 dark:border-stone-800 space-y-2">

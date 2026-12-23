@@ -729,6 +729,10 @@ developments — meeting notes, a microblog-like log entry.
   through the trash and back, is not an edit. Only a note's author edits
   it, while they may still edit its node; they, the node's owner or an
   admin may remove it (§14).
+- **Deleting a note, or bringing it back, is in the History** (2026-12-23):
+  a line says who did it, when, and the date the note stood at, never what
+  the note said. A deleted note stays in its author's trash for 30 days.
+  Writing and editing a note add no line: the note is their record.
 - When a Project note gets promoted to something bigger is a matter of
   the owner's judgment, **by design**: the ontology defines no promotion
   trigger.
@@ -834,7 +838,8 @@ and saved text versions are **Versions**.
 
 History is also distinct from the node's *audit trail* (who created,
 edited, tagged, shared or exported it), which the app shows apart, as
-Activity. What is in History: notes; a change of the status label; a
+Activity. What is in History: notes; a note deleted or brought back
+(§9.2); a change of the status label; a
 change of the declared state; a cascade's record; a replaced Brief; and,
 on every kind, a move between draft, published and archived.
 
@@ -1167,3 +1172,4 @@ model's semantics never widen what anyone can see or change.
 | 2026-11-18 | How S8b is built. In the browser, as an ordinary edit of the existing Person: no new route, and the database's rule still decides on Save. The merge is made when their editor opens, against the Person as just read (or an unsaved edit of them the device had kept, which the review then says), never at the click. A typed name, company or position that differs is said and not used. Over a limit the entry is added and the save is refused in words until something is removed. A phone is the same number by its digits; notes are compared by whole lines and theirs stay to the letter; an address that belongs to a third Person is left out and said. Nothing is carried over that the device cannot keep, so backing out always has the typed input to go back to. **For S8c:** a Person save should carry the version it was based on, as a node save does | Developer, building S8b; in the plan the owner approved |
 | 2026-11-16 | An Area is never a `derived_from` origin (§6.5): new such links are refused, and Data health lists the old ones. Their fixes: the Area becomes the node's home where the kinds allow and it has none; a Reference, never contained, is linked as a source of the Area (the link converted and turned round); otherwise the link is removed. "Active", in the delete and archive warning of §6.3, means not archived and not a complete or cancelled Project. The delete warning is a count of links from such nodes that the reader can see, apart from what the delete destroys. A node's links are shown in named groups, and a remove control only where the remove would pass | Developer, building S7a (#342); in the plan the owner approved |
 | 2026-12-23 | **A note's author may date it** (§9.2), so that something remembered late stands where it took place. It reverses the ruling that a note's timestamp is not editable (§13). Decided by the developer: when the note was written is kept and shown beside a given date ("added"), to every reader; a date is never in the future, which is an Event's; giving one is not an edit of the words; the author alone sets it, under the rule for the words | Owner; details by the developer |
+| 2026-12-23 | **Deleting a note and restoring it are recorded in History** (§9.2, §10), and a person has a page of their deleted notes with a way back. It reverses the line of 2026-11-14 for these two only: once a note can be deleted, by a token too, the note is no longer the record of its own end. Decided by the developer: the line names the date the note stood at and never its words, which leave with it; it is written with the delete or not at all; an Undo leaves both lines, because both occurred; the page lists the reader's own notes that they could restore, so a note deleted by the node's owner is in its author's trash | Owner; details by the developer |

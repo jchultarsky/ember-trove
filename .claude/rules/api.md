@@ -1487,7 +1487,8 @@ cargo check && cargo clippy -- -D warnings
 
 - **History is notes plus the log's `is_history` actions**
   (`ActivityAction::is_history`: status label, state, cascade, replaced
-  Brief, lifecycle). Everything else in `activity_log` is the audit
+  Brief, lifecycle, a note deleted or restored). Everything else in
+  `activity_log` is the audit
   trail. The match is exhaustive: a new action does not compile until it
   is put on one side. `ActivityScope` is the two sides; its `db_strs()`
   is the SQL filter.
@@ -1553,9 +1554,29 @@ cargo check && cargo clippy -- -D warnings
   archive from before format 11. `BackupNote.edited_at` is a double
   option: absent (older archive, the rule decides), null (never edited),
   or the date. Read it through `restored_edited_at()`.
-- Writing, editing or deleting a note is not logged in `activity_log`
-  and fires no webhook: the note is the record, and its text stays in
-  one table.
+- Writing or editing a note is not logged in `activity_log`: the note is
+  the record, and its text stays in one table. No note write fires a
+  webhook.
+- **Deleting and restoring a note are logged** (owner decision,
+  2026-12-23): `note_deleted` / `note_restored`, both History, by
+  `record_trash` in the transaction that writes the note, so neither
+  happens without its line
+  (`a_notes_delete_and_restore_are_in_history_or_not_made`). Never move
+  them to `log_activity`, which runs after the commit and drops its error.
+  - **SECURITY: the metadata never holds the note's words**: `note_id`,
+    `note_at` (`Note::at()`), who did it, and `via_token: true` for a
+    token (never its name). Every viewer of the node reads it.
+  - **Lock order: the node, then the note.** The log line's foreign key
+    needs the node, and a node's delete takes the node and then its notes.
+    `hold_node_of` takes `FOR KEY SHARE` on the node first, and only for a
+    note the actor may remove
+    (`a_notes_delete_gives_way_to_its_nodes` fails without it).
+- **`GET /notes/trash`** (`NoteRepo::trash`): the caller's **own** notes in
+  the trash, only those they could restore (`author_may_write`), last
+  deleted first, at most `common::note::TRASH_SHOWN`. `&claims.sub`, no
+  admin bypass, no token. It names nobody a note mentions. A note its
+  node's owner deleted is in its author's trash.
+  `TRASH_KEPT_DAYS` is the one number for the daily purge and the page.
 
 ## Recent (#422; owner decision of 2026-12-06)
 
@@ -2457,8 +2478,9 @@ cargo check && cargo clippy -- -D warnings
     token has no role, so the admin's branch never applies to it. The 412
     is told only to someone who may delete the note.
   - The delete is the ordinary tombstone (30 days). Restore stays closed to
-    every token: it could bring back a note a person deleted. Nothing is
-    logged, as for a session's delete.
+    every token: it could bring back a note a person deleted. So does
+    the trash's list. History says a note was deleted, with
+    `via_token: true`, as for a session's delete.
   `a_notes_delete_token_deletes_a_note_at_its_version_and_nothing_more`,
   `a_token_deletes_the_notes_its_owner_may_at_the_version_it_read`.
 - **`nodes:write` (stage 3, migration 070) saves a body or a Brief,
