@@ -11,6 +11,7 @@ use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::{IconButton, IconButtonVariant};
 use crate::components::mention_picker::MentionPicker;
 use crate::components::node_picker::NodePicker;
+use crate::components::note_date::{NoteDateDraft, NoteDateInput, NoteDateLine};
 use crate::components::page_header::PageHeader;
 use crate::components::resizable_editor::ResizableEditor;
 use crate::components::toast::{ToastAction, ToastLevel, ToastState};
@@ -235,6 +236,7 @@ pub fn NotesView() -> impl IntoView {
         });
     };
 
+    let new_date = NoteDateDraft::for_new();
     let do_post = move || {
         let text = body.get_untracked().trim().to_string();
         if text.is_empty() || posting.get_untracked() {
@@ -249,11 +251,19 @@ pub fn NotesView() -> impl IntoView {
             ));
             return;
         };
+        let dated_at = match new_date.change() {
+            Ok(change) => change.flatten(),
+            Err(why) => {
+                error.set(Some(why));
+                return;
+            }
+        };
         posting.set(true);
         error.set(None);
         wasm_bindgen_futures::spawn_local(async move {
             let req = CreateFeedNoteRequest {
                 note: CreateNoteRequest {
+                    dated_at,
                     body: text,
                     color: "default".to_string(),
                 },
@@ -261,6 +271,7 @@ pub fn NotesView() -> impl IntoView {
             };
             match crate::api::create_note_global(&req).await {
                 Ok(_) => {
+                    new_date.close();
                     body.set(String::new());
                     selected_node.set(None);
                     reload.update(|n| *n += 1);
@@ -320,6 +331,7 @@ pub fn NotesView() -> impl IntoView {
                     placeholder="Write a note…  (Ctrl+Enter to post)"
                     on_submit=Callback::new(move |()| do_post())
                 />
+                <NoteDateInput draft=new_date />
                 <div class="flex items-center gap-2">
                     <div class="flex-1 min-w-0 max-w-[20rem]">
                         <NodePicker selected=selected_node placeholder="Note on a node\u{2026}" />
@@ -479,14 +491,7 @@ pub fn NotesView() -> impl IntoView {
                                     // Its mentions as this reader may know them (S9).
                                     let body_html = render_note(&feed_note.note.body, &feed_note.note.mentions);
                                     let card_class = palette_card_class(&feed_note.note.color).to_string();
-                                    // Local time, not the UTC value printed as-is. The
-                                    // date is when it was written; an edit adds a mark.
-                                    let ts = crate::components::format_helpers::format_timestamp(&feed_note.note.created_at);
-                                    let edited = feed_note.note.edited_at.map(|at| format!(
-                                        "Edited {}",
-                                        crate::components::format_helpers::format_timestamp(&at)
-                                    ));
-                                    let via = feed_note.note.note.via_words();
+                                    let dates = feed_note.note.clone();
                                     // Offered only where it works (S6d): the API
                                     // says whether this reader may remove it.
                                     let may_remove = feed_note.note.may_remove;
@@ -543,17 +548,7 @@ pub fn NotesView() -> impl IntoView {
                                                     prose-li:my-0 prose-headings:mt-1 prose-headings:mb-0.5"
                                                 inner_html=body_html
                                             />
-                                            <p class="text-xs text-stone-400 dark:text-stone-600 mt-2">
-                                                {ts}
-                                                {edited.map(|when| view! {
-                                                    " \u{b7} "
-                                                    <span title=when.clone() aria-label=when data-testid="note-edited">"edited"</span>
-                                                })}
-                                                {via.map(|words| view! {
-                                                    " \u{b7} "
-                                                    <span data-testid="note-via-token">{words}</span>
-                                                })}
-                                            </p>
+                                            <p class="mt-2"><NoteDateLine note=dates /></p>
                                         </div>
                                     }
                                 }).collect_view()}

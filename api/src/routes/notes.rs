@@ -69,6 +69,15 @@ async fn list_notes(
     Ok(Json(notes))
 }
 
+/// A note's date as sent, checked against the server's clock
+/// (`common::note::date_refusal`). From the request alone.
+fn check_date(dated_at: Option<Timestamp>) -> Result<(), ApiError> {
+    match dated_at.and_then(|at| common::note::date_refusal(at, Timestamp::now())) {
+        Some(why) => Err(ApiError::Validation(why.to_string())),
+        None => Ok(()),
+    }
+}
+
 /// Fill in the people each note mentions, as the caller may know them
 /// (S9). SECURITY: called after the route's own check that the caller
 /// may read these notes, and always for the caller in person.
@@ -124,6 +133,7 @@ async fn create_note(
     require_editor(state.permissions.as_ref(), &claims, NodeId(node_id)).await?;
     req.validate()
         .map_err(|e| ApiError::Validation(e.to_string()))?;
+    check_date(req.dated_at)?;
 
     let via = caller.map(|Extension(c)| c.via());
     let note = state
@@ -149,6 +159,7 @@ async fn create_note_on_node(
     require_editor(state.permissions.as_ref(), &claims, req.node_id).await?;
     req.validate()
         .map_err(|e| ApiError::Validation(e.to_string()))?;
+    check_date(req.note.dated_at)?;
     let via = caller.map(|Extension(c)| c.via());
     let note = state
         .notes
@@ -169,6 +180,10 @@ struct UpdateNoteBody {
     body: String,
     #[serde(default)]
     color: Option<String>,
+    /// Sent as null is not the same as not sent: null takes the note's
+    /// date back to when it was written.
+    #[serde(default, deserialize_with = "common::task::deser_double_opt")]
+    dated_at: Option<Option<Timestamp>>,
     #[serde(default)]
     expected_updated_at: Option<common::when::Timestamp>,
 }
@@ -176,7 +191,7 @@ struct UpdateNoteBody {
 /// PATCH /notes/:note_id — edit an existing note: its author only, while
 /// they can still write on its node.
 ///
-/// With a token (`notes:edit`, #520): the words only, of a note that was
+/// With a token (`notes:edit`, #520): the words and the date, of a note that was
 /// written with a token, at the version read. The mark becomes this
 /// token's. A session's edit is as it was, and reads no version.
 async fn update_note(
@@ -200,9 +215,11 @@ async fn update_note(
         color: sent
             .color
             .unwrap_or_else(|| common::note::DEFAULT_NOTE_COLOR.to_string()),
+        dated_at: sent.dated_at,
     };
     req.validate()
         .map_err(|e| ApiError::Validation(e.to_string()))?;
+    check_date(req.dated_at.flatten())?;
 
     let note = match (caller, sent.expected_updated_at) {
         (Some(Extension(token)), Some(expected)) => {
@@ -212,6 +229,7 @@ async fn update_note(
                     NoteId(note_id),
                     actor(&claims),
                     &req.body,
+                    req.dated_at,
                     expected,
                     &token.via(),
                 )

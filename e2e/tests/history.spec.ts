@@ -1,4 +1,4 @@
-import { test, expect, createNode, shareNode } from './fixtures';
+import { test, expect, createNode, localISO, shareNode } from './fixtures';
 import type { APIRequestContext, Page } from '@playwright/test';
 
 /**
@@ -18,6 +18,7 @@ type Note = {
   color: string;
   created_at: string;
   edited_at: string | null;
+  dated_at?: string;
   may_edit?: boolean;
   may_remove?: boolean;
 };
@@ -286,6 +287,76 @@ test('a note edited on the page says so and stays where it was written', async (
   const listed = (await notesOf(request, node.id)).find((n) => n.id === newer.id);
   expect(listed?.edited_at).toBeNull();
   expect(listed?.color).toBe('amber');
+});
+
+test('a note given an earlier date takes its place there, and says when it was added', async ({
+  page,
+  request,
+}) => {
+  const node = await createNode(request, `${PREFIX}dated ${Date.now()}`);
+  // Six notes of today, so an old one falls behind "Show more".
+  const notes: Note[] = [];
+  for (let n = 1; n <= 6; n++) notes.push(await addNote(request, node.id, `today ${n}`));
+  const ids = () =>
+    history(page)
+      .locator('[data-note-id]')
+      .evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.noteId));
+  await page.goto(`/nodes/${node.id}`);
+  await expect(card(page, notes[5].id)).toBeVisible();
+
+  // Written now, about ten days ago.
+  await page.locator('button[title="Add note"]').click();
+  await page.getByPlaceholder('Write a note… (Ctrl+Enter to save)').fill('remembered late');
+  await page.getByRole('button', { name: 'Set an earlier date' }).click();
+  const day = page.getByTestId('note-date-day');
+  await expect(day).toHaveValue(localISO(0));
+  // Without a day it is refused, and nothing typed is lost.
+  await day.fill('');
+  await page.locator('button[title="Save note"]').click();
+  await expect(history(page).getByRole('alert')).toContainText('Pick the note’s day');
+  // So is a day to come.
+  await day.fill(localISO(3));
+  await page.locator('button[title="Save note"]').click();
+  await expect(history(page).getByRole('alert')).toContainText('can\'t be in the future');
+  await day.fill(localISO(-10));
+  await page.getByTestId('note-date-time').fill('14:30');
+  await page.locator('button[title="Save note"]').click();
+
+  // The list opens to it: it is the last line, not the first.
+  const late = history(page).locator('[data-note-id]').filter({ hasText: 'remembered late' });
+  await expect(late).toBeInViewport();
+  const lateId = (await late.getAttribute('data-note-id')) as string;
+  const today = notes.map((n) => n.id).reverse();
+  await expect.poll(ids).toEqual([...today, lateId]);
+  await expect(late.getByTestId('note-added')).toHaveText(/^added /);
+  const saved = (await notesOf(request, node.id)).find((n) => n.id === lateId);
+  expect(saved?.dated_at).toBeTruthy();
+  expect(Date.parse(saved!.created_at)).toBeGreaterThan(Date.parse(notes[5].created_at));
+
+  // A note already there is moved further back from its editor. Its words
+  // did not change, so it is not "edited".
+  const moved = card(page, notes[2].id);
+  await moved.locator('button[title="Edit note"]').click();
+  await moved.getByTestId('note-date-day').fill(localISO(-20));
+  await moved.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(ids)
+    .toEqual([...today.filter((id) => id !== notes[2].id), lateId, notes[2].id]);
+  await expect(moved.getByTestId('note-added')).toBeVisible();
+  await expect(moved.getByTestId('note-edited')).toHaveCount(0);
+
+  // And back to where it was written.
+  await moved.locator('button[title="Edit note"]').click();
+  await moved.getByRole('button', { name: 'Use the date it was added' }).click();
+  await moved.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(ids).toEqual([...today, lateId]);
+  await expect(moved.getByTestId('note-added')).toHaveCount(0);
+
+  // The Notes page orders by the same date.
+  const feed: { id: string }[] = await (
+    await request.post('/api/notes/feed', { data: { node_id: node.id } })
+  ).json();
+  expect(feed.map((n) => n.id)).toEqual([...today, lateId]);
 });
 
 test('a note being edited is left alone when History reads again', async ({ page, request }) => {
@@ -612,5 +683,14 @@ test.describe('at phone width', () => {
       .first()
       .evaluate((el) => el.scrollWidth - el.clientWidth);
     expect(lineOver, 'a change line is cut or scrolls').toBeLessThanOrEqual(1);
+
+    // Nor does a note's editor with its date boxes.
+    await history(page).locator('button[title="Edit note"]').click();
+    const boxes = history(page).getByTestId('note-date');
+    await expect(boxes).toBeVisible();
+    const boxesOver = await boxes.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(boxesOver, 'the date boxes are cut').toBeLessThanOrEqual(1);
+    const editing = await main.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(editing, 'the page scrolls sideways while editing').toBeLessThanOrEqual(1);
   });
 });

@@ -1199,8 +1199,9 @@ pub(crate) async fn restore_into(
         sqlx::query(
             r#"
             INSERT INTO node_notes
-                (id, node_id, owner_id, body, color, created_at, updated_at, edited_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                (id, node_id, owner_id, body, color, created_at, updated_at, edited_at,
+                 dated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             ON CONFLICT (id) DO NOTHING
             "#,
         )
@@ -1216,6 +1217,8 @@ pub(crate) async fn restore_into(
         // Format 11 carries it. An older archive doesn't: the note counts
         // as edited by the rule migration 052 applied (S6d).
         .bind(note.restored_edited_at())
+        // Format 29. An older archive has none.
+        .bind(note.restorable_dated_at(Timestamp::now()))
         .execute(&mut *conn)
         .await
         .map_err(|e| ApiError::Internal(format!("insert note failed: {e}")))?;
@@ -2394,6 +2397,7 @@ mod tests {
             created_at: at,
             updated_at: at,
             edited_at: None,
+            dated_at: None,
         };
         let counts = EntityCounts {
             nodes: 1,
