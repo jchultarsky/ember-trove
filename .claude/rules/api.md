@@ -1227,7 +1227,7 @@ cargo check && cargo clippy -- -D warnings
   refresh → revoke + 401). Any new public route that mints a session must
   do the same.
 
-## What a backup holds (#281, format 5; Briefs made it 6, Focus 8, task states 9, project states 10, a note's edited date 11, no repeat rule 12, task dependencies 13, mentions 14, aliases of merged people 15, companies 16)
+## What a backup holds (#281, format 5; Briefs made it 6, Focus 8, task states 9, project states 10, a note's edited date 11, no repeat rule 12, task dependencies 13, mentions 14, aliases of merged people 15, companies 16; the later ones are described with their tables)
 
 - **One snapshot.** `create_backup` reads everything through
   `backup::read_snapshot` on `begin_snapshot`'s transaction
@@ -1507,10 +1507,27 @@ cargo check && cargo clippy -- -D warnings
   redaction stay in the one route that has them, and the notes still load
   when the changes don't. A server route that needs the merged list calls
   the same function.
-- **A note's `created_at` is never written after insert** (§9.2: its
-  place in the chronology). `edited_at` is stamped by `NoteRepo::update`
+- **A note's place is `Note::at()`**: `dated_at`, the date its author
+  gave it, else `created_at` (§9.2; owner decision, 2026-12-23; migration
+  083). In SQL it is `place(alias)` in repo/note.rs, which the index
+  `idx_node_notes_owner_place` is built on: a query that orders notes or
+  cuts them by date uses it, never `created_at`.
+  - **`created_at` is never written after insert.** A dated note shows it
+    ("added …") to every reader, so a line filed into the past of a shared
+    node is seen to be one. Don't drop it from an answer.
+  - `dated_at` is a double option on `PATCH` (`deser_double_opt`): absent
+    keeps it (an older tab), null clears it, a value sets it. On a create
+    it is plain. It is written by the statement that writes the words,
+    under `author_may_write`: no route of its own.
+  - The routes check `common::note::date_refusal` (`check_date`, 422):
+    not in the future (five minutes' slack for a browser's clock), not
+    before 1900. The message names the rule, never the date.
+  - **Backup format 29**: `BackupNote.dated_at`, restored through
+    `restorable_dated_at` (none where the API would refuse it). An older
+    archive's notes stand where they were written.
+- `edited_at` is stamped by `NoteRepo::update`
   when `body IS DISTINCT FROM` the new text, and by nothing else: not a
-  colour, not a delete or restore. Nothing a person reads may use a
+  colour, not a date, not a delete or restore. Nothing a person reads may use a
   note's `updated_at`, which every row write moves (the trigger). The
   feed's `sort=updated` orders by `COALESCE(edited_at, created_at)`.
 - **Notes read for a person are `ReaderNote`**: the note plus `may_edit`
@@ -2386,7 +2403,7 @@ cargo check && cargo clippy -- -D warnings
   Its routes are the two note creates; `nodes_read_only_reads_and_notes_write_only_adds_notes`
   holds the table to that, and the edit, delete and restore of a note
   stay closed to it (`a_notes_write_token_adds_notes_…`). The edit is
-  `notes:edit`'s (#520, below).
+  `notes:edit`'s (#520) and the delete `notes:delete`'s, both below.
   - The mark is `node_notes.via_token_id` / `via_token_name`, set by
     `NoteRepo::create_via` from `TokenCaller` (inserted by the token
     path, never read from the body: `a_note_typed_in_the_app_is_never_marked_…`).
@@ -2398,33 +2415,52 @@ cargo check && cargo clippy -- -D warnings
   - Not in a backup (`BackupNote::from` leaves it out): a restored note
     loses the mark. An edit in the app keeps it; a token's edit
     (`notes:edit`) moves it to that token.
-- **`notes:edit` corrects a token-written note** (#520, owner decision
-  2026-12-21; no migration): `PATCH /notes/{note_id}`, and nothing else.
+- **`notes:edit` corrects a note its owner wrote** (#520; typed notes too
+  since the owner decision of 2026-12-23; no migration): `PATCH /notes/{note_id}`, and nothing else.
   Implied by no scope and implying none.
   - **From the request alone** (`common::api_token::note_edit_refusal`,
     422 before any lookup): no `color` (refused, not dropped; the stored
-    colour stays) and `expected_updated_at` required. The route reads
+    colour stays) and `expected_updated_at` required. `dated_at` is
+    allowed, as in the app (2026-12-23). The route reads
     `UpdateNoteBody` to know what was sent. A session's edit is
     unchanged and reads no version.
   - **SECURITY: `NoteRepo::correct` holds every rule in the statement
     that writes**: `author_may_write` (the session's rule),
-    `via_token_id IS NOT NULL` (a note typed in the app is never changed
-    by a token), not in the trash, `updated_at = $expected`. No row is
+    not in the trash, `updated_at = $expected`. No row is
     `NotFound` in the same words for all of those, and
-    `PreconditionFailed` only when the same rights and "written with a
-    token" hold without the version: a 412 can't probe a note. Don't
+    `PreconditionFailed` only when the same rights hold without the version: a 412 can't probe a note. Don't
     move any of them to the route.
   - **No copy of the replaced words is kept** (owner decision): keeping
-    them would put a note's text in a second table. Widening the edit to
-    typed notes is a new decision, not a fix: "the words lost were a
-    script's" is what makes this acceptable.
+    them would put a note's text in a second table. The version is
+    what keeps a token off words it has not read.
+  - **No token rule asks how the content was written** (owner decision,
+    2026-12-23: the owner writes through an assistant, so a mark doesn't
+    say whose words they are). Limit a token by scope, rights and version,
+    never by `via_token_id`.
   - The mark (`via_token_id`, `via_token_name`) becomes the editing
     token's; `created_at` is untouched and `edited_at` stamped as for any
     edit. It is one of the statements that write a note's text, so it
     calls `sync_note_on` on its connection.
-  - Delete and restore stay closed to every token.
+  - Restore stays closed to every token; delete is `notes:delete`'s.
   `a_notes_edit_token_corrects_a_note_at_its_version_and_nothing_more`,
-  `a_token_corrects_only_a_token_written_note_at_the_version_it_read`.
+  `a_token_corrects_its_owners_notes_at_the_version_it_read`.
+- **`notes:delete` deletes any note its owner may delete** (owner
+  decision, 2026-12-23; no migration): `DELETE
+  /notes/{note_id}?expected_updated_at=`, and nothing else. Implied by no
+  scope and implying none. Typed notes too, as for `notes:edit`.
+  - The version is required (422 from the request alone,
+    `NOTE_DELETE_NEEDS_VERSION`): the note may have been edited since. It
+    is in the query: a DELETE's body is dropped by some clients, and an
+    instant is no typed text.
+  - **SECURITY: `NoteRepo::delete_at` has the session's rule**
+    (`may_remove`), through the one statement both use (`tombstone`). A
+    token has no role, so the admin's branch never applies to it. The 412
+    is told only to someone who may delete the note.
+  - The delete is the ordinary tombstone (30 days). Restore stays closed to
+    every token: it could bring back a note a person deleted. Nothing is
+    logged, as for a session's delete.
+  `a_notes_delete_token_deletes_a_note_at_its_version_and_nothing_more`,
+  `a_token_deletes_the_notes_its_owner_may_at_the_version_it_read`.
 - **`nodes:write` (stage 3, migration 070) saves a body or a Brief,
   nothing else.** Routes: `PUT /nodes/{id}` and `PUT
   /nodes/{node_id}/brief`, and since #465 `PUT /nodes/{id}/project-state`

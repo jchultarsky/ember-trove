@@ -11,8 +11,10 @@
 //!   `/activity?scope=history`) and put together by
 //!   `common::history::merge`. When the changes fail to load, the notes
 //!   still show, and a line says so.
-//! - A note sits where it was written. An edit never moves it; it gains
-//!   an "edited" mark, from `edited_at` (set only when its words change).
+//! - A note sits at its own date (`Note::at`): when it was written, or
+//!   the date its author gave it, and then it says when it was added
+//!   (`note_date.rs`). A change of its words never moves it; it gains an
+//!   "edited" mark, from `edited_at`.
 //! - Edit and Delete are offered per note from what the API says this
 //!   reader may do (`may_edit`, `may_remove`), not from who owns the node.
 //! - The list is keyed and its frame does not redraw when a read brings
@@ -38,6 +40,7 @@ use crate::components::format_helpers::format_timestamp;
 use crate::components::icon_button::{IconButton, IconButtonVariant};
 use crate::components::mention_picker::MentionPicker;
 use crate::components::node_section::{NodeSection, SectionShell};
+use crate::components::note_date::{NoteDateDraft, NoteDateInput, NoteDateLine};
 use crate::components::resizable_editor::ResizableEditor;
 use crate::components::toast::{ToastLevel, ToastState, push_toast, push_undo_toast};
 use crate::markdown::render_note;
@@ -173,6 +176,9 @@ struct NoteCtx {
     /// Saved editor heights, by note.
     heights: RwSignal<HashMap<Uuid, i32>>,
     deleting: RwSignal<bool>,
+    /// A note that was just given a date: it may have left the lines on
+    /// screen, so the list opens and scrolls to it.
+    reveal: RwSignal<Option<Uuid>>,
     toast: Option<ToastState>,
 }
 
@@ -232,35 +238,6 @@ impl NoteCtx {
     }
 }
 
-/// A note's date line: when it was written, and "edited" when its words
-/// were changed since (with when, on hover). The date never moves.
-fn note_dates(note: &ReaderNote) -> (String, Option<String>, Option<String>) {
-    (
-        format_timestamp(&note.created_at),
-        note.edited_at
-            .map(|at| format!("Edited {}", format_timestamp(&at))),
-        // #412 stage 2: added with an API token (text, never HTML).
-        note.via_words(),
-    )
-}
-
-#[component]
-fn NoteDate(written: String, edited: Option<String>, via: Option<String>) -> impl IntoView {
-    view! {
-        <span class="text-xs text-stone-400 dark:text-stone-500">
-            {written}
-            {edited.map(|when| view! {
-                " \u{b7} "
-                <span title=when.clone() aria-label=when data-testid="note-edited">"edited"</span>
-            })}
-            {via.map(|words| view! {
-                " \u{b7} "
-                <span data-testid="note-via-token">{words}</span>
-            })}
-        </span>
-    }
-}
-
 /// One note of a History: its card, and its editor while it is being
 /// edited. It lives as long as its key does, so a reload of the list
 /// around it leaves an edit in progress alone.
@@ -268,11 +245,15 @@ fn NoteDate(written: String, edited: Option<String>, via: Option<String>) -> imp
 fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
     let note_id = note.id;
     let (may_edit, may_remove) = (note.may_edit, note.may_remove);
-    let (written, edited, via) = note_dates(&note);
+    let dates = StoredValue::new(note.clone());
+    let date_line = move |compact: bool| {
+        view! { <NoteDateLine note=dates.get_value() compact=compact /> }
+    };
 
     let editing = RwSignal::new(false);
     let edit_body = RwSignal::new(note.body.clone());
     let edit_color = RwSignal::new(note.color.clone());
+    let edit_date = NoteDateDraft::for_note(&note);
     let orig_body = StoredValue::new(note.body.clone());
     let orig_color = StoredValue::new(note.color.clone());
     let save_error = RwSignal::new(Option::<String>::None);
@@ -290,10 +271,20 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
             return;
         }
         let new_color = edit_color.get_untracked();
+        let dated_at = match edit_date.change() {
+            Ok(change) => change,
+            Err(why) => {
+                save_error.set(Some(why));
+                return;
+            }
+        };
         // Nothing changed: nothing to send. (The text is trimmed before it
         // is sent, so a save of words that only differ by that would
         // otherwise count as an edit.)
-        if new_body == orig_body.get_value().trim() && new_color == orig_color.get_value() {
+        if new_body == orig_body.get_value().trim()
+            && new_color == orig_color.get_value()
+            && dated_at.is_none()
+        {
             editing.set(false);
             save_error.set(None);
             return;
@@ -301,6 +292,7 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
         let req = UpdateNoteRequest {
             body: new_body,
             color: new_color,
+            dated_at,
         };
         saving.set(true);
         wasm_bindgen_futures::spawn_local(async move {
@@ -313,6 +305,9 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
                     editing.try_set(false);
                     save_error.try_set(None);
                     ctx.saved(note);
+                    if dated_at.is_some() {
+                        ctx.reveal.try_set(Some(note_id.0));
+                    }
                 }
                 Err(e) => {
                     save_error.try_set(Some(format!("Couldn\u{2019}t save the note: {e}")));
@@ -324,12 +319,20 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
         editing.set(false);
         edit_body.set(orig_body.get_value());
         edit_color.set(orig_color.get_value());
+        edit_date.reset();
+        save_error.set(None);
     });
     // Escape: cancel, but offer Undo if anything was changed. A stray
     // Escape used to discard a note edit silently (#123).
     let do_escape = Callback::new(move |()| {
-        let typed = (edit_body.get_untracked(), edit_color.get_untracked());
-        let dirty = typed.0 != orig_body.get_value() || typed.1 != orig_color.get_value();
+        let typed = (
+            edit_body.get_untracked(),
+            edit_color.get_untracked(),
+            edit_date.typed(),
+        );
+        let dirty = typed.0 != orig_body.get_value()
+            || typed.1 != orig_color.get_value()
+            || edit_date.is_changed();
         do_cancel.run(());
         if dirty {
             push_undo_toast(
@@ -337,6 +340,7 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
                 std::sync::Arc::new(move || {
                     edit_body.try_set(typed.0.clone());
                     edit_color.try_set(typed.1.clone());
+                    edit_date.put(typed.2.clone());
                     editing.try_set(true);
                 }),
             );
@@ -362,7 +366,6 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
             {move || (!editing.get()).then({
                 let body_html = body_html.clone();
                 let title = title.clone();
-                let (written, edited, via) = (written.clone(), edited.clone(), via.clone());
                 move || {
                     let folded = ctx.is_collapsed(note_id.0);
                     let toggle_label = if folded { "Expand note" } else { "Collapse note" };
@@ -398,7 +401,7 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
                                                 {title.clone()}
                                             </span>
                                             <span class="shrink-0">
-                                                <NoteDate written=written.clone() edited=edited.clone() via=via.clone() />
+                                                {date_line(true)}
                                             </span>
                                         </button>
                                     }.into_any()
@@ -411,7 +414,7 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
                                             inner_html=body_html.clone()
                                         />
                                         <div class="flex items-center justify-between mt-1.5">
-                                            <p><NoteDate written=written.clone() edited=edited.clone() via=via.clone() /></p>
+                                            <p>{date_line(false)}</p>
                                             // Offered only where it works: the API says, per
                                             // note, what this reader may do.
                                             {(may_edit || may_remove).then(|| view! {
@@ -481,6 +484,7 @@ fn NoteCard(note: ReaderNote, ctx: NoteCtx) -> impl IntoView {
                 {move || save_error.get().map(|msg| view! {
                     <p role="alert" class="text-xs text-red-500 mt-1">{msg}</p>
                 })}
+                <div class="mt-2"><NoteDateInput draft=edit_date /></div>
                 <div class="flex items-center justify-between mt-2">
                     <ColorPicker selected=edit_color />
                     <div class="flex items-center gap-1">
@@ -609,6 +613,7 @@ pub fn HistoryPanel(
     let show_form = RwSignal::new(false);
     let body = RwSignal::new(String::new());
     let new_color = RwSignal::new("default".to_string());
+    let new_date = NoteDateDraft::for_new();
     let adding = RwSignal::new(false);
     let add_error = RwSignal::new(None::<String>);
     let show_all = RwSignal::new(false);
@@ -634,6 +639,7 @@ pub fn HistoryPanel(
         ),
         heights: RwSignal::new(HashMap::new()),
         deleting: RwSignal::new(false),
+        reveal: RwSignal::new(None),
         toast: use_context::<ToastState>(),
     };
 
@@ -711,6 +717,22 @@ pub fn HistoryPanel(
             merge_with_events(notes, entries, more, occurred)
         });
         chronology.set(merged);
+    });
+    // Once the list holds the note (a new one arrives with the next read).
+    Effect::new(move |_| {
+        let Some(id) = ctx.reveal.get() else { return };
+        let here = chronology.with(|c| {
+            c.as_ref().is_some_and(|c| {
+                c.items
+                    .iter()
+                    .any(|item| matches!(item, HistoryItem::Note(n) if n.id.0 == id))
+            })
+        });
+        if here {
+            ctx.reveal.set(None);
+            show_all.set(true);
+            crate::focus_note::reveal_note(id);
+        }
     });
     // What the section's frame depends on: whether the notes are loading,
     // failed, or here. Memoised, so a reload that brings notes again does
@@ -790,7 +812,15 @@ pub fn HistoryPanel(
         if trimmed.is_empty() || adding.get_untracked() {
             return;
         }
+        let dated_at = match new_date.change() {
+            Ok(change) => change.flatten(),
+            Err(why) => {
+                add_error.set(Some(why));
+                return;
+            }
+        };
         let req = CreateNoteRequest {
+            dated_at,
             body: trimmed,
             color: new_color.get_untracked(),
         };
@@ -800,7 +830,11 @@ pub fn HistoryPanel(
             let made = crate::api::create_note(node_id, &req).await;
             adding.try_set(false);
             match made {
-                Ok(_) => {
+                Ok(note) => {
+                    if dated_at.is_some() {
+                        ctx.reveal.try_set(Some(note.id.0));
+                    }
+                    new_date.close();
                     body.try_set(String::new());
                     new_color.try_set("default".to_string());
                     show_form.try_set(false);
@@ -908,6 +942,7 @@ pub fn HistoryPanel(
                             }
                         }).collect_view()}
                     </div>
+                    <div class="mb-2"><NoteDateInput draft=new_date /></div>
                     {move || add_error.get().map(|msg| view! {
                         <p role="alert" class="text-xs text-red-500 mb-2">{msg}</p>
                     })}

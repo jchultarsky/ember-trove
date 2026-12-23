@@ -6,6 +6,69 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-23
+
+A note can carry the date it is about, and an API token can delete a note
+and correct any note its owner wrote. One migration (083), which adds a
+column and changes no note.
+
+### Added
+
+- **API tokens can delete a note** (owner decision, 2026-12-23). A new
+  scope, `notes:delete`, opens `DELETE /api/notes/{id}` to a token for any
+  note its owner may delete in the app, typed there or written with a
+  token: the owner writes through an assistant, so who typed a note says
+  nothing about whose it is. The request carries the note's `updated_at`
+  as read, as `?expected_updated_at=` (422 without it, 412 when the note
+  changed since), so a token never deletes words it has not seen. The note
+  goes to the trash for 30 days, as a delete in the app does; no token can
+  restore it, and nothing in History says it was there. No other scope
+  implies this one and no existing token holds it: tick it on a new token
+  or at a renewal. A session's delete is unchanged. No migration.
+- **A note can carry a date of its own** (owner decision, 2026-12-23;
+  migration 083, backup format 29). Something remembered late is filed when
+  it took place: set the date when adding or editing a note in History, or
+  when adding one on the Notes page. The note takes its place there, in
+  History and in the Notes feed (its order and its date filter). When it
+  was written is kept, and a dated note says "added <day>" to every reader.
+  A date is never in the future (that is an event) nor before 1900, and
+  setting one is not an edit of the words: no "edited" mark. In the API it
+  is `dated_at` on `POST /api/notes`, `POST /api/nodes/{id}/notes` and
+  `PATCH /api/notes/{id}` (absent keeps it, null clears it), with a token
+  too (`notes:write` to add, `notes:edit` to correct). The migration
+  changes no note. An older release refuses a format 29 archive.
+
+### Changed
+
+- **`notes:edit` corrects any note its owner wrote** (owner decision,
+  2026-12-23), typed in the app or written with a token; until now only
+  the latter. The version stays required, the colour stays closed, and an
+  edited note names the token in its mark. **A token that already holds
+  `notes:edit` gains this** without a renewal. It was the only token rule
+  that asked how the content was written.
+
+### Fixed
+
+- The Notes page's From and To dates are the reader's own days. They were
+  read as UTC days, so a note written late in the evening was missing from
+  its own day. `POST /api/notes/feed` takes an instant (RFC 3339) in `from`
+  and `to` as well as a day; a plain day still means a UTC day.
+
+### Security
+
+- `notes:delete` is deny-by-default like every scope, and a token has no
+  role, so an admin's token deletes only as an ordinary account. The
+  rights check and the version are in the one statement that writes, the
+  same one a session's delete uses. **The tradeoff taken**: a leaked token
+  with this scope can delete hand-typed notes too, and once 30 days have
+  passed they are gone. With `notes:edit` it can overwrite them, and a
+  note has no versions: those words are gone at once.
+- Only a note's author, while they may still edit its node, sets its date:
+  it is written by the same statement, under the same check, as the words.
+  On a shared node the "added" day shows that a note was filed back, so
+  nobody slips a line into the past unseen. A restore leaves out a date the
+  API would refuse.
+
 ## [4.5.1] - 2026-12-22
 
 No change to the app. A release now waits for CI, the scripts and workflows

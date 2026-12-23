@@ -229,6 +229,13 @@ CI job is too slow a feedback loop for selector work.
   The "edited" mark is `note-edited`. Status, state, cascade and Brief
   lines are **not** in `node-activity` any more: that is the audit trail.
   Body versions are `node-versions`, titled "Versions".
+- **A note's date** (history.spec.ts): the boxes are `note-date`, holding
+  `note-date-day` and `note-date-time`; set them with `fill`
+  (`localISO(-n)`, `HH:MM`), never by typing. A new note's form shows them
+  after "Set an earlier date" ("Use now" takes them away); a note's editor
+  has them open, with "Use the date it was added" while they say another
+  moment. A dated note has `note-added`: absent otherwise
+  (`toHaveCount(0)`). Read the order from the ids under `expect.poll`.
 - **Links not shown** (#349, hidden_links.spec.ts): the header marker is
   `node-links-not-shown`, the line in Connections `links-not-shown`, its
   confirmation `getByRole('group', { name: 'Confirm remove' })`. To see
@@ -533,7 +540,8 @@ CI job is too slow a feedback loop for selector work.
   are `{ also: ['nodes:create', …] }` (anchored names).
   A `notes:edit` token is `{ also: ['notes:edit'] }`: its PATCH needs
   the note's `updated_at` from `GET /api/nodes/{id}/notes`, read with a
-  `nodes:read` token or the session (#520).
+  `nodes:read` token or the session (#520). A `notes:delete` token is
+  `{ also: ['notes:delete'] }`; its DELETE takes the version as `params`.
   A `people:read` token is `{ peopleRead: true }`; its people are named
   `e2e tok person …` and `wipePeople` removes them before and after.
 

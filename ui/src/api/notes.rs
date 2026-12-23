@@ -6,7 +6,10 @@ use common::{
     },
 };
 
+use common::when::{Date, parse_date};
+
 use super::{delete_empty, get_json, patch_json, post_json};
+use crate::components::format_helpers::place_in_time;
 use crate::error::UiError;
 
 /// A node's notes, newest first, each with what the reader may do to it
@@ -49,7 +52,15 @@ pub async fn restore_note(note_id: NoteId) -> Result<Note, UiError> {
 /// to decide whether to keep the "Load more" control visible.
 pub const FEED_PAGE_SIZE: u32 = 50;
 
+/// When `day` starts by the reader's clock, as the API reads an instant.
+fn start_of_local_day(day: Date) -> String {
+    place_in_time(day, None).rfc3339()
+}
+
 /// Fetch one page of the notes feed with optional filters + sort.
+/// `from` and `to` are the date boxes' days (`YYYY-MM-DD`), both included,
+/// in the reader's own time: they are sent as instants, because the server
+/// doesn't know the reader's time zone.
 /// `page` is 1-based; each page returns up to [`FEED_PAGE_SIZE`] rows.
 pub async fn fetch_notes_feed(
     node_id: Option<NodeId>,
@@ -68,8 +79,11 @@ pub async fn fetch_notes_feed(
     // reach the proxy's error log and the browser's history (2026-12-03).
     let body = serde_json::json!({
         "node_id": node_id.map(|n| n.0.to_string()),
-        "from": from.filter(|s| !s.is_empty()),
-        "to": to.filter(|s| !s.is_empty()),
+        "from": from.and_then(parse_date).map(start_of_local_day),
+        "to": to
+            .and_then(parse_date)
+            .and_then(|day| day.next_day())
+            .map(start_of_local_day),
         "q": q.filter(|s| !s.trim().is_empty()),
         "sort": sort_str,
         "per_page": FEED_PAGE_SIZE,

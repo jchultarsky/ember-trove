@@ -13,9 +13,9 @@ use uuid::Uuid;
 pub struct NoteFeedFilter {
     /// Only notes attached to this node.
     pub node_id: Option<NodeId>,
-    /// Inclusive lower bound on `created_at`.
+    /// Inclusive lower bound on the note's date (`Note::at`).
     pub from: Option<Timestamp>,
-    /// Exclusive upper bound on `created_at` (caller passes start-of-next-day).
+    /// Exclusive upper bound on the note's date (caller passes start-of-next-day).
     pub to: Option<Timestamp>,
     /// Case-insensitive substring filter on the body.
     pub q: Option<String>,
@@ -88,9 +88,22 @@ fn note_cols(alias: &str) -> String {
     };
     format!(
         "{a}id, {a}node_id, {a}owner_id, {a}body, {a}color, \
-         {a}created_at, {a}updated_at, {a}edited_at, \
+         {a}created_at, {a}updated_at, {a}edited_at, {a}dated_at, \
          {a}via_token_id IS NOT NULL AS via_token, {a}via_token_name"
     )
+}
+
+/// A note's place in the chronology in SQL: `common::note::Note::at`. A
+/// query that orders notes or cuts them by date uses it, never
+/// `created_at`. The index `idx_node_notes_owner_place` (migration 083) is
+/// on this expression, so its words must stay the same.
+fn place(alias: &str) -> String {
+    let a = if alias.is_empty() {
+        String::new()
+    } else {
+        format!("{alias}.")
+    };
+    format!("COALESCE({a}dated_at, {a}created_at)")
 }
 
 /// The two flags of a [`ReaderNote`], as SELECT columns: the write rules,
@@ -134,9 +147,12 @@ pub trait NoteRepo: Send + Sync {
     /// and only while they can still write on its node. Anyone else gets
     /// `NotFound`, the same as for a note that doesn't exist.
     ///
-    /// `created_at`, the note's place in the chronology, is never written
-    /// (§9.2). `edited_at` is stamped when the words change and only then:
-    /// a colour, or the same text saved again, leaves it.
+    /// `created_at`, when the note was written, is never written again
+    /// (§9.2). Its author may give it another date (`dated_at`), which moves
+    /// its place in the chronology and is not an edit of its words; a
+    /// request that says nothing of it leaves it. `edited_at` is stamped
+    /// when the words change and only then: a colour, a date, or the same
+    /// text saved again, leaves it.
     async fn update(
         &self,
         note_id: NoteId,
@@ -144,14 +160,15 @@ pub trait NoteRepo: Send + Sync {
         req: UpdateNoteRequest,
     ) -> Result<Note, EmberTroveError>;
 
-    /// A token's correction of a note (#520, `notes:edit`): the words
-    /// only, and only of a note that was written with a token, by its
+    /// A token's correction of a note (#520, `notes:edit`): its words and
+    /// its date, of a note typed in the app or not, by its
     /// author while they can still write on its node ([`NoteRepo::update`]'s
     /// rule), at the version `expected` (the `updated_at` that was read).
-    /// The colour stays; the mark becomes `via`.
+    /// The colour stays; the mark becomes `via`. Its date moves as in
+    /// [`NoteRepo::update`]: `None` leaves it, `Some(None)` clears it.
     ///
     /// A note the actor may not correct this way (hidden, not theirs,
-    /// typed in the app, in the trash, missing) is `NotFound`, in the same
+    /// in the trash, missing) is `NotFound`, in the same
     /// words. Only for one they may is a changed version told apart:
     /// `PreconditionFailed`.
     async fn correct(
@@ -159,6 +176,7 @@ pub trait NoteRepo: Send + Sync {
         note_id: NoteId,
         actor: NoteActor<'_>,
         body: &str,
+        dated_at: Option<Option<Timestamp>>,
         expected: Timestamp,
         via: &ViaToken,
     ) -> Result<Note, EmberTroveError>;
@@ -166,6 +184,19 @@ pub trait NoteRepo: Send + Sync {
     /// Soft-delete a note (tombstone; restorable): its author while they
     /// can still write on its node, or an owner of the node.
     async fn delete(&self, note_id: NoteId, actor: NoteActor<'_>) -> Result<(), EmberTroveError>;
+
+    /// [`NoteRepo::delete`], by the same rule, at the version `expected`
+    /// (the `updated_at` that was read): a token's delete (`notes:delete`).
+    ///
+    /// `PreconditionFailed` when the note changed since, told only to
+    /// someone who may delete it; for anyone else it is `NotFound`, in the
+    /// same words as a missing note.
+    async fn delete_at(
+        &self,
+        note_id: NoteId,
+        actor: NoteActor<'_>,
+        expected: Timestamp,
+    ) -> Result<(), EmberTroveError>;
 
     /// Un-delete a tombstoned note. The same rule as [`NoteRepo::delete`].
     async fn restore(&self, note_id: NoteId, actor: NoteActor<'_>)
@@ -209,6 +240,32 @@ impl PgNoteRepo {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    /// Soft delete: tombstone the row so it can be restored. The one
+    /// statement behind a session's delete (`expected` is `None`) and a
+    /// token's, so the two can't differ in whose notes they reach.
+    /// Whether a row was written.
+    async fn tombstone(
+        &self,
+        note_id: NoteId,
+        actor: NoteActor<'_>,
+        expected: Option<Timestamp>,
+    ) -> Result<bool, EmberTroveError> {
+        let result = sqlx::query(AssertSqlSafe(format!(
+            "UPDATE node_notes SET deleted_at = now()
+             WHERE id = $1 AND deleted_at IS NULL AND {may}
+               AND ($4::timestamptz IS NULL OR updated_at = $4)",
+            may = may_remove("node_notes", 2, 3),
+        )))
+        .bind(note_id.0)
+        .bind(actor.subject)
+        .bind(actor.admin)
+        .bind(expected)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| EmberTroveError::Internal(format!("delete note failed: {e}")))?;
+        Ok(result.rows_affected() > 0)
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -221,6 +278,7 @@ struct NoteRow {
     created_at: Timestamp,
     updated_at: Timestamp,
     edited_at: Option<Timestamp>,
+    dated_at: Option<Timestamp>,
     via_token: bool,
     via_token_name: Option<String>,
 }
@@ -236,6 +294,7 @@ impl NoteRow {
             created_at: self.created_at,
             updated_at: self.updated_at,
             edited_at: self.edited_at,
+            dated_at: self.dated_at,
             via_token: self.via_token,
             via_token_name: self.via_token_name,
         }
@@ -297,8 +356,8 @@ pub(crate) async fn insert_note(
     let mentioned = common::mention::mentioned_ids(&req.body);
     let row = sqlx::query_as::<_, NoteRow>(AssertSqlSafe(format!(
         r#"
-        INSERT INTO node_notes (node_id, owner_id, body, color, via_token_id, via_token_name)
-        VALUES ($1, $2, $3, $4, $5, $6)
+        INSERT INTO node_notes (node_id, owner_id, body, color, via_token_id, via_token_name, dated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         RETURNING {cols}
         "#,
         cols = note_cols(""),
@@ -309,6 +368,7 @@ pub(crate) async fn insert_note(
     .bind(&req.color)
     .bind(via.map(|v| v.id))
     .bind(via.map(|v| v.name.as_str()))
+    .bind(req.dated_at)
     .fetch_one(&mut *conn)
     .await
     .map_err(|e| EmberTroveError::Internal(format!("create note failed: {e}")))?;
@@ -383,7 +443,10 @@ impl NoteRepo for PgNoteRepo {
                 -- right is the row as it was. `clock_timestamp()`, not
                 -- `now()`: the moment of this write, as History's is.
                 edited_at = CASE WHEN body IS DISTINCT FROM $1
-                                 THEN clock_timestamp() ELSE edited_at END
+                                 THEN clock_timestamp() ELSE edited_at END,
+                -- Its date, only when the request says something of it:
+                -- NULL then is "back to when it was written".
+                dated_at = CASE WHEN $6::bool THEN $7::timestamptz ELSE dated_at END
             WHERE id = $3 AND deleted_at IS NULL AND {may}
             RETURNING {cols}
             "#,
@@ -395,6 +458,8 @@ impl NoteRepo for PgNoteRepo {
         .bind(note_id.0)
         .bind(actor.subject)
         .bind(actor.admin)
+        .bind(req.dated_at.is_some())
+        .bind(req.dated_at.flatten())
         .fetch_optional(&mut *tx)
         .await
         .map_err(db_err)?
@@ -415,6 +480,7 @@ impl NoteRepo for PgNoteRepo {
         note_id: NoteId,
         actor: NoteActor<'_>,
         body: &str,
+        dated_at: Option<Option<Timestamp>>,
         expected: Timestamp,
         via: &ViaToken,
     ) -> Result<Note, EmberTroveError> {
@@ -424,8 +490,7 @@ impl NoteRepo for PgNoteRepo {
         // The scan stays out of the transaction, as for `update`.
         let mentioned = common::mention::mentioned_ids(body);
         let mut tx = self.pool.begin().await.map_err(db_err)?;
-        // SECURITY (#520): the rights, "written with a token" and the
-        // version are all in the statement that writes. `color` is not
+        // SECURITY (#520): the rights and the version are both in the statement that writes. `color` is not
         // written. The mark's two columns are set together.
         let row = sqlx::query_as::<_, NoteRow>(AssertSqlSafe(format!(
             r#"
@@ -433,9 +498,9 @@ impl NoteRepo for PgNoteRepo {
             SET body = $1,
                 edited_at = CASE WHEN body IS DISTINCT FROM $1
                                  THEN clock_timestamp() ELSE edited_at END,
+                dated_at = CASE WHEN $8::bool THEN $9::timestamptz ELSE dated_at END,
                 via_token_id = $5, via_token_name = $6
             WHERE id = $2 AND deleted_at IS NULL AND {may}
-              AND via_token_id IS NOT NULL
               AND updated_at = $7
             RETURNING {cols}
             "#,
@@ -449,18 +514,19 @@ impl NoteRepo for PgNoteRepo {
         .bind(via.id)
         .bind(via.name.as_str())
         .bind(expected)
+        .bind(dated_at.is_some())
+        .bind(dated_at.flatten())
         .fetch_optional(&mut *tx)
         .await
         .map_err(db_err)?;
 
         let Some(row) = row else {
             // Told apart only for a note this actor could have corrected:
-            // the same rights and the same "written with a token", without
+            // the same rights, without
             // the version. Anything else is the missing note.
             let theirs: bool = sqlx::query_scalar(AssertSqlSafe(format!(
                 "SELECT EXISTS (SELECT 1 FROM node_notes
-                  WHERE id = $1 AND deleted_at IS NULL AND {may}
-                    AND via_token_id IS NOT NULL)",
+                  WHERE id = $1 AND deleted_at IS NULL AND {may})",
                 may = author_may_write("node_notes", 2, 3),
             )))
             .bind(note_id.0)
@@ -485,22 +551,39 @@ impl NoteRepo for PgNoteRepo {
     }
 
     async fn delete(&self, note_id: NoteId, actor: NoteActor<'_>) -> Result<(), EmberTroveError> {
-        // Soft delete: tombstone the row so the undo toast can restore it.
-        let result = sqlx::query(AssertSqlSafe(format!(
-            "UPDATE node_notes SET deleted_at = now()
-             WHERE id = $1 AND deleted_at IS NULL AND {may}",
+        if self.tombstone(note_id, actor, None).await? {
+            Ok(())
+        } else {
+            Err(EmberTroveError::NotFound("note not found".to_string()))
+        }
+    }
+
+    async fn delete_at(
+        &self,
+        note_id: NoteId,
+        actor: NoteActor<'_>,
+        expected: Timestamp,
+    ) -> Result<(), EmberTroveError> {
+        if self.tombstone(note_id, actor, Some(expected)).await? {
+            return Ok(());
+        }
+        // Told apart only for a note this actor could have deleted.
+        let theirs: bool = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT EXISTS (SELECT 1 FROM node_notes
+              WHERE id = $1 AND deleted_at IS NULL AND {may})",
             may = may_remove("node_notes", 2, 3),
         )))
         .bind(note_id.0)
         .bind(actor.subject)
         .bind(actor.admin)
-        .execute(&self.pool)
+        .fetch_one(&self.pool)
         .await
         .map_err(|e| EmberTroveError::Internal(format!("delete note failed: {e}")))?;
-        if result.rows_affected() == 0 {
-            return Err(EmberTroveError::NotFound("note not found".to_string()));
-        }
-        Ok(())
+        Err(if theirs {
+            EmberTroveError::PreconditionFailed(common::api_token::NOTE_CHANGED.to_string())
+        } else {
+            EmberTroveError::NotFound("note not found".to_string())
+        })
     }
 
     async fn restore(
@@ -549,8 +632,9 @@ impl NoteRepo for PgNoteRepo {
             FROM node_notes
             WHERE node_id = $1
               AND deleted_at IS NULL
-            ORDER BY created_at DESC, id DESC
+            ORDER BY {place} DESC, id DESC
             "#,
+            place = place(""),
             cols = note_cols(""),
             flags = reader_flags("node_notes", 2, 3),
         )))
@@ -579,13 +663,14 @@ impl NoteRepo for PgNoteRepo {
         // pattern so absent filters are no-ops. Each order ends on the id:
         // the feed is paged by offset, and two notes of one instant must
         // not swap between pages.
+        let place = place("n");
         let order_by = match filter.sort {
-            NoteSort::Newest => "n.created_at DESC, n.id DESC",
-            NoteSort::Oldest => "n.created_at ASC, n.id ASC",
+            NoteSort::Newest => format!("{place} DESC, n.id DESC"),
+            NoteSort::Oldest => format!("{place} ASC, n.id ASC"),
             // "Recently edited": when its words last changed, or when it
             // was written. Not `updated_at`, which a trip through the
             // trash moves too.
-            NoteSort::Updated => "COALESCE(n.edited_at, n.created_at) DESC, n.id DESC",
+            NoteSort::Updated => "COALESCE(n.edited_at, n.created_at) DESC, n.id DESC".to_string(),
         };
         let sql = format!(
             r#"
@@ -597,8 +682,8 @@ impl NoteRepo for PgNoteRepo {
             WHERE n.deleted_at IS NULL
               AND ($1::text IS NULL OR n.owner_id = $1)
               AND ($2::uuid IS NULL OR n.node_id = $2)
-              AND ($3::timestamptz IS NULL OR n.created_at >= $3)
-              AND ($4::timestamptz IS NULL OR n.created_at < $4)
+              AND ($3::timestamptz IS NULL OR {place} >= $3)
+              AND ($4::timestamptz IS NULL OR {place} < $4)
               AND ($5::text IS NULL OR n.body ILIKE ('%' || $5 || '%') ESCAPE '\')
             ORDER BY {order_by}
             LIMIT $6 OFFSET $7

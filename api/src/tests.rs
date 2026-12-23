@@ -1113,6 +1113,7 @@ impl crate::repo::capture::CaptureRepo for StubCaptureRepo {
                     created_at: Timestamp::now(),
                     updated_at: Timestamp::now(),
                     edited_at: None,
+                    dated_at: None,
                     via_token: false,
                     via_token_name: None,
                 })
@@ -1182,6 +1183,7 @@ fn echo_note(
             created_at: Timestamp::now(),
             updated_at: Timestamp::now(),
             edited_at: None,
+            dated_at: None,
             via_token: false,
             via_token_name: None,
         },
@@ -1214,6 +1216,7 @@ impl NoteRepo for StubNoteRepo {
         _: common::id::NoteId,
         _: crate::repo::note::NoteActor<'_>,
         _: &str,
+        _: Option<Option<Timestamp>>,
         _: Timestamp,
         _: &common::note::ViaToken,
     ) -> Result<Note, EmberTroveError> {
@@ -1242,6 +1245,14 @@ impl NoteRepo for StubNoteRepo {
     ) -> Result<(), EmberTroveError> {
         unimplemented!()
     }
+    async fn delete_at(
+        &self,
+        _: common::id::NoteId,
+        _: crate::repo::note::NoteActor<'_>,
+        _: Timestamp,
+    ) -> Result<(), EmberTroveError> {
+        unimplemented!()
+    }
     async fn restore(
         &self,
         id: common::id::NoteId,
@@ -1259,6 +1270,7 @@ impl NoteRepo for StubNoteRepo {
             created_at: Timestamp::now(),
             updated_at: Timestamp::now(),
             edited_at: None,
+            dated_at: None,
             via_token: false,
             via_token_name: None,
         })
@@ -13769,13 +13781,18 @@ struct RecordingNoteRepo {
     made: Arc<std::sync::Mutex<Vec<Option<common::note::ViaToken>>>>,
     /// Each correction (#520): who, the words, the version, the mark.
     corrected: Arc<std::sync::Mutex<Vec<Correction>>>,
+    /// Each token's delete: who, the note, the version.
+    deleted: Arc<std::sync::Mutex<Vec<Deletion>>>,
+    /// Each delete by a session's route path.
+    deleted_in_app: Arc<std::sync::Mutex<Vec<common::id::NoteId>>>,
 }
 
+type Deletion = (String, bool, common::id::NoteId, Timestamp);
 type Correction = (String, bool, String, Timestamp, common::note::ViaToken);
 
 /// A note the recording repo says changed since it was read.
 const STALE_NOTE: u128 = 0x520_0001;
-/// One it says the caller may not correct (hidden, typed, missing).
+/// One it says the caller may not change (hidden, not theirs, missing).
 const NOT_THEIRS_NOTE: u128 = 0x520_0002;
 
 fn a_note(node: NodeId, owner: &str, via: Option<&common::note::ViaToken>) -> Note {
@@ -13788,6 +13805,7 @@ fn a_note(node: NodeId, owner: &str, via: Option<&common::note::ViaToken>) -> No
         created_at: Timestamp::now(),
         updated_at: Timestamp::now(),
         edited_at: None,
+        dated_at: None,
         via_token: via.is_some(),
         via_token_name: via.map(|v| v.name.clone()),
     }
@@ -13826,6 +13844,7 @@ impl NoteRepo for RecordingNoteRepo {
         id: common::id::NoteId,
         actor: crate::repo::note::NoteActor<'_>,
         body: &str,
+        dated_at: Option<Option<Timestamp>>,
         expected: Timestamp,
         via: &common::note::ViaToken,
     ) -> Result<Note, EmberTroveError> {
@@ -13848,14 +13867,37 @@ impl NoteRepo for RecordingNoteRepo {
         let mut note = a_note(NodeId(Uuid::nil()), actor.subject, Some(via));
         note.id = id;
         note.body = body.to_string();
+        note.dated_at = dated_at.flatten();
         Ok(note)
     }
     async fn delete(
         &self,
-        _: common::id::NoteId,
+        id: common::id::NoteId,
         _: crate::repo::note::NoteActor<'_>,
     ) -> Result<(), EmberTroveError> {
-        panic!("a token never reaches a note's delete")
+        self.deleted_in_app.lock().unwrap().push(id);
+        Ok(())
+    }
+    async fn delete_at(
+        &self,
+        id: common::id::NoteId,
+        actor: crate::repo::note::NoteActor<'_>,
+        expected: Timestamp,
+    ) -> Result<(), EmberTroveError> {
+        match id.0.as_u128() {
+            STALE_NOTE => {
+                return Err(EmberTroveError::PreconditionFailed(
+                    common::api_token::NOTE_CHANGED.to_string(),
+                ));
+            }
+            NOT_THEIRS_NOTE => return Err(EmberTroveError::NotFound("note not found".into())),
+            _ => {}
+        }
+        self.deleted
+            .lock()
+            .unwrap()
+            .push((actor.subject.to_string(), actor.admin, id, expected));
+        Ok(())
     }
     async fn restore(
         &self,
@@ -13975,7 +14017,7 @@ async fn a_notes_write_token_adds_notes_that_carry_its_mark_and_nothing_more() {
 
 /// `notes:edit` corrects a note's words at the version read, marked with
 /// the editing token, and opens nothing else. What it may correct is the
-/// repo's rule (pg test `a_token_corrects_only_a_token_written_note_…`).
+/// repo's rule (pg test `a_token_corrects_its_owners_notes_…`).
 #[tokio::test]
 async fn a_notes_edit_token_corrects_a_note_at_its_version_and_nothing_more() {
     use common::api_token::Scope;
@@ -14096,6 +14138,165 @@ async fn a_notes_edit_token_corrects_a_note_at_its_version_and_nothing_more() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{scope:?}");
     }
     assert_eq!(notes.corrected.lock().unwrap().len(), 1);
+}
+
+/// A note's date is checked before anything is written, on both creates
+/// and on an edit; with a token as in the app.
+#[tokio::test]
+async fn a_notes_date_is_refused_when_it_is_in_the_future() {
+    use common::api_token::Scope;
+    let notes = RecordingNoteRepo::default();
+    let mut state = test_state();
+    state.notes = Arc::new(notes.clone());
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NotesWrite, Scope::NotesEdit],
+    );
+    state.api_tokens = Arc::new(tokens);
+    let app = Router::new()
+        .nest(
+            "/nodes/{node_id}/notes",
+            crate::routes::notes::node_note_router(),
+        )
+        .nest("/notes", crate::routes::notes::note_router())
+        .layer(axum::Extension(fake_claims()))
+        .with_state(state.clone());
+    let edit = az_node(AZ_EDIT_NODE).0;
+    let on_node = format!("/nodes/{edit}/notes");
+    let one = format!("/notes/{}", Uuid::new_v4());
+    let ahead = (Timestamp::now() + common::when::Duration::days(2)).rfc3339();
+    let past = (Timestamp::now() - common::when::Duration::days(2)).rfc3339();
+    let body = |at: &str| format!(r#"{{"body":"x","node_id":"{edit}","dated_at":"{at}"}}"#);
+    // The recording repo panics on an edit that gets past the check.
+    for (method, target) in [
+        ("POST", on_node.as_str()),
+        ("POST", "/notes"),
+        ("PATCH", one.as_str()),
+    ] {
+        let (status, answer) = admin_call(&app, method, target, &body(&ahead)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert!(answer.contains("future"), "{method} {target}: {answer}");
+    }
+    assert!(notes.made.lock().unwrap().is_empty());
+    let (status, answer) = admin_call(&app, "POST", &on_node, &body(&past)).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+
+    let (status, _) = token_call_with(state.clone(), "POST", &on_node, TOKEN_A, &body(&past)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    // And a token's edit carries a date under the same rule.
+    let sent = |date: &str| {
+        format!(r#"{{"body":"x","dated_at":"{date}","expected_updated_at":"{past}"}}"#)
+    };
+    let (status, answer) =
+        token_call_with(state.clone(), "PATCH", &one, TOKEN_A, &sent(&ahead)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert!(notes.corrected.lock().unwrap().is_empty());
+    let (status, answer) = token_call_with(state, "PATCH", &one, TOKEN_A, &sent(&past)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let saved: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(saved["dated_at"], past);
+}
+
+// ── notes:delete ─────────────────────────────────────────────────────────────
+
+/// `notes:delete` deletes a note at the version read and opens nothing
+/// else. What it may delete is the repo's rule (pg test
+/// `a_token_deletes_the_notes_its_owner_may_…`).
+#[tokio::test]
+async fn a_notes_delete_token_deletes_a_note_at_its_version_and_nothing_more() {
+    use common::api_token::Scope;
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        &[Scope::NotesDelete],
+    );
+    let notes = RecordingNoteRepo::default();
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens);
+    state.notes = Arc::new(notes.clone());
+    let note = Uuid::new_v4();
+    let uri = format!("/notes/{note}");
+    let version = "2026-12-21T10:00:00.123456Z";
+    let at = |id: Uuid| format!("/notes/{id}?expected_updated_at={version}");
+    let not_theirs = Uuid::from_u128(NOT_THEIRS_NOTE);
+
+    // No version: refused from the request alone, the same for a note that
+    // would read as missing.
+    for target in [uri.clone(), format!("/notes/{not_theirs}")] {
+        let (status, answer) = token_call_with(state.clone(), "DELETE", &target, TOKEN_A, "").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert!(answer.contains("expected_updated_at"), "{answer}");
+    }
+    // One that is no instant deletes nothing either.
+    let (status, _) = token_call_with(
+        state.clone(),
+        "DELETE",
+        &format!("{uri}?expected_updated_at=yesterday"),
+        TOKEN_A,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(notes.deleted.lock().unwrap().is_empty());
+
+    let (status, answer) = token_call_with(state.clone(), "DELETE", &at(note), TOKEN_A, "").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    {
+        let deleted = notes.deleted.lock().unwrap();
+        assert_eq!(deleted.len(), 1);
+        let (subject, admin, id, expected) = &deleted[0];
+        assert_eq!((subject.as_str(), *admin, id.0), ("test-sub", false, note));
+        assert_eq!(expected.rfc3339(), version);
+    }
+
+    let (status, answer) = token_call_with(
+        state.clone(),
+        "DELETE",
+        &at(Uuid::from_u128(STALE_NOTE)),
+        TOKEN_A,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    assert!(answer.contains("read it again"), "{answer}");
+    let (status, _) = token_call_with(state.clone(), "DELETE", &at(not_theirs), TOKEN_A, "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // It adds, changes, restores and reads nothing.
+    let node = az_node(AZ_EDIT_NODE).0;
+    let body = format!(r#"{{"body":"x","expected_updated_at":"{version}"}}"#);
+    for (m, target) in [
+        ("POST", format!("/nodes/{node}/notes")),
+        ("POST", "/notes".to_string()),
+        ("PATCH", uri.clone()),
+        ("POST", format!("{uri}/restore")),
+        ("GET", format!("/nodes/{node}/notes")),
+        ("DELETE", format!("/nodes/{node}")),
+    ] {
+        let (status, answer) = token_call_with(state.clone(), m, &target, TOKEN_A, &body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {target}");
+        assert!(answer.contains("token's scopes"), "{m} {target}: {answer}");
+    }
+
+    // No other scope opens the delete.
+    for scope in Scope::ALL.iter().filter(|s| **s != Scope::NotesDelete) {
+        let other = StubTokenRepo::default();
+        other.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, &[*scope]);
+        let mut state = state.clone();
+        state.api_tokens = Arc::new(other);
+        let (status, _) = token_call_with(state, "DELETE", &at(note), TOKEN_A, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope:?}");
+    }
+    assert_eq!(notes.deleted.lock().unwrap().len(), 1);
+    // A token never takes the session's path, which reads no version.
+    assert!(notes.deleted_in_app.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -760,6 +760,7 @@ async fn search_pagination_totals_and_per_source_snippets(pool: PgPool) {
             host.id,
             "owner-a",
             common::note::CreateNoteRequest {
+                dated_at: None,
                 body: "a heliotrope remark".to_string(),
                 color: "default".to_string(),
             },
@@ -826,6 +827,7 @@ async fn search_ignores_soft_deleted_notes_and_tasks(pool: PgPool) {
             host.id,
             "owner-a",
             common::note::CreateNoteRequest {
+                dated_at: None,
                 body: "zebrafinch notebook".to_string(),
                 color: "default".to_string(),
             },
@@ -1455,6 +1457,7 @@ async fn note_feed_drops_a_note_on_a_node_no_longer_shared(pool: PgPool) {
             node.id,
             "bob",
             common::note::CreateNoteRequest {
+                dated_at: None,
                 body: "bob's note".to_string(),
                 color: "default".to_string(),
             },
@@ -1526,6 +1529,7 @@ async fn a_note_follows_its_nodes_rights_not_its_authors(pool: PgPool) {
         }
     };
     let edit = |body: &str| common::note::UpdateNoteRequest {
+        dated_at: None,
         body: body.to_string(),
         color: "default".to_string(),
     };
@@ -1549,6 +1553,7 @@ async fn a_note_follows_its_nodes_rights_not_its_authors(pool: PgPool) {
             node.id,
             "bob",
             common::note::CreateNoteRequest {
+                dated_at: None,
                 body: "bob's note".to_string(),
                 color: "default".to_string(),
             },
@@ -1618,6 +1623,7 @@ async fn a_note_follows_its_nodes_rights_not_its_authors(pool: PgPool) {
             node.id,
             "root",
             common::note::CreateNoteRequest {
+                dated_at: None,
                 body: "admin's note".to_string(),
                 color: "default".to_string(),
             },
@@ -5222,6 +5228,7 @@ async fn a_restore_turns_old_nodeless_notes_into_captures_and_clears_whats_live(
         created_at: at,
         updated_at: at,
         edited_at: None,
+        dated_at: None,
     };
     // A format-3 archive: one note on a node, one without.
     let (on_node, loose) = (
@@ -5449,6 +5456,7 @@ async fn a_capture_converts_into_exactly_one_thing(pool: PgPool) {
             Destination::Note {
                 node_id: project.id,
                 req: common::note::CreateNoteRequest {
+                    dated_at: None,
                     body: "met Ana".into(),
                     color: "default".into(),
                 },
@@ -11014,6 +11022,7 @@ fn db_grain(t: Timestamp) -> Timestamp {
 
 fn note_edit(body: &str, color: &str) -> common::note::UpdateNoteRequest {
     common::note::UpdateNoteRequest {
+        dated_at: None,
         body: body.to_string(),
         color: color.to_string(),
     }
@@ -11192,6 +11201,150 @@ async fn a_notes_edited_date_moves_only_when_its_words_change(pool: PgPool) {
     assert_eq!(all[0].edited_at, again.edited_at);
 }
 
+/// §9.2: a note's author may give it a date, and then it stands there in
+/// the node's list and in the feed, whose bounds read the same date. When
+/// it was written stays as it was, and a date is no edit of its words.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_note_stands_at_the_date_its_author_gave_it(pool: PgPool) {
+    let notes = PgNoteRepo::new(pool.clone());
+    let node = create_node(&pool, "alice", "dated notes").await;
+    own(&pool, node.id, "alice").await;
+    let alice = note_actor("alice");
+    let day = |ago: i64| db_grain(Timestamp::now() - Duration::days(ago));
+    let old = raw_note(&pool, node.id, "alice", "old", day(30), 0).await;
+    let new = raw_note(&pool, node.id, "alice", "new", day(10), 0).await;
+
+    // Added now, about something between the two.
+    let between = day(20);
+    let late = notes
+        .create(
+            node.id,
+            "alice",
+            common::note::CreateNoteRequest {
+                dated_at: Some(between),
+                body: "late".into(),
+                color: "default".into(),
+            },
+        )
+        .await
+        .expect("create");
+    assert_eq!(late.dated_at, Some(between));
+    assert_eq!(late.at(), between);
+    assert!(late.created_at > day(1), "written now, and it says so");
+
+    let order = || async {
+        let listed = notes.list_for_node(node.id, alice).await.expect("list");
+        listed.iter().map(|n| n.body.clone()).collect::<Vec<_>>()
+    };
+    let feed = |sort, from, to| {
+        let notes = &notes;
+        async move {
+            let filter = crate::repo::note::NoteFeedFilter {
+                sort,
+                from,
+                to,
+                limit: 10,
+                ..Default::default()
+            };
+            let rows = notes
+                .feed(Some("alice"), alice, &filter)
+                .await
+                .expect("feed");
+            rows.iter().map(|n| n.note.body.clone()).collect::<Vec<_>>()
+        }
+    };
+    use common::note::NoteSort;
+    assert_eq!(order().await, ["new", "late", "old"]);
+    assert_eq!(
+        feed(NoteSort::Newest, None, None).await,
+        ["new", "late", "old"]
+    );
+    assert_eq!(
+        feed(NoteSort::Oldest, None, None).await,
+        ["old", "late", "new"]
+    );
+    assert_eq!(
+        feed(NoteSort::Newest, Some(day(25)), Some(day(15))).await,
+        ["late"]
+    );
+
+    // An edit that says nothing of the date leaves it.
+    let edited = notes
+        .update(late.id, alice, note_edit("late, corrected", "default"))
+        .await
+        .expect("edit");
+    assert_eq!(edited.dated_at, Some(between));
+    let first_edit = edited.edited_at.expect("stamped");
+    // A new date moves it, and is not an edit of its words.
+    let redate = |at| common::note::UpdateNoteRequest {
+        dated_at: Some(at),
+        body: "late, corrected".into(),
+        color: "default".into(),
+    };
+    let moved = notes
+        .update(late.id, alice, redate(Some(day(40))))
+        .await
+        .expect("move");
+    assert_eq!(moved.edited_at, Some(first_edit));
+    assert_eq!(moved.created_at, late.created_at);
+    assert_eq!(order().await, ["new", "old", "late, corrected"]);
+    // Null takes it back to when it was written.
+    let back = notes
+        .update(late.id, alice, redate(None))
+        .await
+        .expect("clear");
+    assert_eq!((back.dated_at, back.at()), (None, late.created_at));
+    assert_eq!(order().await, ["late, corrected", "new", "old"]);
+
+    // Only its author moves a note: the text's own rule.
+    let refused = notes
+        .update(late.id, note_actor("mallory"), redate(Some(day(5))))
+        .await;
+    assert!(matches!(refused, Err(EmberTroveError::NotFound(_))));
+    let _ = (old, new);
+}
+
+/// Format 29: a note's date comes back from an archive, except one the API
+/// would have refused; an older archive holds none.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_notes_own_date_survives_a_backup(pool: PgPool) {
+    use common::backup::{BackupData, BackupNote};
+    let host = create_node(&pool, "alice", "dated restore").await;
+    let nodes = PgNodeRepo::new(pool.clone()).list_all().await.unwrap();
+    let now = db_grain(Timestamp::now());
+    let note = |body: &str, dated_at| BackupNote {
+        id: common::id::NoteId(uuid::Uuid::new_v4()),
+        node_id: Some(host.id),
+        owner_id: "alice".into(),
+        body: body.into(),
+        color: "default".into(),
+        created_at: now,
+        updated_at: now,
+        edited_at: Some(None),
+        dated_at,
+    };
+    let past = now - Duration::days(9);
+    let data = BackupData {
+        nodes,
+        notes: vec![
+            note("dated", Some(past)),
+            note("plain", None),
+            note("from the future", Some(now + Duration::days(9))),
+        ],
+        ..BackupData::default()
+    };
+    let mut tx = pool.begin().await.unwrap();
+    crate::backup::restore_into(&mut tx, &data)
+        .await
+        .expect("restore");
+    tx.commit().await.unwrap();
+    let all = PgNoteRepo::new(pool.clone()).list_all().await.unwrap();
+    let date = |body: &str| all.iter().find(|n| n.body == body).expect(body).dated_at;
+    assert_eq!(date("dated"), Some(past));
+    assert_eq!(date("plain"), None);
+    assert_eq!(date("from the future"), None);
+}
+
 /// The flags a reader is given are the write rules themselves: for every
 /// kind of reader, `may_edit` is whether an edit succeeds and `may_remove`
 /// whether a delete does. The page then offers a button only where it
@@ -11209,6 +11362,7 @@ async fn the_note_flags_are_the_write_rules(pool: PgPool) {
             node.id,
             "bob",
             common::note::CreateNoteRequest {
+                dated_at: None,
                 body: "bob's note".to_string(),
                 color: "default".to_string(),
             },
@@ -11316,6 +11470,7 @@ async fn the_note_flags_are_the_write_rules(pool: PgPool) {
             node.id,
             "root",
             common::note::CreateNoteRequest {
+                dated_at: None,
                 body: "root's note".to_string(),
                 color: "default".to_string(),
             },
@@ -11728,6 +11883,7 @@ async fn a_notes_edited_date_survives_a_backup_and_an_older_archive(pool: PgPool
         created_at: created,
         updated_at: updated,
         edited_at,
+        dated_at: None,
     };
     let archived = [
         // Format 11: a date; "never", though the row was written later.
@@ -15567,6 +15723,7 @@ mod mentions {
                 node,
                 by,
                 CreateNoteRequest {
+                    dated_at: None,
                     body: body.to_string(),
                     color: "default".to_string(),
                 },
@@ -15985,6 +16142,7 @@ mod mentions {
                 note,
                 note_actor("bob"),
                 UpdateNoteRequest {
+                    dated_at: None,
                     body: format!("now {}", token(&cy)),
                     color: "default".to_string(),
                 },
@@ -16171,6 +16329,7 @@ mod mentions {
                 note,
                 note_actor("alice"),
                 UpdateNoteRequest {
+                    dated_at: None,
                     body: token(&ada),
                     color: "default".to_string(),
                 },
@@ -16195,6 +16354,7 @@ mod mentions {
                 node,
                 "alice",
                 CreateNoteRequest {
+                    dated_at: None,
                     body: "not made either".to_string(),
                     color: "default".to_string(),
                 },
@@ -16308,6 +16468,7 @@ mod mentions {
                 Destination::Note {
                     node_id: node,
                     req: CreateNoteRequest {
+                        dated_at: None,
                         body: text.clone(),
                         color: "default".to_string(),
                     },
@@ -16824,6 +16985,7 @@ mod mentions {
                 note,
                 note_actor("alice"),
                 UpdateNoteRequest {
+                    dated_at: None,
                     body: format!("still {old}"),
                     color: "default".to_string(),
                 },
@@ -18349,6 +18511,7 @@ mod mentions {
                         note,
                         note_actor("alice"),
                         UpdateNoteRequest {
+                            dated_at: None,
                             body: t,
                             color: "default".to_string(),
                         },
@@ -18852,6 +19015,7 @@ mod mentions {
                         note,
                         note_actor("alice"),
                         UpdateNoteRequest {
+                            dated_at: None,
                             body,
                             color: "default".to_string(),
                         },
@@ -20214,13 +20378,13 @@ mod mentions {
         assert_eq!(brief_rows(&pool, node).await, [bea.id]);
     }
 
-    /// #520: a token corrects only a note that was written with a token,
-    /// only as its author while they still edit the node, and only at the
+    /// #520: a token corrects a note, typed in the app or not, only as its
+    /// author while they still edit the node, and only at the
     /// version it read. The colour and `created_at` stay, `edited_at` is
     /// stamped, the mark becomes the editing token's, and the mentions
     /// follow the note's ordinary rule.
     #[sqlx::test(migrations = "../migrations")]
-    async fn a_token_corrects_only_a_token_written_note_at_the_version_it_read(pool: PgPool) {
+    async fn a_token_corrects_its_owners_notes_at_the_version_it_read(pool: PgPool) {
         use crate::repo::note::NoteActor;
         use common::note::ViaToken;
         let notes = PgNoteRepo::new(pool.clone());
@@ -20244,6 +20408,7 @@ mod mentions {
                 node,
                 "alice",
                 CreateNoteRequest {
+                    dated_at: None,
                     body: format!("Dec 19 (evening), with {}", token(&ada)),
                     color: "rose".to_string(),
                 },
@@ -20257,6 +20422,7 @@ mod mentions {
                 node,
                 "alice",
                 CreateNoteRequest {
+                    dated_at: None,
                     body: "typed by hand".to_string(),
                     color: "default".to_string(),
                 },
@@ -20282,29 +20448,31 @@ mod mentions {
             }
         };
 
-        // A note typed in the app is never changed by a token, at its
-        // right version too: it reads as the missing one.
-        missing(
-            notes
-                .correct(typed.id, alice, "changed", typed.updated_at, &second)
-                .await,
-            "typed",
-        );
-        assert_eq!(stored(typed.id).await.0, "typed by hand");
-        // Nor one that does not exist.
+        // A note typed in the app is corrected too (owner decision,
+        // 2026-12-23), and carries the token's mark from then on.
+        let changed = notes
+            .correct(typed.id, alice, "changed", None, typed.updated_at, &second)
+            .await
+            .expect("a typed note");
+        assert_eq!(changed.created_at, typed.created_at);
+        assert!(changed.edited_at.is_some());
+        let (body, _, mark, _) = stored(typed.id).await;
+        assert_eq!((body.as_str(), mark), ("changed", Some(second.id)));
+        // One that does not exist.
         missing(
             notes
                 .correct(
                     NoteId(Uuid::new_v4()),
                     alice,
                     "x",
+                    None,
                     written.updated_at,
                     &second,
                 )
                 .await,
             "missing",
         );
-        // Nor by anyone but its author, an admin included, and they are
+        // Nobody but its author, an admin included, and they are
         // not told that the version was wrong either.
         for (who, admin) in [("mallory", false), ("mallory", true)] {
             for version in [written.updated_at, written.created_at] {
@@ -20317,6 +20485,7 @@ mod mentions {
                                 admin,
                             },
                             "taken over",
+                            None,
                             version,
                             &second,
                         )
@@ -20330,7 +20499,7 @@ mod mentions {
         // nothing is written.
         let stale = written.updated_at - common::when::Duration::seconds(1);
         match notes
-            .correct(written.id, alice, "too late", stale, &second)
+            .correct(written.id, alice, "too late", None, stale, &second)
             .await
         {
             Err(EmberTroveError::PreconditionFailed(m)) => {
@@ -20343,17 +20512,20 @@ mod mentions {
         assert_eq!(mark, Some(first.id));
 
         // The correction itself.
+        let earlier = db_grain(Timestamp::now() - Duration::days(3));
         let fixed = notes
             .correct(
                 written.id,
                 alice,
                 &format!("Dec 21, with {}", token(&bob)),
+                Some(Some(earlier)),
                 written.updated_at,
                 &second,
             )
             .await
             .expect("corrected");
         assert_eq!(fixed.created_at, written.created_at);
+        assert_eq!(fixed.dated_at, Some(earlier), "its date, as in the app");
         assert!(fixed.edited_at.is_some());
         assert_ne!(fixed.updated_at, written.updated_at);
         assert_eq!(fixed.color, "rose");
@@ -20371,7 +20543,14 @@ mod mentions {
         // another correction since is never written over.
         assert!(matches!(
             notes
-                .correct(written.id, alice, "again", written.updated_at, &second)
+                .correct(
+                    written.id,
+                    alice,
+                    "again",
+                    None,
+                    written.updated_at,
+                    &second
+                )
                 .await,
             Err(EmberTroveError::PreconditionFailed(_))
         ));
@@ -20386,7 +20565,7 @@ mod mentions {
                 .expect("version");
         missing(
             notes
-                .correct(written.id, alice, "from the trash", trashed, &second)
+                .correct(written.id, alice, "from the trash", None, trashed, &second)
                 .await,
             "trashed",
         );
@@ -20399,6 +20578,7 @@ mod mentions {
                 shared,
                 "alice",
                 CreateNoteRequest {
+                    dated_at: None,
                     body: "on a shared node".to_string(),
                     color: "default".to_string(),
                 },
@@ -20417,12 +20597,163 @@ mod mentions {
                     theirs.id,
                     alice,
                     "after the share",
+                    None,
                     theirs.updated_at,
                     &second,
                 )
                 .await,
             "share ended",
         );
+    }
+
+    /// A token's delete reaches the notes its owner may delete in the app,
+    /// typed or not, and only at the version it read. The note goes to the
+    /// trash, where a session can restore it.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_token_deletes_the_notes_its_owner_may_at_the_version_it_read(pool: PgPool) {
+        use crate::repo::note::NoteActor;
+        use common::note::ViaToken;
+        let notes = PgNoteRepo::new(pool.clone());
+        let via = ViaToken {
+            id: Uuid::new_v4(),
+            name: "Muse".into(),
+        };
+        let alice = NoteActor {
+            subject: "alice",
+            admin: false,
+        };
+        let write = |node: NodeId, owner: &'static str, via: Option<ViaToken>| {
+            let notes = PgNoteRepo::new(pool.clone());
+            async move {
+                notes
+                    .create_via(
+                        node,
+                        owner,
+                        CreateNoteRequest {
+                            body: "a note".to_string(),
+                            color: "default".to_string(),
+                            dated_at: None,
+                        },
+                        via.as_ref(),
+                    )
+                    .await
+                    .expect("note")
+            }
+        };
+        let live = |id: NoteId| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT deleted_at IS NULL FROM node_notes WHERE id = $1",
+                )
+                .bind(id.0)
+                .fetch_one(&pool)
+                .await
+                .expect("row")
+            }
+        };
+        let missing = |r: Result<(), EmberTroveError>, what: &str| match r {
+            Err(EmberTroveError::NotFound(m)) => assert_eq!(m, "note not found", "{what}"),
+            other => panic!("{what}: {other:?}"),
+        };
+
+        let node = a_node(&pool, "alice", "Journal").await;
+        share(&pool, node, "alice", "bob").await;
+        let written = write(node, "alice", Some(via.clone())).await;
+        let typed = write(node, "alice", None).await;
+        let bobs = write(node, "bob", Some(via.clone())).await;
+
+        missing(
+            notes
+                .delete_at(NoteId(Uuid::new_v4()), alice, written.updated_at)
+                .await,
+            "missing",
+        );
+        // Not a stranger, nor a co-editor who didn't write it, right
+        // version or not: the version tells them nothing.
+        let stale = written.updated_at - common::when::Duration::seconds(1);
+        for subject in ["bob", "mallory"] {
+            for version in [written.updated_at, stale] {
+                let who = NoteActor {
+                    subject,
+                    admin: false,
+                };
+                missing(
+                    notes.delete_at(written.id, who, version).await,
+                    "someone else",
+                );
+            }
+        }
+        for id in [typed.id, written.id, bobs.id] {
+            assert!(live(id).await);
+        }
+
+        // One typed in the app, and a co-editor's on a node alice owns.
+        for note in [&typed, &bobs] {
+            notes
+                .delete_at(note.id, alice, note.updated_at)
+                .await
+                .expect("deleted");
+            assert!(!live(note.id).await);
+        }
+
+        // An edit in the app since: 412, and the owner's words stay.
+        let edited = notes
+            .update(
+                written.id,
+                alice,
+                UpdateNoteRequest {
+                    body: "my own words now".to_string(),
+                    color: "default".to_string(),
+                    dated_at: None,
+                },
+            )
+            .await
+            .expect("edited in the app");
+        match notes.delete_at(written.id, alice, written.updated_at).await {
+            Err(EmberTroveError::PreconditionFailed(m)) => {
+                assert_eq!(m, common::api_token::NOTE_CHANGED);
+            }
+            other => panic!("stale: {other:?}"),
+        }
+        assert!(live(written.id).await);
+
+        // The delete itself, once.
+        notes
+            .delete_at(written.id, alice, edited.updated_at)
+            .await
+            .expect("deleted");
+        assert!(!live(written.id).await);
+        let trashed: Timestamp =
+            sqlx::query_scalar("SELECT updated_at FROM node_notes WHERE id = $1")
+                .bind(written.id.0)
+                .fetch_one(&pool)
+                .await
+                .expect("version");
+        missing(
+            notes.delete_at(written.id, alice, trashed).await,
+            "already in the trash",
+        );
+        // It is the ordinary trash: a session's restore brings it back.
+        let back = notes.restore(written.id, alice).await.expect("restored");
+        assert_eq!(back.body, "my own words now");
+
+        // An author who no longer edits the node deletes nothing there.
+        let left = write(node, "bob", None).await;
+        sqlx::query("DELETE FROM permissions WHERE node_id = $1 AND subject_id = 'bob'")
+            .bind(node.0)
+            .execute(&pool)
+            .await
+            .expect("share ended");
+        let bob = NoteActor {
+            subject: "bob",
+            admin: false,
+        };
+        missing(
+            notes.delete_at(left.id, bob, left.updated_at).await,
+            "share ended",
+        );
+        assert!(live(left.id).await);
     }
 }
 
@@ -24736,6 +25067,7 @@ async fn a_note_added_with_a_token_is_marked_and_the_mark_stays_out_of_backups(p
     let host = create_node(&pool, "owner-a", "Journal").await;
     own(&pool, host.id, "owner-a").await;
     let req = |body: &str| common::note::CreateNoteRequest {
+        dated_at: None,
         body: body.to_string(),
         color: "default".to_string(),
     };
@@ -24777,6 +25109,7 @@ async fn a_note_added_with_a_token_is_marked_and_the_mark_stays_out_of_backups(p
             marked.id,
             reader,
             common::note::UpdateNoteRequest {
+                dated_at: None,
                 body: "from the agent, tidied".into(),
                 color: "default".into(),
             },
