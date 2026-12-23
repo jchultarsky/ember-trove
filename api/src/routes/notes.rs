@@ -1,6 +1,6 @@
 use axum::{
     Extension, Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, patch, post},
 };
@@ -176,8 +176,8 @@ struct UpdateNoteBody {
 /// PATCH /notes/:note_id — edit an existing note: its author only, while
 /// they can still write on its node.
 ///
-/// With a token (`notes:edit`, #520): the words only, of a note that was
-/// written with a token, at the version read. The mark becomes this
+/// With a token (`notes:edit`, #520): the words only, of a note typed in
+/// the app or not, at the version read. The mark becomes this
 /// token's. A session's edit is as it was, and reads no version.
 async fn update_note(
     State(state): State<AppState>,
@@ -228,14 +228,40 @@ async fn update_note(
     Ok(Json(saved(&state, &claims, note).await?))
 }
 
+/// The version a token's delete was decided at. In the query: a DELETE's
+/// body is dropped by some clients and proxies, and an instant is no typed
+/// text.
+#[derive(serde::Deserialize)]
+struct DeleteNoteParams {
+    #[serde(default)]
+    expected_updated_at: Option<Timestamp>,
+}
+
 /// DELETE /notes/:note_id — delete a note: its author while they can still
 /// write on its node, or an owner of the node.
+///
+/// With a token (`notes:delete`): the same notes, typed in the app or
+/// not, at the version read (owner decision, 2026-12-23). A session's
+/// delete is as it was, and reads no version.
 async fn delete_note(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<TokenCaller>>,
     Path(note_id): Path<Uuid>,
+    Query(sent): Query<DeleteNoteParams>,
 ) -> Result<StatusCode, ApiError> {
-    state.notes.delete(NoteId(note_id), actor(&claims)).await?;
+    let id = NoteId(note_id);
+    if caller.is_none() {
+        state.notes.delete(id, actor(&claims)).await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    // From the request alone, before anything is looked up.
+    let Some(expected) = sent.expected_updated_at else {
+        return Err(ApiError::Validation(
+            common::api_token::NOTE_DELETE_NEEDS_VERSION.to_string(),
+        ));
+    };
+    state.notes.delete_at(id, actor(&claims), expected).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

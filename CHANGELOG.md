@@ -6,6 +6,39 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **API tokens can delete a note** (owner decision, 2026-12-23). A new
+  scope, `notes:delete`, opens `DELETE /api/notes/{id}` to a token for any
+  note its owner may delete in the app, typed there or written with a
+  token: the owner writes through an assistant, so who typed a note says
+  nothing about whose it is. The request carries the note's `updated_at`
+  as read, as `?expected_updated_at=` (422 without it, 412 when the note
+  changed since), so a token never deletes words it has not seen. The note
+  goes to the trash for 30 days, as a delete in the app does; no token can
+  restore it, and nothing in History says it was there. No other scope
+  implies this one and no existing token holds it: tick it on a new token
+  or at a renewal. A session's delete is unchanged. No migration.
+
+### Changed
+
+- **`notes:edit` corrects any note its owner wrote** (owner decision,
+  2026-12-23), typed in the app or written with a token; until now only
+  the latter. The version stays required, the colour stays closed, and an
+  edited note names the token in its mark. **A token that already holds
+  `notes:edit` gains this** without a renewal. It was the only token rule
+  that asked how the content was written.
+
+### Security
+
+- `notes:delete` is deny-by-default like every scope, and a token has no
+  role, so an admin's token deletes only as an ordinary account. The
+  rights check and the version are in the one statement that writes, the
+  same one a session's delete uses. **The tradeoff taken**: a leaked token
+  with this scope can delete hand-typed notes too, and once 30 days have
+  passed they are gone. With `notes:edit` it can overwrite them, and a
+  note has no versions: those words are gone at once.
+
 ## [4.5.1] - 2026-12-22
 
 No change to the app. A release now waits for CI, the scripts and workflows

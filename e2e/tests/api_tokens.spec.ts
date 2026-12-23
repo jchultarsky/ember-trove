@@ -215,7 +215,7 @@ test('a notes:write token adds a note that History marks, and changes none', asy
   await expect(plain.getByTestId('note-via-token')).toHaveCount(0);
 });
 
-test('notes:edit corrects a token-written note at its version, and never a typed one', async ({
+test('notes:edit corrects a note at its version, typed or not', async ({
   page,
   request,
 }) => {
@@ -240,13 +240,19 @@ test('notes:edit corrects a token-written note at its version, and never a typed
   expect(
     (await patch(note.id, { body: 'x', color: 'rose', expected_updated_at: note.updated_at })).status(),
   ).toBe(422);
-  // A stale version is a 412; a typed note is the missing one.
+  // A stale version is a 412.
   expect(
     (await patch(note.id, { body: 'x', expected_updated_at: '2020-01-01T00:00:00Z' })).status(),
   ).toBe(412);
+  // A note typed in the app is corrected too, and names the token then.
   expect(
-    (await patch(typed.id, { body: 'x', expected_updated_at: typed.updated_at })).status(),
-  ).toBe(404);
+    (
+      await patch(typed.id, {
+        body: 'e2e tok typed by hand, corrected',
+        expected_updated_at: typed.updated_at,
+      })
+    ).status(),
+  ).toBe(200);
 
   const fixed = await patch(note.id, {
     body: 'e2e tok note, right day',
@@ -273,8 +279,55 @@ test('notes:edit corrects a token-written note at its version, and never a typed
     'via API token \u201ce2e tok note editor\u201d',
   );
   await expect(
-    page.getByTestId('history-note').filter({ hasText: 'e2e tok typed by hand' }),
+    page
+      .getByTestId('history-note')
+      .filter({ hasText: 'e2e tok typed by hand, corrected' })
+      .getByTestId('note-via-token'),
   ).toBeVisible();
+});
+
+test('notes:delete deletes a note at its version, typed or not, and restores none', async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, `${NOTE_NODES}delete ${Date.now()}`);
+  const writer = asToken(await makeToken(page, 'e2e tok note writer', { notesWrite: true }));
+  const remover = asToken(
+    await makeToken(page, 'e2e tok note remover', { also: ['notes:delete'] }),
+  );
+
+  const made = await request.post(`/api/nodes/${project.id}/notes`, {
+    ...writer,
+    data: { body: 'e2e tok note to delete' },
+  });
+  expect(made.status()).toBe(201);
+  const note = await made.json();
+  const typed = await (
+    await request.post(`/api/nodes/${project.id}/notes`, { data: { body: 'e2e tok typed by hand' } })
+  ).json();
+  const del = (id: string, version?: string) =>
+    request.delete(`/api/notes/${id}`, {
+      ...remover,
+      ...(version ? { params: { expected_updated_at: version } } : {}),
+    });
+
+  // No version is a 422, a stale one a 412.
+  expect((await del(note.id)).status()).toBe(422);
+  expect((await del(note.id, '2020-01-01T00:00:00Z')).status()).toBe(412);
+
+  expect((await del(note.id, note.updated_at)).status()).toBe(204);
+  expect((await del(note.id, note.updated_at)).status()).toBe(404);
+  // A note typed in the app goes the same way.
+  expect((await del(typed.id, typed.updated_at)).status()).toBe(204);
+  // It restores nothing; the session still can.
+  expect((await request.post(`/api/notes/${note.id}/restore`, remover)).status()).toBe(403);
+
+  expect((await request.post(`/api/notes/${typed.id}/restore`)).ok()).toBeTruthy();
+
+  await page.goto(`/nodes/${project.id}`);
+  const notes = page.getByTestId('history-note');
+  await expect(notes.filter({ hasText: 'e2e tok typed by hand' })).toBeVisible();
+  await expect(notes.filter({ hasText: 'e2e tok note to delete' })).toHaveCount(0);
 });
 
 test('a nodes:write token saves a body or a Brief at the version it read, marked, and nothing else', async ({
