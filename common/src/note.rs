@@ -249,9 +249,11 @@ impl NoteSort {
 pub struct NoteFeedParams {
     /// Filter to a specific node (UUID string).
     pub node_id: Option<String>,
-    /// Inclusive lower bound on the note's date, [`Note::at`] (`YYYY-MM-DD`).
+    /// Lower bound on the note's date, [`Note::at`], included: an instant
+    /// (RFC 3339), or a day (`YYYY-MM-DD`, UTC).
     pub from: Option<String>,
-    /// Inclusive upper bound on the note's date, [`Note::at`] (`YYYY-MM-DD`).
+    /// Upper bound on the note's date, [`Note::at`]: an instant (RFC 3339),
+    /// not included, or a day (`YYYY-MM-DD`, UTC), all of it included.
     pub to: Option<String>,
     /// Case-insensitive substring filter on the note body.
     pub q: Option<String>,

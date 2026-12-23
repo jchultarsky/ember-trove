@@ -359,6 +359,64 @@ test('a note given an earlier date takes its place there, and says when it was a
   expect(feed.map((n) => n.id)).toEqual([...today, lateId]);
 });
 
+test.describe('where the reader\'s day is not the UTC day', () => {
+  // Late evening in New York is already tomorrow in UTC. One of these two
+  // zones is on another day than UTC at any hour the suite runs.
+  const zone = new Date().getUTCHours() < 10 ? 'Pacific/Honolulu' : 'Pacific/Kiritimati';
+  test.use({ timezoneId: zone, locale: 'en-US' });
+
+  test('a note\'s dates are the reader\'s own days', async ({ page, request }) => {
+    const words = (iso: string, options: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat('en-US', { timeZone: zone, ...options }).format(new Date(iso));
+    const localDay = (at: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(at);
+    const now = new Date();
+    const today = localDay(now);
+    expect(today, 'the zone is on another day').not.toBe(now.toISOString().slice(0, 10));
+    const yesterday = localDay(new Date(now.getTime() - 86_400_000));
+    const tomorrow = localDay(new Date(now.getTime() + 86_400_000));
+
+    const node = await createNode(request, `${PREFIX}zone ${Date.now()}`);
+    const first = await addNote(request, node.id, 'written now');
+    await page.goto(`/nodes/${node.id}`);
+    await expect(card(page, first.id)).toBeVisible();
+    await page.locator('button[title="Add note"]').click();
+    await page.getByPlaceholder('Write a note… (Ctrl+Enter to save)').fill('late yesterday');
+    await page.getByRole('button', { name: 'Set an earlier date' }).click();
+    const day = page.getByTestId('note-date-day');
+    await expect(day).toHaveValue(today);
+    await expect(day).toHaveAttribute('max', today);
+    // The reader's tomorrow is refused, whatever day it is in UTC.
+    await day.fill(tomorrow);
+    await page.locator('button[title="Save note"]').click();
+    await expect(history(page).getByRole('alert')).toContainText('can\'t be in the future');
+    await day.fill(yesterday);
+    await page.getByTestId('note-date-time').fill('23:30');
+    await page.locator('button[title="Save note"]').click();
+
+    const late = history(page).locator('[data-note-id]').filter({ hasText: 'late yesterday' });
+    await expect(late.getByTestId('note-added')).toBeVisible();
+    const saved = (await notesOf(request, node.id)).find((n) => n.body === 'late yesterday')!;
+    // Kept as the instant that is 23:30 yesterday by the reader's clock.
+    expect(localDay(new Date(saved.dated_at!))).toBe(yesterday);
+    expect(words(saved.dated_at!, { hour: '2-digit', minute: '2-digit', hour12: false })).toBe('23:30');
+    await expect(late.getByTestId('note-added')).toHaveText(
+      `added ${words(saved.created_at, { month: 'short', day: 'numeric', year: 'numeric' })}`,
+    );
+    await expect(history(page).locator('[data-note-id]').first()).toContainText('written now');
+
+    // The Notes page's days are the reader's too.
+    await page.goto('/notes');
+    await page.locator('input[title="From date (inclusive)"]').fill(yesterday);
+    await page.locator('input[title="To date (inclusive)"]').fill(yesterday);
+    await expect(page.getByText('late yesterday')).toBeVisible();
+    await expect(page.getByText('written now')).toHaveCount(0);
+    await page.locator('input[title="To date (inclusive)"]').fill(today);
+    await page.locator('input[title="From date (inclusive)"]').fill(today);
+    await expect(page.getByText('written now')).toBeVisible();
+    await expect(page.getByText('late yesterday')).toHaveCount(0);
+  });
+});
+
 test('a note being edited is left alone when History reads again', async ({ page, request }) => {
   const project = await createNode(request, `${PREFIX}open edit ${Date.now()}`, {
     node_type: 'project',

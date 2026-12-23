@@ -316,17 +316,21 @@ async fn feed_for(
     Ok(Json(feed))
 }
 
-/// Parse a `YYYY-MM-DD` date as the inclusive start-of-day (UTC).
+/// The feed's lower bound, included: an instant (RFC 3339), or the start of
+/// a `YYYY-MM-DD` day in UTC. The page sends instants, because only the
+/// browser knows when its reader's day starts.
 fn parse_date_start(s: &str) -> Option<Timestamp> {
-    common::when::parse_date(s).map(Timestamp::start_of)
+    Timestamp::parse(s).or_else(|| common::when::parse_date(s).map(Timestamp::start_of))
 }
 
-/// Parse a `YYYY-MM-DD` date as the exclusive end bound = start of the next day
-/// (UTC), so the upper bound is inclusive of the whole given day.
+/// The feed's upper bound, not included: an instant as it is, or the end of
+/// a `YYYY-MM-DD` day in UTC, so the whole of that day is in.
 fn parse_date_end(s: &str) -> Option<Timestamp> {
-    common::when::parse_date(s)?
-        .next_day()
-        .map(Timestamp::start_of)
+    Timestamp::parse(s).or_else(|| {
+        common::when::parse_date(s)?
+            .next_day()
+            .map(Timestamp::start_of)
+    })
 }
 
 #[cfg(test)]
@@ -347,6 +351,18 @@ mod tests {
             parse_date_end("2026-05-30").map(|d| d.rfc3339()),
             Some("2026-05-31T00:00:00Z".to_string())
         );
+    }
+
+    /// A reader in New York asks for their 22 December: it ends at 05:00
+    /// UTC on the 23rd, and is not stretched by another day.
+    #[test]
+    fn an_instant_is_taken_as_it_is() {
+        for parse in [parse_date_start, parse_date_end] {
+            assert_eq!(
+                parse("2026-12-23T00:00:00-05:00").map(|d| d.rfc3339()),
+                Some("2026-12-23T05:00:00Z".to_string())
+            );
+        }
     }
 
     #[test]
