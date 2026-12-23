@@ -45,8 +45,7 @@ pub enum Scope {
     #[serde(rename = "nodes:read")]
     NodesRead,
     /// Add notes to nodes the owner may edit (stage 2). Never edit (that
-    /// is [`Scope::NotesEdit`]) or
-    /// delete one: an agent appends, the person curates.
+    /// is [`Scope::NotesEdit`]) or delete one ([`Scope::NotesDelete`]).
     #[serde(rename = "notes:write")]
     NotesWrite,
     /// Change a node's body and a Project's Brief (stage 3), always at a
@@ -137,12 +136,21 @@ pub enum Scope {
     /// stays `nodes:read`'s.
     #[serde(rename = "tags:write")]
     TagsWrite,
-    /// Correct a note that was written with a token (#520, owner decision
-    /// 2026-12-21), its text and its date, at the version that was read.
-    /// Never a note typed in the app, never a colour, never a delete. Its own scope, implied by
-    /// nothing: a note has no versions, so the words replaced are gone.
+    /// Change the words or the date of a note the owner wrote, typed in the
+    /// app or not (#520; owner decision 2026-12-23, which lifted "only a note written
+    /// with a token"), at the version that was read. Never a colour, never
+    /// a delete. Its own scope, implied by nothing: a note has no versions,
+    /// so the words replaced are gone.
     #[serde(rename = "notes:edit")]
     NotesEdit,
+    /// Delete a note its owner may delete in the app, typed there or not
+    /// (owner decision, 2026-12-23: the owner writes through an assistant,
+    /// so who typed a note says nothing about whose it is), at the version
+    /// that was read. Never a restore. Its own scope, implied by nothing: a
+    /// token that adds or corrects notes must not also be able to take
+    /// them off a node.
+    #[serde(rename = "notes:delete")]
+    NotesDelete,
 }
 
 /// The largest file a token may upload: the app's own limit (#517, owner
@@ -181,6 +189,7 @@ impl Scope {
         Scope::FilesDelete,
         Scope::NodesRename,
         Scope::NotesEdit,
+        Scope::NotesDelete,
     ];
 
     #[must_use]
@@ -206,6 +215,7 @@ impl Scope {
             Scope::FilesDelete => "files:delete",
             Scope::NodesRename => "nodes:rename",
             Scope::NotesEdit => "notes:edit",
+            Scope::NotesDelete => "notes:delete",
         }
     }
 
@@ -238,6 +248,7 @@ impl Scope {
             Scope::FilesDelete => "delete files",
             Scope::NodesRename => "rename nodes",
             Scope::NotesEdit => "correct notes",
+            Scope::NotesDelete => "delete notes",
         }
     }
 
@@ -251,8 +262,8 @@ impl Scope {
                  export stay closed."
             }
             Scope::NotesWrite => {
-                "Add notes to nodes you can edit. It can't change or delete a note (changing \
-                 one is notes:edit), and each note it adds says so in History."
+                "Add notes to nodes you can edit. It can't change or delete a note (those \
+                 are notes:edit and notes:delete), and each note it adds says so in History."
             }
             Scope::NodesWrite => {
                 "Change the body of a node you can edit, and a Project's Brief, always at the \
@@ -333,11 +344,19 @@ impl Scope {
                  node, as after a rename in the app."
             }
             Scope::NotesEdit => {
-                "Change the text or the date of a note that was written with a token, on a node you can \
-                 still edit, at the version it read. Never a note typed in the app, and \
-                 never its colour. A note has no versions: the words it replaces are gone. \
-                 The note says its words were edited and names this token to you. A token can't \
-                 delete a note; to read one it needs nodes:read."
+                "Change the text or the date of a note of yours, typed in the app or written \
+                 with a token, on a node you can still edit, at the version it read. Never its colour. A note \
+                 has no versions: the words it replaces are gone. The note says its words were edited \
+                 and names this token to you. Deleting a note needs notes:delete; to read one \
+                 it needs nodes:read."
+            }
+            Scope::NotesDelete => {
+                "Delete a note you could delete in the app, typed there or written with a \
+                 token, at the version it read: your own on a node you can edit, and anyone's \
+                 on a node you own. The note leaves History with nothing to say so. It stays \
+                 in the trash for 30 days, but the app has no page for the trash, and a token \
+                 can't restore a note. To read one it \
+                 needs nodes:read."
             }
             Scope::ProjectsClose => {
                 "Close a Project you can edit, as complete or cancelled; it needs nodes:write \
@@ -385,10 +404,14 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     // notes:write (stage 2): adding a note, never changing or deleting one.
     ("POST", "/nodes/{node_id}/notes", Scope::NotesWrite),
     ("POST", "/notes", Scope::NotesWrite),
-    // notes:edit (#520): the text and date of a token-written note, at its version
-    // (`note_edit_refusal`; the rest is the repo's `correct`). Delete and
-    // restore stay closed.
+    // notes:edit (#520): the text and date of the owner's note, at its version
+    // (`note_edit_refusal`; the rest is the repo's `correct`).
     ("PATCH", "/notes/{note_id}", Scope::NotesEdit),
+    // notes:delete: a note to the trash, by the session's own rule, at its
+    // version (`NOTE_DELETE_NEEDS_VERSION`; the rest is the repo's
+    // `delete_at`).
+    // The restore stays closed: it could bring back what a person deleted.
+    ("DELETE", "/notes/{note_id}", Scope::NotesDelete),
     // nodes:write (stage 3): a body (and nothing else of the node, checked
     // in the route; a title also needs `nodes:rename`, `rename_refusal`)
     // and a Brief, each at a stated version.
@@ -503,7 +526,14 @@ pub fn note_edit_refusal(color_sent: bool, version_sent: bool) -> Option<&'stati
     )
 }
 
-/// The 412 of a token's edit of a note changed since it was read.
+/// The 422 of a token's `DELETE /notes/{note_id}` that names no version,
+/// from the request alone. The version is required: the note may
+/// have been edited since, and a token must not delete words it has not
+/// seen.
+pub const NOTE_DELETE_NEEDS_VERSION: &str =
+    "a token's delete must carry ?expected_updated_at=, the note's updated_at as it read it";
+
+/// The 412 of a token's edit or delete of a note changed since it was read.
 pub const NOTE_CHANGED: &str =
     "the note changed since it was read; read it again and send its updated_at";
 
@@ -1491,6 +1521,30 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_note_is_its_own_scope_and_no_token_restores_one() {
+        assert_eq!(Scope::parse("notes:delete"), Some(Scope::NotesDelete));
+        for s in Scope::ALL {
+            assert_eq!(
+                token_may_call(&[*s], "DELETE", "/api/notes/{note_id}"),
+                *s == Scope::NotesDelete,
+                "{s:?}"
+            );
+            // The restore is nobody's.
+            assert!(
+                !token_may_call(&[*s], "POST", "/api/notes/{note_id}/restore"),
+                "{s:?}"
+            );
+            // Ticking anything else doesn't bring it.
+            if *s != Scope::NotesDelete {
+                assert!(
+                    !ticked(&[], *s, true).contains(&Scope::NotesDelete),
+                    "{s:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn nodes_read_only_reads_and_notes_write_only_adds_notes() {
         for (m, p, s) in ROUTES {
             match s {
@@ -1557,6 +1611,9 @@ mod tests {
                 Scope::NotesEdit => {
                     assert!(*m == "PATCH" && *p == "/notes/{note_id}", "{m} {p}");
                 }
+                Scope::NotesDelete => {
+                    assert!(*m == "DELETE" && *p == "/notes/{note_id}", "{m} {p}");
+                }
                 Scope::TasksWrite => assert!(
                     (*m == "POST" && ["/nodes/{node_id}/tasks", "/tasks"].contains(p))
                         || (*m == "PATCH" && *p == "/tasks/{id}"),
@@ -1595,8 +1652,8 @@ mod tests {
                 ),
             }
         }
-        // No token deletes or restores a note, and `notes:write` adds
-        // nothing else. The edit is `notes:edit`'s alone (#520).
+        // No token restores a note, and `notes:write` adds nothing else.
+        // The edit is `notes:edit`'s alone (#520).
         for s in Scope::ALL {
             assert_eq!(
                 token_may_call(&[*s], "PATCH", "/api/notes/{note_id}"),
@@ -1605,7 +1662,6 @@ mod tests {
             );
         }
         for (m, p) in [
-            ("DELETE", "/api/notes/{note_id}"),
             ("POST", "/api/notes/{note_id}/restore"),
             ("POST", "/api/notes/feed"),
             ("DELETE", "/api/nodes/{id}"),

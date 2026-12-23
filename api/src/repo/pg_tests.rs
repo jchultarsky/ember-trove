@@ -20378,13 +20378,13 @@ mod mentions {
         assert_eq!(brief_rows(&pool, node).await, [bea.id]);
     }
 
-    /// #520: a token corrects only a note that was written with a token,
-    /// only as its author while they still edit the node, and only at the
+    /// #520: a token corrects a note, typed in the app or not, only as its
+    /// author while they still edit the node, and only at the
     /// version it read. The colour and `created_at` stay, `edited_at` is
     /// stamped, the mark becomes the editing token's, and the mentions
     /// follow the note's ordinary rule.
     #[sqlx::test(migrations = "../migrations")]
-    async fn a_token_corrects_only_a_token_written_note_at_the_version_it_read(pool: PgPool) {
+    async fn a_token_corrects_its_owners_notes_at_the_version_it_read(pool: PgPool) {
         use crate::repo::note::NoteActor;
         use common::note::ViaToken;
         let notes = PgNoteRepo::new(pool.clone());
@@ -20448,16 +20448,17 @@ mod mentions {
             }
         };
 
-        // A note typed in the app is never changed by a token, at its
-        // right version too: it reads as the missing one.
-        missing(
-            notes
-                .correct(typed.id, alice, "changed", None, typed.updated_at, &second)
-                .await,
-            "typed",
-        );
-        assert_eq!(stored(typed.id).await.0, "typed by hand");
-        // Nor one that does not exist.
+        // A note typed in the app is corrected too (owner decision,
+        // 2026-12-23), and carries the token's mark from then on.
+        let changed = notes
+            .correct(typed.id, alice, "changed", None, typed.updated_at, &second)
+            .await
+            .expect("a typed note");
+        assert_eq!(changed.created_at, typed.created_at);
+        assert!(changed.edited_at.is_some());
+        let (body, _, mark, _) = stored(typed.id).await;
+        assert_eq!((body.as_str(), mark), ("changed", Some(second.id)));
+        // One that does not exist.
         missing(
             notes
                 .correct(
@@ -20471,7 +20472,7 @@ mod mentions {
                 .await,
             "missing",
         );
-        // Nor by anyone but its author, an admin included, and they are
+        // Nobody but its author, an admin included, and they are
         // not told that the version was wrong either.
         for (who, admin) in [("mallory", false), ("mallory", true)] {
             for version in [written.updated_at, written.created_at] {
@@ -20603,6 +20604,156 @@ mod mentions {
                 .await,
             "share ended",
         );
+    }
+
+    /// A token's delete reaches the notes its owner may delete in the app,
+    /// typed or not, and only at the version it read. The note goes to the
+    /// trash, where a session can restore it.
+    #[sqlx::test(migrations = "../migrations")]
+    async fn a_token_deletes_the_notes_its_owner_may_at_the_version_it_read(pool: PgPool) {
+        use crate::repo::note::NoteActor;
+        use common::note::ViaToken;
+        let notes = PgNoteRepo::new(pool.clone());
+        let via = ViaToken {
+            id: Uuid::new_v4(),
+            name: "Muse".into(),
+        };
+        let alice = NoteActor {
+            subject: "alice",
+            admin: false,
+        };
+        let write = |node: NodeId, owner: &'static str, via: Option<ViaToken>| {
+            let notes = PgNoteRepo::new(pool.clone());
+            async move {
+                notes
+                    .create_via(
+                        node,
+                        owner,
+                        CreateNoteRequest {
+                            body: "a note".to_string(),
+                            color: "default".to_string(),
+                            dated_at: None,
+                        },
+                        via.as_ref(),
+                    )
+                    .await
+                    .expect("note")
+            }
+        };
+        let live = |id: NoteId| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT deleted_at IS NULL FROM node_notes WHERE id = $1",
+                )
+                .bind(id.0)
+                .fetch_one(&pool)
+                .await
+                .expect("row")
+            }
+        };
+        let missing = |r: Result<(), EmberTroveError>, what: &str| match r {
+            Err(EmberTroveError::NotFound(m)) => assert_eq!(m, "note not found", "{what}"),
+            other => panic!("{what}: {other:?}"),
+        };
+
+        let node = a_node(&pool, "alice", "Journal").await;
+        share(&pool, node, "alice", "bob").await;
+        let written = write(node, "alice", Some(via.clone())).await;
+        let typed = write(node, "alice", None).await;
+        let bobs = write(node, "bob", Some(via.clone())).await;
+
+        missing(
+            notes
+                .delete_at(NoteId(Uuid::new_v4()), alice, written.updated_at)
+                .await,
+            "missing",
+        );
+        // Not a stranger, nor a co-editor who didn't write it, right
+        // version or not: the version tells them nothing.
+        let stale = written.updated_at - common::when::Duration::seconds(1);
+        for subject in ["bob", "mallory"] {
+            for version in [written.updated_at, stale] {
+                let who = NoteActor {
+                    subject,
+                    admin: false,
+                };
+                missing(
+                    notes.delete_at(written.id, who, version).await,
+                    "someone else",
+                );
+            }
+        }
+        for id in [typed.id, written.id, bobs.id] {
+            assert!(live(id).await);
+        }
+
+        // One typed in the app, and a co-editor's on a node alice owns.
+        for note in [&typed, &bobs] {
+            notes
+                .delete_at(note.id, alice, note.updated_at)
+                .await
+                .expect("deleted");
+            assert!(!live(note.id).await);
+        }
+
+        // An edit in the app since: 412, and the owner's words stay.
+        let edited = notes
+            .update(
+                written.id,
+                alice,
+                UpdateNoteRequest {
+                    body: "my own words now".to_string(),
+                    color: "default".to_string(),
+                    dated_at: None,
+                },
+            )
+            .await
+            .expect("edited in the app");
+        match notes.delete_at(written.id, alice, written.updated_at).await {
+            Err(EmberTroveError::PreconditionFailed(m)) => {
+                assert_eq!(m, common::api_token::NOTE_CHANGED);
+            }
+            other => panic!("stale: {other:?}"),
+        }
+        assert!(live(written.id).await);
+
+        // The delete itself, once.
+        notes
+            .delete_at(written.id, alice, edited.updated_at)
+            .await
+            .expect("deleted");
+        assert!(!live(written.id).await);
+        let trashed: Timestamp =
+            sqlx::query_scalar("SELECT updated_at FROM node_notes WHERE id = $1")
+                .bind(written.id.0)
+                .fetch_one(&pool)
+                .await
+                .expect("version");
+        missing(
+            notes.delete_at(written.id, alice, trashed).await,
+            "already in the trash",
+        );
+        // It is the ordinary trash: a session's restore brings it back.
+        let back = notes.restore(written.id, alice).await.expect("restored");
+        assert_eq!(back.body, "my own words now");
+
+        // An author who no longer edits the node deletes nothing there.
+        let left = write(node, "bob", None).await;
+        sqlx::query("DELETE FROM permissions WHERE node_id = $1 AND subject_id = 'bob'")
+            .bind(node.0)
+            .execute(&pool)
+            .await
+            .expect("share ended");
+        let bob = NoteActor {
+            subject: "bob",
+            admin: false,
+        };
+        missing(
+            notes.delete_at(left.id, bob, left.updated_at).await,
+            "share ended",
+        );
+        assert!(live(left.id).await);
     }
 }
 

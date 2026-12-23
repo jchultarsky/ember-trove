@@ -540,7 +540,8 @@ CI job is too slow a feedback loop for selector work.
   are `{ also: ['nodes:create', …] }` (anchored names).
   A `notes:edit` token is `{ also: ['notes:edit'] }`: its PATCH needs
   the note's `updated_at` from `GET /api/nodes/{id}/notes`, read with a
-  `nodes:read` token or the session (#520).
+  `nodes:read` token or the session (#520). A `notes:delete` token is
+  `{ also: ['notes:delete'] }`; its DELETE takes the version as `params`.
   A `people:read` token is `{ peopleRead: true }`; its people are named
   `e2e tok person …` and `wipePeople` removes them before and after.
 

@@ -11,6 +11,11 @@ review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
+- **Tokens delete and correct any of their owner's notes** (owner
+  decisions, 2026-12-23; not released): the new `notes:delete` scope, and
+  `notes:edit` without its "written with a token" limit. The owner writes
+  through an assistant, so the mark says how, not whose. No page shows the
+  trash: a token's delete is undone by `POST /api/notes/{id}/restore`.
 - **Built, not released: a note's own date** (PR #532; owner decision
   2026-12-23; migration 083, backup format 29). `node_notes.dated_at` is
   the date an author gives a note; its place is `Note::at()`. It reverses

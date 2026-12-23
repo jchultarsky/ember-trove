@@ -161,14 +161,14 @@ pub trait NoteRepo: Send + Sync {
     ) -> Result<Note, EmberTroveError>;
 
     /// A token's correction of a note (#520, `notes:edit`): its words and
-    /// its date, and only of a note that was written with a token, by its
+    /// its date, of a note typed in the app or not, by its
     /// author while they can still write on its node ([`NoteRepo::update`]'s
     /// rule), at the version `expected` (the `updated_at` that was read).
     /// The colour stays; the mark becomes `via`. Its date moves as in
     /// [`NoteRepo::update`]: `None` leaves it, `Some(None)` clears it.
     ///
     /// A note the actor may not correct this way (hidden, not theirs,
-    /// typed in the app, in the trash, missing) is `NotFound`, in the same
+    /// in the trash, missing) is `NotFound`, in the same
     /// words. Only for one they may is a changed version told apart:
     /// `PreconditionFailed`.
     async fn correct(
@@ -184,6 +184,19 @@ pub trait NoteRepo: Send + Sync {
     /// Soft-delete a note (tombstone; restorable): its author while they
     /// can still write on its node, or an owner of the node.
     async fn delete(&self, note_id: NoteId, actor: NoteActor<'_>) -> Result<(), EmberTroveError>;
+
+    /// [`NoteRepo::delete`], by the same rule, at the version `expected`
+    /// (the `updated_at` that was read): a token's delete (`notes:delete`).
+    ///
+    /// `PreconditionFailed` when the note changed since, told only to
+    /// someone who may delete it; for anyone else it is `NotFound`, in the
+    /// same words as a missing note.
+    async fn delete_at(
+        &self,
+        note_id: NoteId,
+        actor: NoteActor<'_>,
+        expected: Timestamp,
+    ) -> Result<(), EmberTroveError>;
 
     /// Un-delete a tombstoned note. The same rule as [`NoteRepo::delete`].
     async fn restore(&self, note_id: NoteId, actor: NoteActor<'_>)
@@ -226,6 +239,32 @@ impl PgNoteRepo {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// Soft delete: tombstone the row so it can be restored. The one
+    /// statement behind a session's delete (`expected` is `None`) and a
+    /// token's, so the two can't differ in whose notes they reach.
+    /// Whether a row was written.
+    async fn tombstone(
+        &self,
+        note_id: NoteId,
+        actor: NoteActor<'_>,
+        expected: Option<Timestamp>,
+    ) -> Result<bool, EmberTroveError> {
+        let result = sqlx::query(AssertSqlSafe(format!(
+            "UPDATE node_notes SET deleted_at = now()
+             WHERE id = $1 AND deleted_at IS NULL AND {may}
+               AND ($4::timestamptz IS NULL OR updated_at = $4)",
+            may = may_remove("node_notes", 2, 3),
+        )))
+        .bind(note_id.0)
+        .bind(actor.subject)
+        .bind(actor.admin)
+        .bind(expected)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| EmberTroveError::Internal(format!("delete note failed: {e}")))?;
+        Ok(result.rows_affected() > 0)
     }
 }
 
@@ -451,8 +490,7 @@ impl NoteRepo for PgNoteRepo {
         // The scan stays out of the transaction, as for `update`.
         let mentioned = common::mention::mentioned_ids(body);
         let mut tx = self.pool.begin().await.map_err(db_err)?;
-        // SECURITY (#520): the rights, "written with a token" and the
-        // version are all in the statement that writes. `color` is not
+        // SECURITY (#520): the rights and the version are both in the statement that writes. `color` is not
         // written. The mark's two columns are set together.
         let row = sqlx::query_as::<_, NoteRow>(AssertSqlSafe(format!(
             r#"
@@ -463,7 +501,6 @@ impl NoteRepo for PgNoteRepo {
                 dated_at = CASE WHEN $8::bool THEN $9::timestamptz ELSE dated_at END,
                 via_token_id = $5, via_token_name = $6
             WHERE id = $2 AND deleted_at IS NULL AND {may}
-              AND via_token_id IS NOT NULL
               AND updated_at = $7
             RETURNING {cols}
             "#,
@@ -485,12 +522,11 @@ impl NoteRepo for PgNoteRepo {
 
         let Some(row) = row else {
             // Told apart only for a note this actor could have corrected:
-            // the same rights and the same "written with a token", without
+            // the same rights, without
             // the version. Anything else is the missing note.
             let theirs: bool = sqlx::query_scalar(AssertSqlSafe(format!(
                 "SELECT EXISTS (SELECT 1 FROM node_notes
-                  WHERE id = $1 AND deleted_at IS NULL AND {may}
-                    AND via_token_id IS NOT NULL)",
+                  WHERE id = $1 AND deleted_at IS NULL AND {may})",
                 may = author_may_write("node_notes", 2, 3),
             )))
             .bind(note_id.0)
@@ -515,22 +551,39 @@ impl NoteRepo for PgNoteRepo {
     }
 
     async fn delete(&self, note_id: NoteId, actor: NoteActor<'_>) -> Result<(), EmberTroveError> {
-        // Soft delete: tombstone the row so the undo toast can restore it.
-        let result = sqlx::query(AssertSqlSafe(format!(
-            "UPDATE node_notes SET deleted_at = now()
-             WHERE id = $1 AND deleted_at IS NULL AND {may}",
+        if self.tombstone(note_id, actor, None).await? {
+            Ok(())
+        } else {
+            Err(EmberTroveError::NotFound("note not found".to_string()))
+        }
+    }
+
+    async fn delete_at(
+        &self,
+        note_id: NoteId,
+        actor: NoteActor<'_>,
+        expected: Timestamp,
+    ) -> Result<(), EmberTroveError> {
+        if self.tombstone(note_id, actor, Some(expected)).await? {
+            return Ok(());
+        }
+        // Told apart only for a note this actor could have deleted.
+        let theirs: bool = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT EXISTS (SELECT 1 FROM node_notes
+              WHERE id = $1 AND deleted_at IS NULL AND {may})",
             may = may_remove("node_notes", 2, 3),
         )))
         .bind(note_id.0)
         .bind(actor.subject)
         .bind(actor.admin)
-        .execute(&self.pool)
+        .fetch_one(&self.pool)
         .await
         .map_err(|e| EmberTroveError::Internal(format!("delete note failed: {e}")))?;
-        if result.rows_affected() == 0 {
-            return Err(EmberTroveError::NotFound("note not found".to_string()));
-        }
-        Ok(())
+        Err(if theirs {
+            EmberTroveError::PreconditionFailed(common::api_token::NOTE_CHANGED.to_string())
+        } else {
+            EmberTroveError::NotFound("note not found".to_string())
+        })
     }
 
     async fn restore(
