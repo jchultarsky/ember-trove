@@ -229,6 +229,13 @@ CI job is too slow a feedback loop for selector work.
   The "edited" mark is `note-edited`. Status, state, cascade and Brief
   lines are **not** in `node-activity` any more: that is the audit trail.
   Body versions are `node-versions`, titled "Versions".
+- **A note's date** (history.spec.ts): the boxes are `note-date`, holding
+  `note-date-day` and `note-date-time`; set them with `fill`
+  (`localISO(-n)`, `HH:MM`), never by typing. A new note's form shows them
+  after "Set an earlier date" ("Use now" takes them away); a note's editor
+  has them open, with "Use the date it was added" while they say another
+  moment. A dated note has `note-added`: absent otherwise
+  (`toHaveCount(0)`). Read the order from the ids under `expect.poll`.
 - **Links not shown** (#349, hidden_links.spec.ts): the header marker is
   `node-links-not-shown`, the line in Connections `links-not-shown`, its
   confirmation `getByRole('group', { name: 'Confirm remove' })`. To see

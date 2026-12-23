@@ -1,4 +1,4 @@
-use crate::when::Timestamp;
+use crate::when::{Duration, Timestamp};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -25,9 +25,15 @@ pub struct Note {
     /// "default" means neutral / no colour.
     #[serde(default = "default_note_color")]
     pub color: String,
-    /// When the note was written: its place in the chronology (§9.2).
-    /// Never moved, by an edit or by anything else.
+    /// When the note was written. Never moved, by an edit or by anything
+    /// else: a note given another date still says when it was added.
     pub created_at: Timestamp,
+    /// The date its author gave it (§9.2; owner request, 2026-12-23):
+    /// when what it records took place, for a note written down later.
+    /// `None` for a note that stands where it was written. Read a note's
+    /// place through [`Note::at`], never from one of the two dates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dated_at: Option<Timestamp>,
     /// When the row was last written, for any reason (an edit, a colour,
     /// a trip through the trash). Nothing a person reads: "edited" is
     /// [`Self::edited_at`].
@@ -48,6 +54,14 @@ pub struct Note {
 }
 
 impl Note {
+    /// The note's place in the chronology (§9.2): the date its author
+    /// gave it, else when it was written. `place` in the API's
+    /// `repo/note.rs` is the same rule in SQL.
+    #[must_use]
+    pub fn at(&self) -> Timestamp {
+        self.dated_at.unwrap_or(self.created_at)
+    }
+
     /// How a note added with a token says so on the page: with the
     /// token's name for its author, plainly for anyone else. `None` for a
     /// note typed in the app.
@@ -63,6 +77,24 @@ impl Note {
             self.via_token_name = None;
         }
     }
+}
+
+/// How far ahead of the server's clock a note's date may be: a browser's
+/// clock can run a little fast.
+const CLOCK_SLACK: Duration = Duration::minutes(5);
+/// The oldest year a note can be dated to. A guard against a slip (year
+/// 0202), not a statement about history.
+const OLDEST_YEAR: i32 = 1900;
+
+/// Why a note can't carry the date `at`, or `None` when it can. A note
+/// records what took place (§9.2), so its date is not in the future; what
+/// is to come is an Event (§11). Names the rule, never the value.
+#[must_use]
+pub fn date_refusal(at: Timestamp, now: Timestamp) -> Option<&'static str> {
+    if at > now + CLOCK_SLACK {
+        return Some("a note's date can't be in the future; add an event for what is to come");
+    }
+    (at.date().year() < OLDEST_YEAR).then_some("a note's date must be in 1900 or later")
 }
 
 /// The token a note is added with (#412, stage 2), recorded on the note.
@@ -167,6 +199,11 @@ pub struct CreateNoteRequest {
     #[garde(length(min = 1, max = 20))]
     #[serde(default = "default_note_color")]
     pub color: String,
+    /// The date to file the note under, when it isn't now
+    /// ([`Note::dated_at`]; the routes check [`date_refusal`]).
+    #[garde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dated_at: Option<Timestamp>,
 }
 
 /// `POST /notes`: a note on a node, chosen in the request. A note always
@@ -184,10 +221,10 @@ pub struct CreateFeedNoteRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum NoteSort {
-    /// Newest created first (default).
+    /// Newest first (default), by the note's date ([`Note::at`]).
     #[default]
     Newest,
-    /// Oldest created first.
+    /// Oldest first, by the same date.
     Oldest,
     /// Most recently edited first: by the date a note's words last
     /// changed, or the date it was written if they never did. The wire
@@ -212,9 +249,11 @@ impl NoteSort {
 pub struct NoteFeedParams {
     /// Filter to a specific node (UUID string).
     pub node_id: Option<String>,
-    /// Inclusive lower bound on `created_at` (`YYYY-MM-DD`).
+    /// Lower bound on the note's date, [`Note::at`], included: an instant
+    /// (RFC 3339), or a day (`YYYY-MM-DD`, UTC).
     pub from: Option<String>,
-    /// Inclusive upper bound on `created_at` (`YYYY-MM-DD`).
+    /// Upper bound on the note's date, [`Note::at`]: an instant (RFC 3339),
+    /// not included, or a day (`YYYY-MM-DD`, UTC), all of it included.
     pub to: Option<String>,
     /// Case-insensitive substring filter on the note body.
     pub q: Option<String>,
@@ -235,6 +274,16 @@ pub struct UpdateNoteRequest {
     #[garde(length(min = 1, max = 20))]
     #[serde(default = "default_note_color")]
     pub color: String,
+    /// The note's date ([`Note::dated_at`]). Absent = leave it (a tab
+    /// from before the field), null = back to when it was written, a
+    /// value = that date.
+    #[garde(skip)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::task::deser_double_opt"
+    )]
+    pub dated_at: Option<Option<Timestamp>>,
 }
 
 /// Shown when a note has no text to use as its collapsed title.
@@ -377,7 +426,6 @@ fn strip_lone_emphasis(text: &str) -> String {
 #[cfg(test)]
 mod edited_tests {
     use super::*;
-    use crate::when::Duration;
 
     fn at(secs: i64, millis: i64) -> Timestamp {
         let base = Timestamp::utc(2026, 3, 1, 9, 0, 0).expect("a date");
@@ -416,6 +464,45 @@ mod edited_tests {
     }
 
     #[test]
+    fn a_notes_date_is_never_in_the_future() {
+        let now = at(0, 0);
+        assert_eq!(date_refusal(now, now), None);
+        assert_eq!(date_refusal(at(-86_400 * 400, 0), now), None);
+        // A browser's clock may run a little ahead of the server's.
+        assert_eq!(date_refusal(at(300, 0), now), None);
+        assert!(date_refusal(at(301, 0), now).is_some_and(|why| why.contains("future")));
+        // A slip of the keyboard, not a date.
+        let slip = Timestamp::utc(202, 1, 1, 0, 0, 0).expect("a date");
+        assert!(date_refusal(slip, now).is_some_and(|why| why.contains("1900")));
+        let oldest = Timestamp::utc(1900, 1, 1, 0, 0, 0).expect("a date");
+        assert_eq!(date_refusal(oldest, now), None);
+    }
+
+    /// An edit from a tab that doesn't know the field must not take a
+    /// note's date away: absent and null are two different things.
+    #[test]
+    fn an_edit_says_nothing_about_the_date_or_clears_it_or_sets_it() {
+        let read = |date: &str| {
+            serde_json::from_str::<UpdateNoteRequest>(&format!(r#"{{"body":"x"{date}}}"#))
+                .expect("a request")
+                .dated_at
+        };
+        assert_eq!(read(""), None);
+        assert_eq!(read(r#","dated_at":null"#), Some(None));
+        assert_eq!(
+            read(r#","dated_at":"2026-03-01T09:00:00Z""#),
+            Some(Some(at(0, 0)))
+        );
+        let silent = UpdateNoteRequest {
+            body: "x".into(),
+            color: "default".into(),
+            dated_at: None,
+        };
+        let sent = serde_json::to_value(&silent).expect("json");
+        assert!(sent.get("dated_at").is_none(), "{sent}");
+    }
+
+    #[test]
     fn a_tokens_name_is_told_to_the_notes_author_only() {
         let mut note = Note {
             id: NoteId(uuid::Uuid::from_u128(1)),
@@ -426,6 +513,7 @@ mod edited_tests {
             created_at: at(0, 0),
             updated_at: at(0, 0),
             edited_at: None,
+            dated_at: None,
             via_token: true,
             via_token_name: Some("Muse".into()),
         };
@@ -460,6 +548,7 @@ mod edited_tests {
             created_at: at(0, 0),
             updated_at: at(0, 0),
             edited_at: None,
+            dated_at: None,
             via_token: false,
             via_token_name: None,
         };

@@ -16,6 +16,13 @@ Dependabot ignores it until then.
   `notes:edit` without its "written with a token" limit. The owner writes
   through an assistant, so the mark says how, not whose. No page shows the
   trash: a token's delete is undone by `POST /api/notes/{id}/restore`.
+- **Built, not released: a note's own date** (PR #532; owner decision
+  2026-12-23; migration 083, backup format 29). `node_notes.dated_at` is
+  the date an author gives a note; its place is `Note::at()`. It reverses
+  ONTOLOGY §9.2's "their timestamp is not [editable]"; `created_at` is
+  kept and shown ("added"). Take the VM snapshot before the release. Known
+  effect: a note filed before the last event is not in the prep sheet's
+  "what changed since", which goes by the same date.
 
 - **v4.4.0 shipped 2026-12-22** (PRs #521, #523, #524; no migration):
   the usage report over time on Admin → Usage; the Agenda lists a task

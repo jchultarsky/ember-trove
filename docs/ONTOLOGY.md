@@ -717,10 +717,15 @@ developments — meeting notes, a microblog-like log entry.
   occurred events and status changes.
 - **Every document kind may carry notes**, as entries in its History
   (§3.2, §10). A "Project note" is simply a note on a Project.
-- **Notes are editable; their timestamp is not.** Editing a note keeps its
-  original timestamp — its place in the chronology — and the note shows
-  that it was edited. Note colours carry no meaning in the model.
-  "Edited" means the note's **words** changed: a colour, or a trip
+- **Notes are editable, and their author may date them** (owner decision,
+  2026-12-23). A note stands in the chronology where it was written, unless
+  its author gave it another date: when what it records took place, for
+  something written down late. When it was written is kept, never changed,
+  and shown beside the given date, to every reader. A note's date is never
+  in the future: what is to come is an Event (§11).
+- Editing a note's words does not move it, and the note shows that it was
+  edited. Note colours carry no meaning in the model.
+  "Edited" means the note's **words** changed: a colour, a date, or a trip
   through the trash and back, is not an edit. Only a note's author edits
   it, while they may still edit its node; they, the node's owner or an
   admin may remove it (§14).
@@ -945,7 +950,7 @@ so no question in this document is open:
 | Question | Settled as |
 |---|---|
 | Shared or role mailboxes under the email-identity rule | Company contact points, never People (§7.1) |
-| Project-note editing; note colour semantics | Editable, timestamp fixed, shown as edited; colours carry no meaning (§9.2) |
+| Project-note editing; note colour semantics | Editable, shown as edited; colours carry no meaning (§9.2). The timestamp was fixed until 2026-12-23: now its author may date a note, and when it was written stays shown |
 | What triggers promoting a Project note | The owner's judgment, by design — no trigger is defined (§9.2) |
 | Milestone: label on an Event or its own subtype | An Event labelled `milestone` in a Project Plan (§10) |
 | A create-node shortcut from an unresolved wiki link | An implementation option outside the ontology; kept in the product backlog |
@@ -1161,3 +1166,4 @@ model's semantics never widen what anyone can see or change.
 | 2026-12-03 | **The mixed graph** (§6; S13). Decided by the owner: the graph draws the caller's own People and Companies only (no admin bypass, and none of a shared Project's members); Tasks still to do, hidden until the legend shows them; a dragged Person, Company or Task keeps its place, per account; mentions are not drawn. Decided by the developer: the links are the stored rows (a membership with its role, a Person's link to a Company with the title, a Task to its node) and nothing is stored as a relation for the graph; a Task is drawn only with its node; the node page's small graph is unchanged | Owner and developer, S13 planning (#390) |
 | 2026-11-18 | How S8b is built. In the browser, as an ordinary edit of the existing Person: no new route, and the database's rule still decides on Save. The merge is made when their editor opens, against the Person as just read (or an unsaved edit of them the device had kept, which the review then says), never at the click. A typed name, company or position that differs is said and not used. Over a limit the entry is added and the save is refused in words until something is removed. A phone is the same number by its digits; notes are compared by whole lines and theirs stay to the letter; an address that belongs to a third Person is left out and said. Nothing is carried over that the device cannot keep, so backing out always has the typed input to go back to. **For S8c:** a Person save should carry the version it was based on, as a node save does | Developer, building S8b; in the plan the owner approved |
 | 2026-11-16 | An Area is never a `derived_from` origin (§6.5): new such links are refused, and Data health lists the old ones. Their fixes: the Area becomes the node's home where the kinds allow and it has none; a Reference, never contained, is linked as a source of the Area (the link converted and turned round); otherwise the link is removed. "Active", in the delete and archive warning of §6.3, means not archived and not a complete or cancelled Project. The delete warning is a count of links from such nodes that the reader can see, apart from what the delete destroys. A node's links are shown in named groups, and a remove control only where the remove would pass | Developer, building S7a (#342); in the plan the owner approved |
+| 2026-12-23 | **A note's author may date it** (§9.2), so that something remembered late stands where it took place. It reverses the ruling that a note's timestamp is not editable (§13). Decided by the developer: when the note was written is kept and shown beside a given date ("added"), to every reader; a date is never in the future, which is an Event's; giving one is not an edit of the words; the author alone sets it, under the rule for the words | Owner; details by the developer |

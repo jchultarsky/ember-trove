@@ -169,6 +169,7 @@ async fn convert_capture(
             Destination::Note {
                 node_id,
                 req: CreateNoteRequest {
+                    dated_at: None,
                     body,
                     color: "default".to_string(),
                 },

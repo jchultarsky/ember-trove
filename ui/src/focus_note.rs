@@ -58,6 +58,18 @@ pub fn pending_focus_note() -> Option<String> {
     url.search_params().get("note").filter(|s| !s.is_empty())
 }
 
+/// Scroll to a note that is on the page and flash it: one that was just
+/// given a date has moved in the History, or just arrived in it. One try,
+/// a moment later, when the list has been drawn.
+pub fn reveal_note(id: uuid::Uuid) {
+    gloo_timers::callback::Timeout::new(100, move || {
+        if let Some(win) = web_sys::window() {
+            try_focus_note(&id.to_string(), &win);
+        }
+    })
+    .forget();
+}
+
 fn try_focus_note(note_id: &str, win: &web_sys::Window) {
     let Some(doc) = win.document() else {
         return;

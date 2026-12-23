@@ -136,8 +136,8 @@ pub enum Scope {
     /// stays `nodes:read`'s.
     #[serde(rename = "tags:write")]
     TagsWrite,
-    /// Change the words of a note the owner wrote, typed in the app or not
-    /// (#520; owner decision 2026-12-23, which lifted "only a note written
+    /// Change the words or the date of a note the owner wrote, typed in the
+    /// app or not (#520; owner decision 2026-12-23, which lifted "only a note written
     /// with a token"), at the version that was read. Never a colour, never
     /// a delete. Its own scope, implied by nothing: a note has no versions,
     /// so the words replaced are gone.
@@ -344,9 +344,9 @@ impl Scope {
                  node, as after a rename in the app."
             }
             Scope::NotesEdit => {
-                "Change the text of a note of yours, typed in the app or written with a token, \
-                 on a node you can still edit, at the version it read. Never its colour. A note \
-                 has no versions: the words it replaces are gone. The note says it was edited \
+                "Change the text or the date of a note of yours, typed in the app or written \
+                 with a token, on a node you can still edit, at the version it read. Never its colour. A note \
+                 has no versions: the words it replaces are gone. The note says its words were edited \
                  and names this token to you. Deleting a note needs notes:delete; to read one \
                  it needs nodes:read."
             }
@@ -404,7 +404,7 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     // notes:write (stage 2): adding a note, never changing or deleting one.
     ("POST", "/nodes/{node_id}/notes", Scope::NotesWrite),
     ("POST", "/notes", Scope::NotesWrite),
-    // notes:edit (#520): the text of the owner's note, at its version
+    // notes:edit (#520): the text and date of the owner's note, at its version
     // (`note_edit_refusal`; the rest is the repo's `correct`).
     ("PATCH", "/notes/{note_id}", Scope::NotesEdit),
     // notes:delete: a note to the trash, by the session's own rule, at its
@@ -519,7 +519,7 @@ pub fn rename_refusal(
 #[must_use]
 pub fn note_edit_refusal(color_sent: bool, version_sent: bool) -> Option<&'static str> {
     if color_sent {
-        return Some("a token may change a note's text only, not its colour");
+        return Some("a token may change a note's text and date, not its colour");
     }
     (!version_sent).then_some(
         "a token's edit must carry expected_updated_at, the note's updated_at as it read it",
