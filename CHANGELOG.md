@@ -8,6 +8,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Tooling
 
+- **CI lints the shell scripts and the workflow files** (owner decision,
+  2026-12-22). A new job runs `scripts/lint-scripts.sh`: shellcheck over
+  every tracked shell script and the git hooks, and actionlint over
+  `.github/workflows/`, both from images pinned by digest. Until now a
+  mistake in `release.yml` or `app-backup.sh` showed only when the release
+  or the backup failed. The existing files passed as they were. Run it
+  locally with Docker: `./scripts/lint-scripts.sh`.
 - **A release waits for CI** (owner decision, 2026-12-22: a reliable
   release over a fast one). The Release workflow's first job waits for the
   CI run on the tagged commit and passes only if it passed
