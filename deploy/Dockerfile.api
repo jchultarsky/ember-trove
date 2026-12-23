@@ -1,8 +1,9 @@
 # ── Stage 1: build ────────────────────────────────────────────────────────────
-# Pinned to rust-toolchain.toml's channel: images used to build with whatever
+# The tag is rust-toolchain.toml's channel: images used to build with whatever
 # `rust:latest` was, not the toolchain CI tests. Bump BOTH together.
-ARG RUST_VERSION=1.100
-FROM rust:${RUST_VERSION} AS builder
+# The digest is what is built from (2026-12-22): the tag is for people, and
+# Dependabot proposes the digest's bumps. Same line in both Dockerfiles.
+FROM rust:1.100@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS builder
 
 # Extra cargo features, e.g. "e2e-bypass" for the Playwright stack
 # (deploy/docker-compose.e2e.yml). Empty for production builds — the
@@ -36,7 +37,9 @@ RUN find common/src api/src -name '*.rs' -exec touch {} +
 RUN cargo build --release -p api ${CARGO_FEATURES:+--features "$CARGO_FEATURES"}
 
 # ── Stage 2: runtime ──────────────────────────────────────────────────────────
-FROM debian:trixie-slim
+# Pinned by digest (2026-12-22): a build is the same base every time, and a
+# newer one arrives as a Dependabot PR that CI builds and tests.
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 RUN apt-get update && apt-get install -y \
     ca-certificates wget \

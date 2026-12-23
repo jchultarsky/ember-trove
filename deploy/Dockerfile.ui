@@ -1,8 +1,9 @@
 # ── Stage 1: build WASM + static assets ──────────────────────────────────────
-# Pinned to rust-toolchain.toml's channel: images used to build with whatever
+# The tag is rust-toolchain.toml's channel: images used to build with whatever
 # `rust:latest` was, not the toolchain CI tests. Bump BOTH together.
-ARG RUST_VERSION=1.100
-FROM rust:${RUST_VERSION} AS builder
+# The digest is what is built from (2026-12-22): the tag is for people, and
+# Dependabot proposes the digest's bumps. Same line in both Dockerfiles.
+FROM rust:1.100@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS builder
 
 RUN apt-get update && apt-get install -y \
     pkg-config libssl-dev curl \
@@ -91,7 +92,9 @@ RUN trunk build --release --cargo-profile wasm-release
 # nginx-unprivileged runs as the unprivileged `nginx` user (uid 101) and binds
 # port 8080 instead of 80 — no root, no Linux capabilities required. The edge
 # proxy / ingress forwards to this container on 8080.
-FROM nginxinc/nginx-unprivileged:alpine
+# Pinned by digest (2026-12-22); the tag carries no version, so the digest
+# is the only thing that says which nginx this is.
+FROM nginxinc/nginx-unprivileged:alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
 
 # trunk outputs to dist/ relative to the ui crate directory
 COPY --from=builder /build/ui/dist /usr/share/nginx/html
