@@ -29,6 +29,15 @@ Dependabot ignores it until then.
   features by purpose; `common::usage_report`) followed on 2026-12-21,
   from the same counts: nothing new is stored (shipped in 4.4.0).
 
+- **v4.5.1 shipped 2026-12-22** (PRs #526 to #528; no migration; owner
+  decisions of the day, "reliable over fast"): the Release workflow waits
+  for CI on the tagged commit before it publishes or deploys anything
+  (`scripts/wait-for-ci.sh`); CI lints the shell scripts and workflows
+  (`scripts/lint-scripts.sh`); every image is `tag@sha256`. Production's
+  Postgres had run the 2026-02 image (16.13); this deploy recreated it.
+  **To check by 2027-01-05:** Dependabot opens digest PRs for the compose
+  images (proxy, Postgres). If not, those pins need another way.
+
 - **v4.5.0 shipped 2026-12-22** (PR #525; no migration; owner decisions
   of the day): the Agenda is My Day's one list of what to do next. It
   replaced the Today/Focus zone and the Overdue section: Overdue first,
