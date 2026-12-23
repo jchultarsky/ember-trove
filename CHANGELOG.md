@@ -30,6 +30,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   delete, so a token can't delete a note without a trace. The list of
   deleted notes is the caller's own, for an admin too, and no API token
   reaches it.
+- `ammonia`, which sanitizes rendered Markdown, is 4.2.7 (RUSTSEC-2026-0716,
+  published 2026-12-22). The app was not exposed: the flaw needs the `math`
+  and `set` tags allowed, and no renderer allows either.
 
 ## [4.6.0] - 2026-12-23
 
