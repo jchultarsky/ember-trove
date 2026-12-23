@@ -48,11 +48,9 @@ updates:
       actions-all:
         update-types: ["minor", "patch"]
 
-  # Base images in deploy/Dockerfile.api and deploy/Dockerfile.ui (2026-12-19).
-  # Today it has little to propose: `debian:trixie-slim` and
-  # `nginx-unprivileged:alpine` carry no version, and `rust` is set through
-  # ARG RUST_VERSION, which follows rust-toolchain.toml by hand. It starts to
-  # matter if a base image is given a versioned tag or a digest.
+  # Base images in deploy/Dockerfile.api and deploy/Dockerfile.ui. Each is
+  # named `tag@sha256:…` since 2026-12-22, so a rebuilt base (its security
+  # patches) is a PR here that CI builds and tests.
   - package-ecosystem: docker
     directory: "/deploy"
     schedule:
@@ -61,9 +59,18 @@ updates:
     open-pull-requests-limit: 3
     commit-message:
       prefix: "build(deps)"
+    ignore:
+      # The rust tag is rust-toolchain.toml's channel and CI's toolchain:
+      # they move together, by hand. Only its digest is Dependabot's.
+      - dependency-name: "rust"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   # Images named in deploy/docker-compose*.yml: the edge proxy (nginx), and
-  # the local stack's SeaweedFS and Keycloak (2026-12-19).
+  # the local stack's SeaweedFS and Keycloak (2026-12-19). By digest too
+  # since 2026-12-22, production's Postgres and proxy included. A reported
+  # Dependabot fault (dependabot-core #12855) is that `ignore` is not always
+  # honoured for an image named by digest: a PR that raises a version the
+  # rules below rule out is closed, not merged.
   - package-ecosystem: docker-compose
     directory: "/deploy"
     schedule:

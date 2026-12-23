@@ -1,6 +1,10 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    # By digest (2026-12-22). Until then nothing re-pulled this image, and
+    # production ran the build of 2026-02 (16.13) for ten months. A change
+    # of digest makes the next deploy recreate this container (a restart of
+    # a few seconds): take the VM snapshot first, as for a migration.
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     # Query statistics for performance work (P0, 2026-11-02):
     # pg_stat_statements keeps normalised statements ($1, never values) with
     # their timings; read them with scripts/perf/pg-top.sh. The extension is
@@ -81,12 +85,15 @@ services:
     restart: unless-stopped
 
   proxy:
-    # The stable branch, pinned to a minor so its security patches flow (the
-    # deploy pulls it every release, release.yml). The floating `nginx:alpine`
-    # was never re-pulled and sat on 1.29.6, an end-of-life mainline with
-    # fixed CVEs (TLS session-ticket forgery among them), 2026-11-02.
+    # The stable branch, by minor and by digest (2026-12-22). The digest is
+    # what runs; its security patches arrive as a Dependabot PR (weekly,
+    # docker-compose in .github/dependabot.yml) and go out with the release
+    # that follows. If those PRs stop coming, this image goes stale: check.
+    # The floating `nginx:alpine` was never re-pulled and sat on 1.29.6, an
+    # end-of-life mainline with fixed CVEs (TLS session-ticket forgery among
+    # them), 2026-11-02.
     # nginx.prod.conf uses `http2 on;`, which nginx before 1.25.1 rejects.
-    image: nginx:1.30-alpine
+    image: nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     ports:
       - "80:80"
       - "443:443"

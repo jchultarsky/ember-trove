@@ -6,6 +6,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **Every image is named by digest** (owner decision, 2026-12-22): the
+  Dockerfiles' bases (`rust`, `debian:trixie-slim`,
+  `nginx-unprivileged:alpine`) and the compose files' images (Postgres,
+  the proxy's nginx, SeaweedFS, Keycloak), each as `tag@sha256:…`. A build
+  is the same base every time, a changed upstream image can't arrive
+  unseen, and a newer one is a Dependabot PR that CI builds and tests.
+  The tradeoff: a base image's security patches no longer arrive by
+  themselves with the next build; they wait for that PR to be merged and a
+  release to be cut.
+- Production's Postgres image had never been re-pulled: it ran the build
+  of February 2026 (16.13). The pin names the current `16-alpine`, so the
+  next deploy recreates the database's container on it (a restart of a few
+  seconds). **Take the VM snapshot before that release.**
+
 ## [4.5.0] - 2026-12-22
 
 My Day is one list of what to do next: the Agenda. No migration.
