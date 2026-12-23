@@ -856,7 +856,7 @@ async fn search_ignores_soft_deleted_notes_and_tasks(pool: PgPool) {
         }
     }
     notes
-        .delete(note.id, note_actor("owner-a"))
+        .delete(note.id, note_actor("owner-a"), &actor("owner-a"))
         .await
         .expect("trash note");
     tasks.delete(task.id).await.expect("trash task");
@@ -1574,7 +1574,9 @@ async fn a_note_follows_its_nodes_rights_not_its_authors(pool: PgPool) {
             .map(|_| ())
     ));
     assert!(not_found(
-        notes.delete(note.id, note_actor("mallory")).await
+        notes
+            .delete(note.id, note_actor("mallory"), &actor("mallory"))
+            .await
     ));
 
     // Demoted to viewer: reading is all that is left.
@@ -1585,7 +1587,11 @@ async fn a_note_follows_its_nodes_rights_not_its_authors(pool: PgPool) {
             .await
             .map(|_| ())
     ));
-    assert!(not_found(notes.delete(note.id, note_actor("bob")).await));
+    assert!(not_found(
+        notes
+            .delete(note.id, note_actor("bob"), &actor("bob"))
+            .await
+    ));
 
     // Revoked: nothing.
     perms.revoke(grant.id, node.id).await.expect("revoke");
@@ -1595,20 +1601,27 @@ async fn a_note_follows_its_nodes_rights_not_its_authors(pool: PgPool) {
             .await
             .map(|_| ())
     ));
-    assert!(not_found(notes.delete(note.id, note_actor("bob")).await));
+    assert!(not_found(
+        notes
+            .delete(note.id, note_actor("bob"), &actor("bob"))
+            .await
+    ));
     assert_eq!(body_of(note.id).await, ("bob, edited".to_string(), false));
 
     // The node's owner removes it, and can bring it back; he can't.
     notes
-        .delete(note.id, note_actor("alice"))
+        .delete(note.id, note_actor("alice"), &actor("alice"))
         .await
         .expect("the node's owner deletes");
     assert!(not_found(
-        notes.restore(note.id, note_actor("bob")).await.map(|_| ())
+        notes
+            .restore(note.id, note_actor("bob"), &actor("bob"))
+            .await
+            .map(|_| ())
     ));
     assert!(body_of(note.id).await.1, "still deleted");
     notes
-        .restore(note.id, note_actor("alice"))
+        .restore(note.id, note_actor("alice"), &actor("alice"))
         .await
         .expect("the node's owner restores");
 
@@ -1640,7 +1653,249 @@ async fn a_note_follows_its_nodes_rights_not_its_authors(pool: PgPool) {
             .await
             .map(|_| ())
     ));
-    notes.delete(note.id, admin).await.expect("admin deletes");
+    notes
+        .delete(note.id, admin, &actor(admin.subject))
+        .await
+        .expect("admin deletes");
+}
+
+/// Owner decision, 2026-12-23: a note's delete and its restore are lines in
+/// its node's History, in the write's own transaction, with the note's
+/// date and never its words.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_notes_delete_and_restore_are_in_history_or_not_made(pool: PgPool) {
+    use super::activity::{ActivityRepo, PgActivityRepo};
+    use common::activity::{ActivityAction, ActivityScope};
+    let notes = PgNoteRepo::new(pool.clone());
+    let node = create_node(&pool, "alice", "Journal").await;
+    own(&pool, node.id, "alice").await;
+    let alice = note_actor("alice");
+    let dated = Timestamp::utc(2026, 11, 3, 9, 30, 0).expect("a date");
+    let note = notes
+        .create(
+            node.id,
+            "alice",
+            common::note::CreateNoteRequest {
+                dated_at: Some(dated),
+                body: "words nobody logs".to_string(),
+                color: "default".to_string(),
+            },
+        )
+        .await
+        .expect("note");
+    let lines = || async {
+        PgActivityRepo::new(pool.clone())
+            .list(node.id, 50, Some(ActivityScope::History))
+            .await
+            .expect("history")
+    };
+
+    let mut token = actor("alice");
+    token.metadata["via_token"] = serde_json::json!(true);
+    notes
+        .delete_at(note.id, alice, note.updated_at, &token)
+        .await
+        .expect("a token's delete");
+    notes
+        .restore(note.id, alice, &actor("alice"))
+        .await
+        .expect("restore");
+    let seen = lines().await;
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].action, ActivityAction::NoteRestored);
+    assert_eq!(seen[1].action, ActivityAction::NoteDeleted);
+    assert!(common::activity::made_with_token(&seen[1].metadata));
+    assert!(!common::activity::made_with_token(&seen[0].metadata));
+    for line in &seen {
+        assert_eq!(line.subject_id, "alice");
+        assert_eq!(line.metadata["note_id"], note.id.0.to_string());
+        assert_eq!(line.metadata["note_at"], dated.rfc3339());
+        assert!(!line.metadata.to_string().contains("words"));
+    }
+
+    // Refused, or nothing to do: no line.
+    assert!(
+        notes
+            .delete(note.id, note_actor("mallory"), &actor("mallory"))
+            .await
+            .is_err()
+    );
+    assert!(
+        notes
+            .restore(note.id, alice, &actor("alice"))
+            .await
+            .is_err()
+    );
+    assert_eq!(lines().await.len(), 2);
+
+    // Together or not at all.
+    sql(
+        &pool,
+        "ALTER TABLE activity_log ADD CONSTRAINT no_note_lines \
+         CHECK (action NOT IN ('note_deleted', 'note_restored')) NOT VALID",
+    )
+    .await;
+    assert!(notes.delete(note.id, alice, &actor("alice")).await.is_err());
+    assert_eq!(
+        notes
+            .list_for_node(node.id, alice)
+            .await
+            .expect("list")
+            .len(),
+        1,
+        "the note is still there"
+    );
+}
+
+/// The trash page's list: the reader's own deleted notes, and only those a
+/// restore would bring back. An admin reads their own too, never everyone's.
+#[sqlx::test(migrations = "../migrations")]
+async fn the_trash_lists_a_readers_own_notes_that_they_could_restore(pool: PgPool) {
+    let notes = PgNoteRepo::new(pool.clone());
+    let node = create_node(&pool, "alice", "Journal").await;
+    own(&pool, node.id, "alice").await;
+    let editor = |on: bool| {
+        let pool = pool.clone();
+        async move {
+            let q = if on {
+                "INSERT INTO permissions (node_id, subject_id, role, granted_by) \
+                 VALUES ($1, 'bob', 'editor', 'alice')"
+            } else {
+                "DELETE FROM permissions WHERE node_id = $1 AND subject_id = 'bob'"
+            };
+            sqlx::query(q)
+                .bind(node.id.0)
+                .execute(&pool)
+                .await
+                .expect(q);
+        }
+    };
+    editor(true).await;
+    let write = |owner: &'static str, body: &'static str| {
+        let notes = &notes;
+        async move {
+            notes
+                .create(
+                    node.id,
+                    owner,
+                    common::note::CreateNoteRequest {
+                        dated_at: None,
+                        body: body.to_string(),
+                        color: "default".to_string(),
+                    },
+                )
+                .await
+                .expect("note")
+        }
+    };
+    let bodies = |who: &'static str, admin: bool| {
+        let notes = &notes;
+        async move {
+            let trash = notes
+                .trash(super::note::NoteActor {
+                    subject: who,
+                    admin,
+                })
+                .await
+                .expect("trash");
+            assert!(!trash.more);
+            trash
+                .notes
+                .into_iter()
+                .map(|n| {
+                    assert_eq!(n.node_title, "Journal");
+                    n.note.body
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+
+    let first = write("alice", "alice, first").await;
+    let second = write("alice", "alice, second").await;
+    write("alice", "alice, live").await;
+    let bobs = write("bob", "bob's").await;
+    for id in [first.id, second.id, bobs.id] {
+        notes
+            .delete(id, note_actor("alice"), &actor("alice"))
+            .await
+            .expect("delete");
+    }
+
+    assert_eq!(
+        bodies("alice", false).await,
+        ["alice, second", "alice, first"],
+        "the last deleted first; not a live one, not bob's"
+    );
+    assert_eq!(bodies("alice", true).await.len(), 2);
+    assert_eq!(bodies("root", true).await, Vec::<String>::new());
+    // The author finds a note the node's owner deleted, while he may
+    // still write there.
+    assert_eq!(bodies("bob", false).await, ["bob's"]);
+    editor(false).await;
+    assert_eq!(bodies("bob", false).await, Vec::<String>::new());
+
+    notes
+        .restore(second.id, note_actor("alice"), &actor("alice"))
+        .await
+        .expect("restore");
+    assert_eq!(bodies("alice", false).await, ["alice, first"]);
+}
+
+/// A note's delete that meets its node's delete waits for it holding
+/// nothing the other needs. Without `hold_node_of` each has what the other
+/// waits for, and the database ends one of the two.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_notes_delete_gives_way_to_its_nodes(pool: PgPool) {
+    let notes = PgNoteRepo::new(pool.clone());
+    let node = create_node(&pool, "alice", "Going").await;
+    own(&pool, node.id, "alice").await;
+    let note = notes
+        .create(
+            node.id,
+            "alice",
+            common::note::CreateNoteRequest {
+                dated_at: None,
+                body: "x".to_string(),
+                color: "default".to_string(),
+            },
+        )
+        .await
+        .expect("note");
+
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::query("SELECT 1 FROM nodes WHERE id = $1 FOR UPDATE")
+        .bind(node.id.0)
+        .execute(&mut *tx)
+        .await
+        .expect("the node, held");
+    let deleting = tokio::spawn(async move {
+        notes
+            .delete(note.id, note_actor("alice"), &actor("alice"))
+            .await
+    });
+    // Until it waits for the lock.
+    for _ in 0..200 {
+        let waiting = scalar(
+            &pool,
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .await;
+        if waiting > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    sqlx::query("DELETE FROM nodes WHERE id = $1")
+        .bind(node.id.0)
+        .execute(&mut *tx)
+        .await
+        .expect("the node goes, with its notes");
+    tx.commit().await.expect("commit");
+    assert!(matches!(
+        deleting.await.expect("joined"),
+        Err(EmberTroveError::NotFound(_))
+    ));
 }
 
 // ── Editor prefs: per-field upsert + note collapse ────────────────────────────
@@ -11155,8 +11410,14 @@ async fn a_notes_edited_date_moves_only_when_its_words_change(pool: PgPool) {
         .await
         .expect("same again");
     // Nor a trip through the trash.
-    notes.delete(note_id, alice).await.expect("delete");
-    let restored = notes.restore(note_id, alice).await.expect("restore");
+    notes
+        .delete(note_id, alice, &actor(alice.subject))
+        .await
+        .expect("delete");
+    let restored = notes
+        .restore(note_id, alice, &actor(alice.subject))
+        .await
+        .expect("restore");
     assert_eq!(restored.edited_at, None, "Undo is not an edit");
     assert_eq!(restored.created_at, created);
 
@@ -11183,8 +11444,14 @@ async fn a_notes_edited_date_moves_only_when_its_words_change(pool: PgPool) {
             .expect("not an edit");
         assert_eq!(after.edited_at, Some(first_edit));
     }
-    notes.delete(note_id, alice).await.expect("delete");
-    let back = notes.restore(note_id, alice).await.expect("restore");
+    notes
+        .delete(note_id, alice, &actor(alice.subject))
+        .await
+        .expect("delete");
+    let back = notes
+        .restore(note_id, alice, &actor(alice.subject))
+        .await
+        .expect("restore");
     assert_eq!(back.edited_at, Some(first_edit));
     // A second edit moves it; a change of whitespace is a change of words.
     let again = notes
@@ -11390,7 +11657,7 @@ async fn the_note_flags_are_the_write_rules(pool: PgPool) {
                 assert!(matches!(edited, Err(EmberTroveError::NotFound(_))));
             }
             // The delete, put back by the node's owner.
-            let deleted = notes.delete(note.id, who).await;
+            let deleted = notes.delete(note.id, who, &actor(who.subject)).await;
             assert_eq!(
                 deleted.is_ok(),
                 flags.1,
@@ -11399,7 +11666,10 @@ async fn the_note_flags_are_the_write_rules(pool: PgPool) {
             );
             if deleted.is_ok() {
                 // Who may delete may restore: the same rule.
-                notes.restore(note.id, who).await.expect("restore");
+                notes
+                    .restore(note.id, who, &actor(who.subject))
+                    .await
+                    .expect("restore");
             }
             let live: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM node_notes WHERE id = $1 AND deleted_at IS NULL",
@@ -11548,11 +11818,11 @@ async fn the_feed_orders_by_the_edit_not_by_the_last_write(pool: PgPool) {
     // Another is deleted and brought back, and a third recoloured: the
     // rows were written, the words were not.
     notes
-        .delete(common::id::NoteId(two), alice)
+        .delete(common::id::NoteId(two), alice, &actor(alice.subject))
         .await
         .expect("delete");
     notes
-        .restore(common::id::NoteId(two), alice)
+        .restore(common::id::NoteId(two), alice, &actor(alice.subject))
         .await
         .expect("restore");
     notes
@@ -16227,7 +16497,7 @@ mod mentions {
         );
 
         notes
-            .delete(note, note_actor("alice"))
+            .delete(note, note_actor("alice"), &actor("alice"))
             .await
             .expect("trash");
         assert_eq!(note_names(&pool, note, "alice").await, []);
@@ -16239,7 +16509,7 @@ mod mentions {
             []
         );
         notes
-            .restore(note, note_actor("alice"))
+            .restore(note, note_actor("alice"), &actor("alice"))
             .await
             .expect("restore");
         assert_eq!(note_names(&pool, note, "alice").await.len(), 1);
@@ -16259,7 +16529,7 @@ mod mentions {
         a_note(&pool, mine, "alice", &token(&ada)).await;
         let binned = a_note(&pool, mine, "alice", &token(&ada)).await;
         PgNoteRepo::new(pool.clone())
-            .delete(binned, note_actor("alice"))
+            .delete(binned, note_actor("alice"), &actor("alice"))
             .await
             .expect("trash");
         // Bob's node, where Alice wrote while it was shared with her.
@@ -16519,7 +16789,7 @@ mod mentions {
         let note = a_note(&pool, node, "alice", &token(&ada)).await;
         let binned = a_note(&pool, node, "alice", &token(&ada)).await;
         PgNoteRepo::new(pool.clone())
-            .delete(binned, note_actor("alice"))
+            .delete(binned, note_actor("alice"), &actor("alice"))
             .await
             .expect("trash");
         let plain = a_node(&pool, "alice", "No mention here").await;
@@ -20556,7 +20826,10 @@ mod mentions {
         ));
 
         // In the trash it is the missing note.
-        notes.delete(written.id, alice).await.expect("trashed");
+        notes
+            .delete(written.id, alice, &actor(alice.subject))
+            .await
+            .expect("trashed");
         let trashed: Timestamp =
             sqlx::query_scalar("SELECT updated_at FROM node_notes WHERE id = $1")
                 .bind(written.id.0)
@@ -20665,7 +20938,12 @@ mod mentions {
 
         missing(
             notes
-                .delete_at(NoteId(Uuid::new_v4()), alice, written.updated_at)
+                .delete_at(
+                    NoteId(Uuid::new_v4()),
+                    alice,
+                    written.updated_at,
+                    &actor(alice.subject),
+                )
                 .await,
             "missing",
         );
@@ -20679,7 +20957,9 @@ mod mentions {
                     admin: false,
                 };
                 missing(
-                    notes.delete_at(written.id, who, version).await,
+                    notes
+                        .delete_at(written.id, who, version, &actor(who.subject))
+                        .await,
                     "someone else",
                 );
             }
@@ -20691,7 +20971,7 @@ mod mentions {
         // One typed in the app, and a co-editor's on a node alice owns.
         for note in [&typed, &bobs] {
             notes
-                .delete_at(note.id, alice, note.updated_at)
+                .delete_at(note.id, alice, note.updated_at, &actor(alice.subject))
                 .await
                 .expect("deleted");
             assert!(!live(note.id).await);
@@ -20710,7 +20990,10 @@ mod mentions {
             )
             .await
             .expect("edited in the app");
-        match notes.delete_at(written.id, alice, written.updated_at).await {
+        match notes
+            .delete_at(written.id, alice, written.updated_at, &actor(alice.subject))
+            .await
+        {
             Err(EmberTroveError::PreconditionFailed(m)) => {
                 assert_eq!(m, common::api_token::NOTE_CHANGED);
             }
@@ -20720,7 +21003,7 @@ mod mentions {
 
         // The delete itself, once.
         notes
-            .delete_at(written.id, alice, edited.updated_at)
+            .delete_at(written.id, alice, edited.updated_at, &actor(alice.subject))
             .await
             .expect("deleted");
         assert!(!live(written.id).await);
@@ -20731,11 +21014,16 @@ mod mentions {
                 .await
                 .expect("version");
         missing(
-            notes.delete_at(written.id, alice, trashed).await,
+            notes
+                .delete_at(written.id, alice, trashed, &actor(alice.subject))
+                .await,
             "already in the trash",
         );
         // It is the ordinary trash: a session's restore brings it back.
-        let back = notes.restore(written.id, alice).await.expect("restored");
+        let back = notes
+            .restore(written.id, alice, &actor(alice.subject))
+            .await
+            .expect("restored");
         assert_eq!(back.body, "my own words now");
 
         // An author who no longer edits the node deletes nothing there.
@@ -20750,7 +21038,9 @@ mod mentions {
             admin: false,
         };
         missing(
-            notes.delete_at(left.id, bob, left.updated_at).await,
+            notes
+                .delete_at(left.id, bob, left.updated_at, &actor(bob.subject))
+                .await,
             "share ended",
         );
         assert!(live(left.id).await);

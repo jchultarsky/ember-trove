@@ -19,6 +19,12 @@ test('no page scrolls sideways at phone width', async ({ page, request }) => {
   let companyId: string | undefined;
   try {
     await createNote(request, project.id, 'A note with a [link](https://example.com/a/long/path).');
+    // And a deleted one, for the Deleted notes page.
+    const gone = await request.post(`/api/nodes/${project.id}/notes`, {
+      data: { body: 'Deleted, with an-unbroken-word-that-is-longer-than-the-phone-is-wide-by-far-and-more' },
+    });
+    expect(gone.ok()).toBeTruthy();
+    expect((await request.delete(`/api/notes/${(await gone.json()).id}`)).ok()).toBeTruthy();
     const task = await request.post(`/api/nodes/${project.id}/tasks`, {
       data: {
         title: 'Call the electrician about the under-cabinet lighting quote',
@@ -65,6 +71,7 @@ test('no page scrolls sideways at phone width', async ({ page, request }) => {
       `/nodes/${project.id}`,
       `/nodes/${project.id}/edit`,
       '/notes',
+      '/notes/trash',
       '/people',
       '/companies',
       '/events',

@@ -229,6 +229,12 @@ CI job is too slow a feedback loop for selector work.
   The "edited" mark is `note-edited`. Status, state, cascade and Brief
   lines are **not** in `node-activity` any more: that is the audit trail.
   Body versions are `node-versions`, titled "Versions".
+- **Deleted notes** (note_trash.spec.ts): the page is `note-trash`, a row
+  `trashed-note` with `data-note-id`, its button "Restore"; the Notes
+  page's way in is the link "Deleted notes". Deleting a note adds a
+  `history-change` with `data-action="note_deleted"`, and an Undo one with
+  `note_restored`: a test that counts changes after a delete counts them.
+  Other specs' deleted notes are on the page: scope by note id.
 - **A note's date** (history.spec.ts): the boxes are `note-date`, holding
   `note-date-day` and `note-date-time`; set them with `fill`
   (`localISO(-n)`, `HH:MM`), never by typing. A new note's form shows them

@@ -328,6 +328,13 @@ test('notes:delete deletes a note at its version, typed or not, and restores non
   const notes = page.getByTestId('history-note');
   await expect(notes.filter({ hasText: 'e2e tok typed by hand' })).toBeVisible();
   await expect(notes.filter({ hasText: 'e2e tok note to delete' })).toHaveCount(0);
+  // History says each was deleted with a token, and never what it said.
+  const deleted = page.locator('[data-testid="history-change"][data-action="note_deleted"]');
+  await expect(deleted).toHaveCount(2);
+  await expect(deleted.first()).toContainText('via an API token');
+  await expect(deleted.filter({ hasText: 'e2e tok' })).toHaveCount(0);
+  // The trash is closed to every token.
+  expect((await request.get('/api/notes/trash', remover)).status()).toBe(403);
 });
 
 test('a nodes:write token saves a body or a Brief at the version it read, marked, and nothing else', async ({

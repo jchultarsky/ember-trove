@@ -319,8 +319,6 @@ async fn main() -> anyhow::Result<()> {
     // (first interval tick fires immediately) and then daily. Soft-deleted
     // rows back the UI's undo toast; after 30 days "deleted means deleted".
     {
-        /// How long soft-deleted tasks/notes are kept before hard deletion.
-        const TOMBSTONE_RETENTION_DAYS: i64 = 30;
         let tasks = state.tasks.clone();
         let notes = state.notes.clone();
         let captures = state.captures.clone();
@@ -359,7 +357,7 @@ async fn main() -> anyhow::Result<()> {
                     Ok(_) => {}
                     Err(e) => tracing::warn!(?e, "usage sweep failed"),
                 }
-                let cutoff = Timestamp::now() - Duration::days(TOMBSTONE_RETENTION_DAYS);
+                let cutoff = Timestamp::now() - Duration::days(common::note::TRASH_KEPT_DAYS);
                 match tasks.purge_deleted_before(cutoff).await {
                     Ok(purged) if purged > 0 => {
                         tracing::info!(purged, "purged expired task tombstones");

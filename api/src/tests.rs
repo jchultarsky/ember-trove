@@ -1192,6 +1192,23 @@ fn echo_note(
     }
 }
 
+/// The trash as the stub gives it: one note, whose body says who it was
+/// read for. The author is someone else, which no real read gives, so a
+/// route that forgot `for_reader` would show the token's name.
+fn echo_trash(reader: crate::repo::note::NoteActor<'_>) -> common::note::NoteTrash {
+    let mut note = echo_note(NodeId(Uuid::nil()), None, reader).note;
+    note.via_token = true;
+    note.via_token_name = Some("a name".to_string());
+    common::note::NoteTrash {
+        notes: vec![common::note::TrashedNote {
+            note,
+            node_title: "Journal".to_string(),
+            deleted_at: Timestamp::now(),
+        }],
+        more: false,
+    }
+}
+
 struct StubNoteRepo;
 #[async_trait]
 impl NoteRepo for StubNoteRepo {
@@ -1242,6 +1259,7 @@ impl NoteRepo for StubNoteRepo {
         &self,
         _: common::id::NoteId,
         _: crate::repo::note::NoteActor<'_>,
+        _: &crate::repo::activity::ActivityActor,
     ) -> Result<(), EmberTroveError> {
         unimplemented!()
     }
@@ -1250,6 +1268,7 @@ impl NoteRepo for StubNoteRepo {
         _: common::id::NoteId,
         _: crate::repo::note::NoteActor<'_>,
         _: Timestamp,
+        _: &crate::repo::activity::ActivityActor,
     ) -> Result<(), EmberTroveError> {
         unimplemented!()
     }
@@ -1257,6 +1276,7 @@ impl NoteRepo for StubNoteRepo {
         &self,
         id: common::id::NoteId,
         actor: crate::repo::note::NoteActor<'_>,
+        _: &crate::repo::activity::ActivityActor,
     ) -> Result<Note, EmberTroveError> {
         Ok(Note {
             id,
@@ -1291,6 +1311,12 @@ impl NoteRepo for StubNoteRepo {
     }
     async fn list_all(&self) -> Result<Vec<Note>, EmberTroveError> {
         unimplemented!()
+    }
+    async fn trash(
+        &self,
+        reader: crate::repo::note::NoteActor<'_>,
+    ) -> Result<common::note::NoteTrash, EmberTroveError> {
+        Ok(echo_trash(reader))
     }
 }
 
@@ -13785,6 +13811,18 @@ struct RecordingNoteRepo {
     deleted: Arc<std::sync::Mutex<Vec<Deletion>>>,
     /// Each delete by a session's route path.
     deleted_in_app: Arc<std::sync::Mutex<Vec<common::id::NoteId>>>,
+    /// What each delete was told to write in History: who, and whether
+    /// with a token.
+    logged: Arc<std::sync::Mutex<Vec<(String, bool)>>>,
+}
+
+impl RecordingNoteRepo {
+    fn log(&self, log: &crate::repo::activity::ActivityActor) {
+        self.logged.lock().unwrap().push((
+            log.subject_id.clone(),
+            common::activity::made_with_token(&log.metadata),
+        ));
+    }
 }
 
 type Deletion = (String, bool, common::id::NoteId, Timestamp);
@@ -13874,8 +13912,10 @@ impl NoteRepo for RecordingNoteRepo {
         &self,
         id: common::id::NoteId,
         _: crate::repo::note::NoteActor<'_>,
+        log: &crate::repo::activity::ActivityActor,
     ) -> Result<(), EmberTroveError> {
         self.deleted_in_app.lock().unwrap().push(id);
+        self.log(log);
         Ok(())
     }
     async fn delete_at(
@@ -13883,6 +13923,7 @@ impl NoteRepo for RecordingNoteRepo {
         id: common::id::NoteId,
         actor: crate::repo::note::NoteActor<'_>,
         expected: Timestamp,
+        log: &crate::repo::activity::ActivityActor,
     ) -> Result<(), EmberTroveError> {
         match id.0.as_u128() {
             STALE_NOTE => {
@@ -13893,6 +13934,7 @@ impl NoteRepo for RecordingNoteRepo {
             NOT_THEIRS_NOTE => return Err(EmberTroveError::NotFound("note not found".into())),
             _ => {}
         }
+        self.log(log);
         self.deleted
             .lock()
             .unwrap()
@@ -13903,6 +13945,7 @@ impl NoteRepo for RecordingNoteRepo {
         &self,
         _: common::id::NoteId,
         _: crate::repo::note::NoteActor<'_>,
+        _: &crate::repo::activity::ActivityActor,
     ) -> Result<Note, EmberTroveError> {
         panic!("a token never reaches a note's restore")
     }
@@ -13938,6 +13981,13 @@ impl NoteRepo for RecordingNoteRepo {
     }
     async fn list_all(&self) -> Result<Vec<Note>, EmberTroveError> {
         Ok(Vec::new())
+    }
+    async fn trash(
+        &self,
+        reader: crate::repo::note::NoteActor<'_>,
+    ) -> Result<common::note::NoteTrash, EmberTroveError> {
+        let _ = reader;
+        panic!("a token never reads the trash")
     }
 }
 
@@ -14297,6 +14347,46 @@ async fn a_notes_delete_token_deletes_a_note_at_its_version_and_nothing_more() {
     assert_eq!(notes.deleted.lock().unwrap().len(), 1);
     // A token never takes the session's path, which reads no version.
     assert!(notes.deleted_in_app.lock().unwrap().is_empty());
+    // History is told that a token did it.
+    assert_eq!(
+        *notes.logged.lock().unwrap(),
+        [("test-sub".to_string(), true)]
+    );
+}
+
+/// The trash page reads the caller's own trash, an admin's too, and no
+/// token reads it (the recording repo panics if one gets there).
+#[tokio::test]
+async fn the_note_trash_is_the_callers_own_and_closed_to_tokens() {
+    for (claims, says) in [
+        (fake_claims(), "reader=test-sub admin=false"),
+        (the_admin(), "reader=the-admin admin=true"),
+    ] {
+        let app = Router::new()
+            .nest("/notes", crate::routes::notes::note_router())
+            .layer(axum::Extension(claims))
+            .with_state(test_state());
+        let (status, body) = admin_call(&app, "GET", "/notes/trash", "").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["notes"][0]["body"], says);
+        assert_eq!(body["notes"][0]["node_title"], "Journal");
+        assert!(body["notes"][0].get("via_token_name").is_none());
+    }
+
+    let tokens = StubTokenRepo::default();
+    tokens.add_scoped(
+        "test-sub",
+        TOKEN_A,
+        a_day_from_now(),
+        false,
+        common::api_token::Scope::ALL.as_ref(),
+    );
+    let mut state = test_state();
+    state.api_tokens = Arc::new(tokens);
+    state.notes = Arc::new(RecordingNoteRepo::default());
+    let (status, _) = token_call_on(state, "GET", "/notes/trash", TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

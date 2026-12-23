@@ -10,6 +10,10 @@ use common::activity::{
     ActivityAction, ActivityEntry, project_state_change_summary, status_change_summary,
 };
 
+use common::when::Strf;
+
+use crate::components::format_helpers::local_date;
+
 /// An account id as shown: a deleted account's placeholder reads as its
 /// name (#239); any other id is shown as it is.
 pub fn shown_subject(subject: &str) -> &str {
@@ -64,6 +68,13 @@ fn entry_detail(entry: &ActivityEntry) -> Option<String> {
             .get("filename")
             .and_then(|v| v.as_str())
             .map(str::to_string),
+        // Which note: by its date, since its words are not in the log.
+        ActivityAction::NoteDeleted | ActivityAction::NoteRestored => entry
+            .metadata
+            .get("note_at")
+            .and_then(|v| v.as_str())
+            .and_then(common::when::Timestamp::parse)
+            .map(|at| format!("the note of {}", local_date(&at).strf("%b %-d, %Y"))),
         // A token's rename (#517): the old title, which nothing else keeps.
         ActivityAction::Renamed => {
             let title = |k: &str| entry.metadata.get(k).and_then(|v| v.as_str());
@@ -166,7 +177,9 @@ pub fn action_colour(action: &ActivityAction) -> &'static str {
         | ActivityAction::BriefSuperseded
         | ActivityAction::ProjectStateChanged
         | ActivityAction::CascadeClosed
-        | ActivityAction::LifecycleChanged => {
+        | ActivityAction::LifecycleChanged
+        | ActivityAction::NoteDeleted
+        | ActivityAction::NoteRestored => {
             "bg-sky-100 text-sky-700 dark:bg-sky-900 dark:text-sky-300"
         }
     }
