@@ -6,6 +6,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The API tokens page leads with your tokens. The form for a new one opens
+  from a "New token" button at the top, and Cancel or Escape closes it.
+
 ### Tooling
 
 - `scripts/save-token.sh` saves an API token from the clipboard to the macOS

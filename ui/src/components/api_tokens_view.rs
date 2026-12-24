@@ -5,6 +5,10 @@
 //! toast). The list shows prefixes. Revoke and Revoke all ask first; a
 //! record is deleted only once its token is revoked or expired. Renew asks
 //! first too, and its new secret is shown by the same `Reveal`.
+//!
+//! The list comes first: tokens are renewed far more often than made, so
+//! the create form opens from the header's "New token" button (owner
+//! request, 2026-12-24).
 
 use common::api_token::{
     CreateToken, DEFAULT_DAYS, EXPIRY_DAYS, MAX_NAME, MAX_NOTE, Scope, TokenStatus, TokenSummary,
@@ -41,6 +45,22 @@ pub fn ApiTokensView() -> impl IntoView {
     // The secret just made: shown once, dropped on Done or when the page goes.
     let secret = RwSignal::new(None::<String>);
     let reread = Callback::new(move |()| refresh.update(|n| *n += 1));
+    let creating = RwSignal::new(false);
+    // The page's, not the form's: a create that answers after Cancel must
+    // still show its secret, which is told only once.
+    let created = Callback::new(move |s: String| {
+        creating.set(false);
+        secret.set(Some(s));
+        reread.run(());
+    });
+    let opener = NodeRef::<leptos::html::Button>::new();
+    let close_form = Callback::new(move |()| {
+        creating.set(false);
+        // The form held the keyboard: give it back to what opened it.
+        if let Some(el) = opener.get_untracked() {
+            let _ = el.focus();
+        }
+    });
 
     view! {
         <div class="flex flex-col h-full" data-testid="tokens-page">
@@ -49,18 +69,35 @@ pub fn ApiTokensView() -> impl IntoView {
                 title="API tokens"
                 subtitle="A token lets a script or an assistant act as you, with less than you can do. \
                           Treat it like a password. Revoking it is instant and can't be undone.".into_any()
-            />
+            >
+                // Not while a secret is shown: that is Done's to close.
+                <button type="button" class=COMMIT_CLASS node_ref=opener
+                    data-testid="new-token"
+                    aria-expanded=move || creating.get().to_string()
+                    aria-disabled=move || secret.with(Option::is_some).to_string()
+                    on:click=move |_| {
+                        if secret.with_untracked(Option::is_some) {
+                            return;
+                        }
+                        if creating.get_untracked() {
+                            close_form.run(());
+                        } else {
+                            creating.set(true);
+                        }
+                    }>
+                    <span class="material-symbols-outlined" style="font-size: 16px;" aria-hidden="true">"add"</span>
+                    "New token"
+                </button>
+            </PageHeader>
             <div class="flex-1 overflow-y-auto px-4 md:px-6 py-4 space-y-6 max-w-3xl">
                 {move || match secret.get() {
                     Some(s) => view! {
                         <Reveal secret=s on_done=Callback::new(move |()| secret.set(None)) />
                     }.into_any(),
-                    None => view! {
-                        <CreateForm on_created=Callback::new(move |s: String| {
-                            secret.set(Some(s));
-                            reread.run(());
-                        }) />
+                    None if creating.get() => view! {
+                        <CreateForm on_cancel=close_form on_created=created />
                     }.into_any(),
+                    None => ().into_any(),
                 }}
                 <Transition fallback=|| view! {
                     <p class="text-sm text-stone-400 animate-pulse">"Loading tokens\u{2026}"</p>
@@ -81,9 +118,16 @@ pub fn ApiTokensView() -> impl IntoView {
     }
 }
 
-/// Make a token: name, note, scopes, expiry.
+/// Make a token: name, note, scopes, expiry. Opened by the header's button;
+/// Cancel and Escape close it and drop what was typed.
 #[component]
-fn CreateForm(on_created: Callback<String>) -> impl IntoView {
+fn CreateForm(on_created: Callback<String>, on_cancel: Callback<()>) -> impl IntoView {
+    let first = NodeRef::<leptos::html::Input>::new();
+    Effect::new(move |_| {
+        if let Some(el) = first.get() {
+            let _ = el.focus();
+        }
+    });
     let name = RwSignal::new(String::new());
     let note = RwSignal::new(String::new());
     let scopes = RwSignal::new(vec![Scope::NodesRead]);
@@ -112,7 +156,7 @@ fn CreateForm(on_created: Callback<String>) -> impl IntoView {
                 Ok(made) => {
                     let _ = name.try_set(String::new());
                     let _ = note.try_set(String::new());
-                    on_created.run(made.secret);
+                    let _ = on_created.try_run(made.secret);
                 }
                 Err(e) => {
                     let _ = error.try_set(Some(e.to_string()));
@@ -124,11 +168,19 @@ fn CreateForm(on_created: Callback<String>) -> impl IntoView {
 
     view! {
         <section class="space-y-3 rounded-lg border border-stone-200 dark:border-stone-800 p-4"
-            data-testid="token-create">
+            data-testid="token-create"
+            on:keydown=move |ev| {
+                // Its own Escape: the page's would leave the page.
+                if ev.key() == "Escape" {
+                    ev.stop_propagation();
+                    on_cancel.run(());
+                }
+            }>
             <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-200">"New token"</h2>
             <label class="block space-y-1">
                 <span class=LABEL_CLASS>"Name"</span>
                 <input class=INPUT_CLASS type="text" maxlength=MAX_NAME autocomplete="off"
+                    node_ref=first
                     placeholder="Assistant \u{2014} read-only"
                     prop:value=move || name.get()
                     on:input=move |ev| name.set(event_target_value(&ev)) />
@@ -165,12 +217,17 @@ fn CreateForm(on_created: Callback<String>) -> impl IntoView {
             {move || error.get().map(|e| view! {
                 <p role="alert" class="text-sm text-red-600 dark:text-red-400">{e}</p>
             })}
-            <button type="button" class=COMMIT_CLASS
-                aria-disabled=move || busy.get().to_string()
-                on:click=move |_| submit()>
-                <span class="material-symbols-outlined" style="font-size: 16px;" aria-hidden="true">"add"</span>
-                "Create token"
-            </button>
+            <div class="flex items-center gap-2">
+                <button type="button" class=COMMIT_CLASS
+                    aria-disabled=move || busy.get().to_string()
+                    on:click=move |_| submit()>
+                    <span class="material-symbols-outlined" style="font-size: 16px;" aria-hidden="true">"add"</span>
+                    "Create token"
+                </button>
+                <button type="button" class=QUIET_CLASS on:click=move |_| on_cancel.run(())>
+                    "Cancel"
+                </button>
+            </div>
         </section>
     }
 }
@@ -246,7 +303,7 @@ fn TokenList(
     if list.is_empty() {
         return view! {
             <p class="text-sm text-stone-500 dark:text-stone-400" data-testid="no-tokens">
-                "You have no tokens. Make one above when a script or an assistant needs to read Trove."
+                "You have no tokens. Press \u{201c}New token\u{201d} to make one for a script or an assistant."
             </p>
         }
         .into_any();
