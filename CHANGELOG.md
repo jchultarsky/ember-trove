@@ -6,9 +6,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [4.9.0] - 2026-12-24
+## [4.10.0] - 2026-12-24
 
-The API tokens page leads with your tokens. No migration.
+The API tokens page sets old tokens apart from active ones. No migration.
 
 ### Changed
 
@@ -16,6 +16,13 @@ The API tokens page leads with your tokens. No migration.
   are in their own group below, so a renewal's old record no longer sits
   among the tokens that work. A revoked token no longer says how many
   days it has left.
+
+## [4.9.0] - 2026-12-24
+
+The API tokens page leads with your tokens. No migration.
+
+### Changed
+
 - The API tokens page leads with your tokens. The form for a new one opens
   from a "New token" button at the top, and Cancel or Escape closes it.
 
