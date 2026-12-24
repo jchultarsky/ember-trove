@@ -3,7 +3,7 @@
 #
 #   1. On Trove's API tokens page, create or renew a token and press Copy.
 #   2. Type `save-token` in Terminal (type it: copying it would replace the
-#      token on the clipboard).
+#      token on the clipboard). For Codex's own token: `save-token codex`.
 #
 # Install it once per Mac, from a checkout:
 #   install -m 755 scripts/save-token.sh /opt/homebrew/bin/save-token
@@ -13,14 +13,13 @@
 # printed, never in an argument (`ps` shows those) and never in a file: curl
 # and `security` read it on stdin. The clipboard is cleared at the end.
 #
-# Every tool on a Mac reads the one entry, so one renewal serves them all:
-#   security find-generic-password -s ember-trove-api-token -w
+# Claude's sessions on a Mac all read ember-trove-api-token, so one renewal
+# serves them all; Codex reads ember-trove-codex.
 #
 # TROVE_URL names another installation; it must be https.
 # Tests: bash scripts/save-token.test.sh
 set -euo pipefail
 
-SERVICE='ember-trove-api-token'
 URL="${TROVE_URL:-https://trove.chultarsky.me}"
 
 fail() {
@@ -29,6 +28,11 @@ fail() {
 }
 
 [[ "$URL" == https://* ]] || fail "TROVE_URL must start with https://"
+case "$#:${1:-}" in
+  0:) SERVICE='ember-trove-api-token' ;;
+  1:codex) SERVICE='ember-trove-codex' ;;
+  *) fail "usage: save-token [codex]" ;;
+esac
 command -v security >/dev/null 2>&1 || fail "this needs the macOS Keychain."
 
 token="$(pbpaste)"
@@ -56,4 +60,4 @@ if [ "$(pbpaste)" = "$token" ]; then
 fi
 
 name="$(sed -n 's/.*"name":"\([^"\\]*\)".*/\1/p' <<<"$answer" | head -1)"
-echo "Saved and working: ${name:-your token}. The clipboard is cleared."
+echo "Saved as $SERVICE and working: ${name:-your token}. The clipboard is cleared."

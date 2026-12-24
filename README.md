@@ -665,7 +665,8 @@ On a Mac, `scripts/save-token.sh` saves a token to the Keychain. Install it
 once with `install -m 755 scripts/save-token.sh /opt/homebrew/bin/save-token`.
 After that, press Copy beside a new token and type `save-token`: it refuses
 anything that isn't a token, checks it with the server, saves it as
-`ember-trove-api-token` and clears the clipboard. `TROVE_URL` names another
+`ember-trove-api-token` and clears the clipboard. `save-token codex` saves
+it as `ember-trove-codex`, the entry Codex reads. `TROVE_URL` names another
 installation.
 
 | Scope | Routes |
