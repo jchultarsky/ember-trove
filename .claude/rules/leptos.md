@@ -1235,8 +1235,8 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   `ScopeChoices`, which ticks through `common::api_token::ticked`
   (`nodes:write` brings `projects:close`, which can be unticked; owner
   decision, #481). A renewal sends `scopes` only when they changed.
-  `nodes:rename` (#517) is never ticked for anyone and is unticked with
-  `nodes:write`.
+  `nodes:rename` (#517) and `nodes:publish` are never ticked for anyone
+  and are unticked with `nodes:write`.
   An active token's row says what it can't do (`token-cannot`, #485):
   `common::api_token::cant_words`; a new scope adds its
   `Scope::missing_words`.

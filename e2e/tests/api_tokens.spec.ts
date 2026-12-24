@@ -917,6 +917,45 @@ test('nodes:rename renames at a version and Activity keeps the old title', async
   expect(audit.filter((e: { action: string }) => e.action === 'edited')).toEqual([]);
 });
 
+// Draft or published needs nodes:publish beside nodes:write, at a version,
+// is in History, and changes nobody's access.
+test('nodes:publish sets draft or published and nothing about sharing', async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(request, `${NOTE_NODES}publish ${Date.now()}`);
+  const url = `/api/nodes/${project.id}`;
+  const writer = asToken(await makeToken(page, 'e2e tok body', { nodesWrite: true }));
+  const publisher = asToken(
+    await makeToken(page, 'e2e tok publish', { nodesWrite: true, also: ['nodes:publish'] }),
+  );
+  const at = async () => (await (await request.get(url)).json()).updated_at as string;
+  const grants = async () => (await request.get(`${url}/permissions`)).json();
+  const before = await grants();
+  const put = async (as: ReturnType<typeof asToken>, data: object) =>
+    request.put(url, { ...as, data });
+
+  const refused = await put(writer, { status: 'published', expected_updated_at: await at() });
+  expect(refused.status()).toBe(403);
+  expect(await refused.text()).toContain('nodes:publish');
+  expect((await put(publisher, { status: 'published' })).status()).toBe(422);
+  const stale = { status: 'published', expected_updated_at: '2020-01-01T00:00:00Z' };
+  expect((await put(publisher, stale)).status()).toBe(412);
+  const archived = await put(publisher, { status: 'archived', expected_updated_at: await at() });
+  expect(archived.status()).toBe(422);
+
+  const published = await put(publisher, { status: 'published', expected_updated_at: await at() });
+  expect(published.status()).toBe(200);
+  expect((await published.json()).status).toBe('published');
+  expect(await grants()).toEqual(before);
+  const history = await (await request.get(`${url}/activity?scope=history`)).json();
+  const line = history.find((e: { action: string }) => e.action === 'lifecycle_changed');
+  expect(line?.metadata).toMatchObject({ from: 'draft', to: 'published', via_token: true });
+  // A status alone is no edit of the body.
+  const audit = await (await request.get(`${url}/activity?scope=audit`)).json();
+  expect(audit.filter((e: { action: string }) => e.action === 'edited')).toEqual([]);
+});
+
 test('people:details reads a full card and people:edit changes only what it names', async ({
   page,
   request,

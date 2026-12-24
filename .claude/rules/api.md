@@ -2601,8 +2601,17 @@ cargo check && cargo clippy -- -D warnings
     drops its error.
   - A rename in the app writes no `renamed` line (the editor sends the
     title with every save); logging those is a separate decision.
-  - A token's save with no body is a rename alone: no version snapshot
-    and no `edited` line.
+  - A token's save with no body is a rename or a publish alone: no
+    version snapshot and no `edited` line.
+- **`nodes:publish`** (owner decision 2026-12-24; no migration) opens no
+  route: with `nodes:write`, a token's `PUT /nodes/{id}` may carry
+  `status` as `draft` or `published`
+  (`common::api_token::publish_refusal`, a 403 beside `rename_refusal`).
+  **Never `archived`** (`body_save_refusal`, 422): Draft and Published are
+  labels, archiving hides a node from every list. The way back and the
+  audit are the `lifecycle_changed` line the save's transaction writes,
+  with `"via_token": true`
+  (`a_tokens_publish_is_logged_and_shares_the_node_with_nobody`).
 - **`tasks:write` adds and changes tasks, nothing more** (owner
   decision 2026-12-06; no migration). Routes: `POST
   /nodes/{node_id}/tasks`, `POST /tasks`, `PATCH /tasks/{id}`, each with
