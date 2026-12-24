@@ -308,20 +308,40 @@ fn TokenList(
         }
         .into_any();
     }
-    let any_active = list.iter().any(|t| t.status == TokenStatus::Active);
-    let confirm_all = RwSignal::new(false);
-    view! {
-        <section class="space-y-2">
-            <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-200">"Your tokens"</h2>
-            {(!any_active).then(|| view! {
-                <p class="text-xs text-stone-500 dark:text-stone-400">
-                    "None of your tokens is active: every one below is revoked or expired."
-                </p>
-            })}
+    // What works now, apart from what has ended (owner request, 2026-12-24):
+    // renewals leave a revoked record each, and mixed in they hid the rest.
+    let (active, old): (Vec<_>, Vec<_>) = list
+        .into_iter()
+        .partition(|t| t.status == TokenStatus::Active);
+    let any_active = !active.is_empty();
+    let rows = move |list: Vec<TokenSummary>| {
+        view! {
             <ul class="divide-y divide-stone-100 dark:divide-stone-800 rounded-lg border border-stone-200 dark:border-stone-800">
                 {list.into_iter().map(|t| view! { <TokenRow token=t on_changed=on_changed on_renewed=on_renewed /> }).collect_view()}
             </ul>
+        }
+    };
+    let confirm_all = RwSignal::new(false);
+    view! {
+        <section class="space-y-2" data-testid="active-tokens">
+            <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-200">"Active tokens"</h2>
+            {if any_active {
+                rows(active).into_any()
+            } else {
+                view! {
+                    <p class="text-sm text-stone-500 dark:text-stone-400">"None of your tokens is active."</p>
+                }.into_any()
+            }}
         </section>
+        {(!old.is_empty()).then(|| view! {
+            <section class="space-y-2" data-testid="old-tokens">
+                <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-200">"Expired and revoked"</h2>
+                <p class="text-xs text-stone-500 dark:text-stone-400">
+                    "These no longer work. An expired token can be renewed; a revoked one can only be deleted."
+                </p>
+                {rows(old)}
+            </section>
+        })}
         {any_active.then(|| view! {
             <section class="space-y-2 rounded-lg border border-red-200 dark:border-red-900 p-4" data-testid="token-danger">
                 <h2 class="text-sm font-semibold text-red-700 dark:text-red-400">"Danger zone"</h2>
@@ -486,10 +506,14 @@ fn TokenRow(
                 <p class="text-xs text-stone-600 dark:text-stone-300 whitespace-pre-wrap">{n}</p>
             })}
             <p class="text-xs text-stone-500 dark:text-stone-400">
-                {format!("Created {} \u{b7} ", format_timestamp(&token.created_at))}
-                <span class=expiry_class data-testid="token-expiry">
-                    {format!("Expires {} ({})", format_timestamp(&token.expires_at), expiry_hint(token.expires_at, now))}
-                </span>
+                {format!("Created {}", format_timestamp(&token.created_at))}
+                // A revoked token has no days left, whatever its date says.
+                {(status != TokenStatus::Revoked).then(|| view! {
+                    " \u{b7} "
+                    <span class=expiry_class data-testid="token-expiry">
+                        {format!("Expires {} ({})", format_timestamp(&token.expires_at), expiry_hint(token.expires_at, now))}
+                    </span>
+                })}
             </p>
             <p class="text-xs text-stone-500 dark:text-stone-400" data-testid="token-last-used">{last_used}</p>
             {ended.map(|e| view! { <p class="text-xs text-stone-500 dark:text-stone-400">{e}</p> })}
