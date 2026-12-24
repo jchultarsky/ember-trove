@@ -1218,7 +1218,7 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   on a change of person, and never caches `/api/admin/*`.
 - **API tokens** (`api_tokens_view.rs`, #412): the list leads and the
   create form opens from the header ("New token"; tokens are renewed more
-  often than made). the secret is on the
+  often than made). Active tokens and "Expired and revoked" are two groups. the secret is on the
   page only between the create answer and Done, in one signal of the
   page: never in a draft, storage, a URL, a title or a toast. Done is
   `aria-disabled` until "I've stored this token" is ticked. Revoke,

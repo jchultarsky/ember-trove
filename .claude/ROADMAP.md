@@ -11,6 +11,8 @@ review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
+- **Old tokens have their own group** (v4.10.0, 2026-12-24, PR #546; owner
+  request; no migration): active first, "Expired and revoked" below.
 - **The tokens page leads with the list** (v4.9.0, 2026-12-24, PRs #543,
   #544; owner request; no migration): the create form opens from "New
   token". `scripts/save-token.sh` saves a token to a Mac's Keychain

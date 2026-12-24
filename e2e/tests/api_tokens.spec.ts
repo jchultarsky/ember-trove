@@ -486,7 +486,13 @@ test('renew hands a new secret once, keeps the scopes, and stops the old one', a
   const rows = page.getByTestId('token-row').filter({ hasText: 'e2e tok renew' });
   await expect(rows).toHaveCount(2);
   const revoked = rows.filter({ has: page.getByTestId('token-status').filter({ hasText: 'Revoked' }) });
+  // The old record is in its own group, apart from the token that works.
+  const inGroup = (group: string) =>
+    page.getByTestId(group).getByTestId('token-row').filter({ hasText: 'e2e tok renew' });
+  await expect(inGroup('active-tokens').getByTestId('token-status')).toHaveText('Active');
+  await expect(inGroup('old-tokens').getByTestId('token-status')).toHaveText('Revoked');
   await expect(revoked.getByRole('button', { name: 'Renew' })).toHaveCount(0);
+  await expect(revoked.getByTestId('token-expiry')).toHaveCount(0);
   await expect(
     rows.filter({ has: page.getByTestId('token-status').filter({ hasText: 'Active' }) }),
   ).toHaveCount(1);
