@@ -663,10 +663,11 @@ of its scopes; every other route answers 403.
 
 On a Mac, `scripts/save-token.sh` saves a token to the Keychain. Install it
 once with `install -m 755 scripts/save-token.sh /opt/homebrew/bin/save-token`.
-After that, press Copy beside a new token and type `save-token`: it refuses
-anything that isn't a token, checks it with the server, saves it as
-`ember-trove-api-token` and clears the clipboard. `save-token codex` saves
-it as `ember-trove-codex`, the entry Codex reads. `TROVE_URL` names another
+After that, press Copy beside a new token and type `save-token claude` (saved
+as `ember-trove-api-token`) or `save-token codex` (`ember-trove-codex`). It
+refuses anything that isn't a token, checks it with the server, and refuses
+one whose name doesn't start with "Claude" or "ChatGPT" to match the tool.
+Then it saves the token and clears the clipboard. `TROVE_URL` names another
 installation.
 
 | Scope | Routes |
