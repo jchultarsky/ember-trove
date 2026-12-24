@@ -6,6 +6,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.8.0] - 2026-12-24
+
+A permission that lets an API token set a node to Draft or Published. No
+migration.
+
 ### Added
 
 - **API tokens can set a node to Draft or Published** (owner decision,
