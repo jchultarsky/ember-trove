@@ -523,7 +523,8 @@ CI job is too slow a feedback loop for selector work.
 - **API tokens** (api_tokens.spec.ts): a bearer value with the token
   prefix is checked before the e2e bypass, so
   `request.get(url, { headers: { Authorization: `Bearer ${secret}` } })`
-  runs as the token. Test ids: `tokens-page`, `new-token` (opens the form), `token-create`,
+  runs as the token. Test ids: `tokens-page`, `active-tokens`, `old-tokens` (the two groups),
+  `new-token` (opens the form), `token-create`,
   `token-reveal`, `token-secret`, `token-row`, `token-status`,
   `token-prefix`, `token-expiry`, `token-last-used`, `token-danger`.
   Done is `aria-disabled`: click it with `{ force: true }` to prove it
