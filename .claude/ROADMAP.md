@@ -11,6 +11,10 @@ review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
+- **The tokens page leads with the list** (v4.9.0, 2026-12-24, PRs #543,
+  #544; owner request; no migration): the create form opens from "New
+  token". `scripts/save-token.sh` saves a token to a Mac's Keychain
+  (`save-token codex` for Codex's).
 - **Tokens publish a node** (v4.8.0, 2026-12-24, PR #539; owner decision;
   no migration): `nodes:publish` beside `nodes:write` lets a token set
   Draft or Published, an archived node included. Archiving stays in the

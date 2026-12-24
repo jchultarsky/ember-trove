@@ -6,6 +6,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.9.0] - 2026-12-24
+
+The API tokens page leads with your tokens. No migration.
+
 ### Changed
 
 - The API tokens page leads with your tokens. The form for a new one opens
