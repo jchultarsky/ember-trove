@@ -1216,7 +1216,9 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   changes. A new localStorage key that holds a person's content joins one
   of them. `sw.js` purges cached API answers on a 401 from `/auth/me` and
   on a change of person, and never caches `/api/admin/*`.
-- **API tokens** (`api_tokens_view.rs`, #412): the secret is on the
+- **API tokens** (`api_tokens_view.rs`, #412): the list leads and the
+  create form opens from the header ("New token"; tokens are renewed more
+  often than made). the secret is on the
   page only between the create answer and Done, in one signal of the
   page: never in a draft, storage, a URL, a title or a toast. Done is
   `aria-disabled` until "I've stored this token" is ticked. Revoke,

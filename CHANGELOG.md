@@ -6,6 +6,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.9.0] - 2026-12-24
+
+The API tokens page leads with your tokens. No migration.
+
+### Changed
+
+- The API tokens page leads with your tokens. The form for a new one opens
+  from a "New token" button at the top, and Cancel or Escape closes it.
+
+### Tooling
+
+- `scripts/save-token.sh` saves an API token from the clipboard to the macOS
+  Keychain, after checking it with the server. A wrong clipboard never
+  replaces a working token, and the secret is never shown.
+
 ## [4.8.0] - 2026-12-24
 
 A permission that lets an API token set a node to Draft or Published. No

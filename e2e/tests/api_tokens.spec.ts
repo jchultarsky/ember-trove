@@ -62,7 +62,8 @@ async function makeToken(
   } = {},
 ): Promise<string> {
   await page.goto('/tokens');
-  await expect(page.getByTestId('token-create')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('new-token').click({ timeout: 15_000 });
+  await expect(page.getByTestId('token-create')).toBeVisible();
   await page.getByRole('textbox', { name: 'Name' }).fill(name);
   if (opts.notesWrite) await page.getByRole('checkbox', { name: /^notes:write/ }).check();
   if (opts.nodesWrite) {
@@ -93,6 +94,40 @@ async function makeToken(
 function asToken(secret: string) {
   return { headers: { Authorization: `Bearer ${secret}` } };
 }
+
+// Tokens are renewed more often than made: the list leads, and the create
+// form opens from the header.
+test('the New token form opens from its button and closes again', async ({ page }) => {
+  await page.goto('/tokens');
+  const opener = page.getByTestId('new-token');
+  const form = page.getByTestId('token-create');
+  await expect(opener).toBeVisible({ timeout: 15_000 });
+  await expect(form).toHaveCount(0);
+  await expect(opener).toHaveAttribute('aria-expanded', 'false');
+
+  const name = page.getByRole('textbox', { name: 'Name' });
+  await opener.click();
+  await expect(opener).toHaveAttribute('aria-expanded', 'true');
+  await expect(name).toBeFocused();
+
+  // Escape closes the form, not the page, and gives the keyboard back.
+  await name.press('Escape');
+  await expect(form).toHaveCount(0);
+  await expect(page.getByTestId('tokens-page')).toBeVisible();
+  await expect(opener).toBeFocused();
+
+  await opener.click();
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await expect(form).toHaveCount(0);
+
+  // The button does nothing while a secret is on the page.
+  await makeToken(page, 'e2e tok opener');
+  await expect(form).toHaveCount(0);
+  await expect(opener).toHaveAttribute('aria-disabled', 'true');
+  await opener.click({ force: true });
+  await expect(form).toHaveCount(0);
+  await expect(page.getByTestId('token-reveal')).toBeVisible();
+});
 
 test('a token is shown once, reads nodes and nothing else', async ({ page, request }) => {
   const secret = await makeToken(page, 'e2e tok reader');
