@@ -661,6 +661,14 @@ A person can make a **personal API token** on the **API tokens** page
 role** (an admin's token is an ordinary account) and only on the routes
 of its scopes; every other route answers 403.
 
+On a Mac, `scripts/save-token.sh` saves a token to the Keychain. Install it
+once with `install -m 755 scripts/save-token.sh /opt/homebrew/bin/save-token`.
+After that, press Copy beside a new token and type `save-token`: it refuses
+anything that isn't a token, checks it with the server, saves it as
+`ember-trove-api-token` and clears the clipboard. `save-token codex` saves
+it as `ember-trove-codex`, the entry Codex reads. `TROVE_URL` names another
+installation.
+
 | Scope | Routes |
 |-------|--------|
 | `nodes:read` | `GET /api/nodes`, `/nodes/titles`, `/nodes/slug/{slug}`, `/nodes/{id}` and its `neighbors`, `backlinks`, `edges`, `blockers`, `home`, `tags`, `activity`, `versions`, `notes`, `tasks`, `brief`; `POST /api/search`, `/nodes/lookup`, `/nodes/resolve-titles`; `GET /api/graph`, `/api/tags` |

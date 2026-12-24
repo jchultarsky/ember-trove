@@ -117,6 +117,10 @@ jobs:
       - name: next-version unit tests
         run: bash scripts/next-version.test.sh
 
+      # Saving an API token on a Mac, with fakes for the Mac's own tools.
+      - name: save-token unit tests
+        run: bash scripts/save-token.test.sh
+
   check-wasm:
     name: check (wasm32-unknown-unknown)
     runs-on: ubuntu-latest
