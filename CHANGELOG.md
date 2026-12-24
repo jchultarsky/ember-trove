@@ -8,6 +8,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The API tokens page lists active tokens first. Expired and revoked ones
+  are in their own group below, so a renewal's old record no longer sits
+  among the tokens that work. A revoked token no longer says how many
+  days it has left.
 - The API tokens page leads with your tokens. The form for a new one opens
   from a "New token" button at the top, and Cancel or Escape closes it.
 
