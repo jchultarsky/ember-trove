@@ -12069,6 +12069,79 @@ async fn a_tokens_rename_is_logged_with_the_old_title_or_not_made(pool: PgPool) 
     assert_eq!(repo.get(n.id).await.expect("get").title, "By a token");
 }
 
+/// A token's publish (`nodes:publish`) is in History with both states and
+/// the mark, in the save's transaction, and changes nobody's access.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_tokens_publish_is_logged_and_shares_the_node_with_nobody(pool: PgPool) {
+    let repo = PgNodeRepo::new(pool.clone());
+    let n = repo
+        .create("alice", node_req("Finished"))
+        .await
+        .expect("create");
+    let set =
+        |status: common::node::NodeStatus, at: Option<Timestamp>| common::node::UpdateNodeRequest {
+            status: Some(status),
+            ..status_upd(None, at)
+        };
+    let mut token = actor("alice");
+    token.metadata["via_token"] = serde_json::json!(true);
+    let logged = || async {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT metadata FROM activity_log \
+             WHERE node_id = $1 AND action = 'lifecycle_changed' ORDER BY created_at",
+        )
+        .bind(n.id.0)
+        .fetch_all(&pool)
+        .await
+        .expect("lifecycle rows")
+    };
+    let grants = || async {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT subject_id, role::text FROM permissions WHERE node_id = $1 ORDER BY 1, 2",
+        )
+        .bind(n.id.0)
+        .fetch_all(&pool)
+        .await
+        .expect("grants")
+    };
+    let shared_with = grants().await;
+
+    use common::node::NodeStatus::{Draft, Published};
+    let live = repo
+        .update(n.id, set(Published, Some(n.updated_at)), &token)
+        .await
+        .expect("publish");
+    assert_eq!(live.status, Published);
+    assert_eq!((&live.title, &live.body), (&n.title, &n.body));
+    // From the version before it: refused, and nothing logged.
+    let stale = repo
+        .update(n.id, set(Draft, Some(n.updated_at)), &token)
+        .await;
+    assert!(
+        matches!(stale, Err(common::EmberTroveError::PreconditionFailed(_))),
+        "{stale:?}"
+    );
+    let rows = logged().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["from"], "draft");
+    assert_eq!(rows[0]["to"], "published");
+    assert_eq!(rows[0]["via_token"], true);
+    assert_eq!(grants().await, shared_with);
+
+    // Together or not at all.
+    sql(
+        &pool,
+        "ALTER TABLE activity_log ADD CONSTRAINT no_lifecycle_rows \
+         CHECK (action <> 'lifecycle_changed') NOT VALID",
+    )
+    .await;
+    assert!(
+        repo.update(n.id, set(Draft, None), &token).await.is_err(),
+        "the failed log write fails the change"
+    );
+    assert_eq!(repo.get(n.id).await.expect("get").status, Published);
+}
+
 /// #517: a file's delete and its `attachment_deleted` line are one
 /// transaction. The delete can't be undone, so when the line can't be
 /// written the file stays; a token's delete says so in the line.
