@@ -358,7 +358,8 @@ impl Scope {
             Scope::NodesPublish => {
                 "Set a node you can edit to Draft or Published, at the version it read; it \
                  needs nodes:write too. Both are labels: neither changes who can see the node. \
-                 A token can't archive a node. History says the token made the change."
+                 A token can't archive a node, but setting an archived one to Draft or Published \
+                 brings it back to your lists. History says the token made the change."
             }
             Scope::NotesEdit => {
                 "Change the text or the date of a note of yours, typed in the app or written \
