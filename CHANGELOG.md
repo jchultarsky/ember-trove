@@ -16,6 +16,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - `scripts/save-token.sh` saves an API token from the clipboard to the macOS
   Keychain, after checking it with the server. A wrong clipboard never
   replaces a working token, and the secret is never shown.
+- `save-token` takes the tool's name: `save-token claude` or `save-token
+  codex`. Alone it saves nothing, and it refuses a token whose name belongs
+  to the other tool.
 
 ## [4.8.0] - 2026-12-24
 
