@@ -6,6 +6,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The API tokens page leads with your tokens. The form for a new one opens
+  from a "New token" button at the top, and Cancel or Escape closes it.
+
 ## [4.8.0] - 2026-12-24
 
 A permission that lets an API token set a node to Draft or Published. No
