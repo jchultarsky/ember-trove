@@ -13,6 +13,7 @@
 //! - It expires ([`EXPIRY_DAYS`], at most [`MAX_DAYS`]) and can be revoked.
 //!   Tokens are managed with a session only.
 
+use crate::node::NodeStatus;
 use crate::when::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -120,6 +121,13 @@ pub enum Scope {
     /// Activity, which holds the old title.
     #[serde(rename = "nodes:rename")]
     NodesRename,
+    /// Set a node to draft or published (owner decision, 2026-12-24), with
+    /// `nodes:write`, which opens the save route. Never archived: that
+    /// hides a node from every list. Its own scope, so no token made
+    /// before it can say a node is finished. Both are labels: neither
+    /// changes who can see the node.
+    #[serde(rename = "nodes:publish")]
+    NodesPublish,
     /// Read one person's whole card (#494, owner decision 2026-12-16):
     /// phones, postal addresses, the birthday and the notes too. Its own
     /// scope: `people:read` was limited to the matching fields, and a
@@ -188,6 +196,7 @@ impl Scope {
         Scope::TagsWrite,
         Scope::FilesDelete,
         Scope::NodesRename,
+        Scope::NodesPublish,
         Scope::NotesEdit,
         Scope::NotesDelete,
     ];
@@ -214,6 +223,7 @@ impl Scope {
             Scope::TagsWrite => "tags:write",
             Scope::FilesDelete => "files:delete",
             Scope::NodesRename => "nodes:rename",
+            Scope::NodesPublish => "nodes:publish",
             Scope::NotesEdit => "notes:edit",
             Scope::NotesDelete => "notes:delete",
         }
@@ -247,6 +257,7 @@ impl Scope {
             Scope::TagsWrite => "create or attach tags",
             Scope::FilesDelete => "delete files",
             Scope::NodesRename => "rename nodes",
+            Scope::NodesPublish => "publish nodes",
             Scope::NotesEdit => "correct notes",
             Scope::NotesDelete => "delete notes",
         }
@@ -270,7 +281,8 @@ impl Scope {
                  version it read. Park a Project or make it active again. The body before the \
                  change stays in Versions and the old Brief in History; all of it says the token \
                  made the change. Nothing else can be changed or deleted; closing a Project \
-                 needs projects:close, and a new title nodes:rename."
+                 needs projects:close, a new title nodes:rename, and Draft or Published \
+                 nodes:publish."
             }
             Scope::PeopleRead => {
                 "Look up your People: each one's name, company, position and email addresses, \
@@ -284,9 +296,9 @@ impl Scope {
                  or change what it waits for."
             }
             Scope::NodesCreate => {
-                "Create nodes. A token can't delete one or change its status; to change a \
-                 body afterwards it needs nodes:write, and to rename it nodes:rename too. The \
-                 creation says \
+                "Create nodes. A token can't delete one; to change a body afterwards it needs \
+                 nodes:write, to rename it nodes:rename too, and to set it to Draft or \
+                 Published nodes:publish too. The creation says \
                  \"via an API token\" in Activity."
             }
             Scope::EdgesWrite => {
@@ -342,6 +354,12 @@ impl Scope {
                  nodes:write too. A title has no versions: Activity keeps the old one and says \
                  the token made the change, and [[links]] to the old title stop leading to the \
                  node, as after a rename in the app."
+            }
+            Scope::NodesPublish => {
+                "Set a node you can edit to Draft or Published, at the version it read; it \
+                 needs nodes:write too. Both are labels: neither changes who can see the node. \
+                 A token can't archive a node, but setting an archived one to Draft or Published \
+                 brings it back to your lists. History says the token made the change."
             }
             Scope::NotesEdit => {
                 "Change the text or the date of a note of yours, typed in the app or written \
@@ -413,7 +431,8 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     // The restore stays closed: it could bring back what a person deleted.
     ("DELETE", "/notes/{note_id}", Scope::NotesDelete),
     // nodes:write (stage 3): a body (and nothing else of the node, checked
-    // in the route; a title also needs `nodes:rename`, `rename_refusal`)
+    // in the route; a title also needs `nodes:rename`, `rename_refusal`,
+    // and draft or published `nodes:publish`, `publish_refusal`)
     // and a Brief, each at a stated version.
     ("PUT", "/nodes/{id}", Scope::NodesWrite),
     ("PUT", "/nodes/{node_id}/brief", Scope::NodesWrite),
@@ -479,16 +498,20 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
 
 /// Why a token's `PUT /nodes/{id}` is refused, from the request alone, or
 /// `None` when it may go on (stage 3). A token changes a body and, with
-/// `nodes:rename` ([`rename_refusal`]), a title; nothing else. It always
+/// `nodes:rename` ([`rename_refusal`]), a title, and with `nodes:publish`
+/// ([`publish_refusal`]), draft or published; nothing else. It always
 /// says which version it read: an agent has no tab to excuse a save
 /// without one.
 #[must_use]
 pub fn body_save_refusal(req: &crate::node::UpdateNodeRequest) -> Option<&'static str> {
-    if req.metadata.is_some() || req.status.is_some() || req.project_status.is_some() {
-        return Some("a token may change a node's body and title only");
+    if req.metadata.is_some() || req.project_status.is_some() {
+        return Some("a token may change a node's body, title and status only");
     }
-    if req.body.is_none() && req.title.is_none() {
-        return Some("a token's save must carry the body or a title");
+    if req.status == Some(NodeStatus::Archived) {
+        return Some("a token can't archive a node; the status may be draft or published");
+    }
+    if req.body.is_none() && req.title.is_none() && req.status.is_none() {
+        return Some("a token's save must carry the body, a title or a status");
     }
     if req.expected_updated_at.is_none() {
         return Some("a token's save must carry expected_updated_at, the version it read");
@@ -507,6 +530,22 @@ pub fn rename_refusal(
 ) -> Option<&'static str> {
     (req.title.is_some() && !scopes.contains(&Scope::NodesRename))
         .then_some("this token's scopes don't include renaming a node; a title needs nodes:rename")
+}
+
+/// Why a token's save may not carry draft or published, from its scopes
+/// and the request alone, or `None` when it may (owner decision,
+/// 2026-12-24). The route needs `nodes:write`; this needs
+/// [`Scope::NodesPublish`] as well. Archived is no scope's to give:
+/// [`body_save_refusal`] refuses it whatever the token holds.
+#[must_use]
+pub fn publish_refusal(
+    scopes: &[Scope],
+    req: &crate::node::UpdateNodeRequest,
+) -> Option<&'static str> {
+    let labels = matches!(req.status, Some(NodeStatus::Draft | NodeStatus::Published));
+    (labels && !scopes.contains(&Scope::NodesPublish)).then_some(
+        "this token's scopes don't include publishing a node; draft or published needs nodes:publish",
+    )
 }
 
 /// Why a token's `PATCH /notes/{note_id}` is refused, from the request
@@ -941,9 +980,15 @@ pub fn ticked(current: &[Scope], scope: Scope, on: bool) -> Vec<Scope> {
             next.push(Scope::ProjectsClose);
         }
     } else if scope == Scope::NodesWrite {
-        // Neither opens a route alone. `nodes:rename` (#517) is never
-        // ticked for anyone: it is chosen, or the token can't rename.
-        next.retain(|s| !matches!(s, Scope::ProjectsClose | Scope::NodesRename));
+        // None of them opens a route alone. `nodes:rename` (#517) and
+        // `nodes:publish` are never ticked for anyone: each is chosen, or
+        // the token can't do it.
+        next.retain(|s| {
+            !matches!(
+                s,
+                Scope::ProjectsClose | Scope::NodesRename | Scope::NodesPublish
+            )
+        });
     }
     next.sort();
     next
@@ -1164,6 +1209,10 @@ mod tests {
         assert!(!on.contains(&Scope::NodesRename));
         let renames = ticked(&on, Scope::NodesRename, true);
         assert!(renames.contains(&Scope::NodesRename));
+        // nodes:publish the same.
+        assert!(!on.contains(&Scope::NodesPublish));
+        let renames = ticked(&renames, Scope::NodesPublish, true);
+        assert!(renames.contains(&Scope::NodesPublish));
         assert_eq!(
             ticked(&renames, Scope::NodesWrite, false),
             vec![Scope::NodesRead]
@@ -1609,7 +1658,8 @@ mod tests {
                 }
                 // Opens no route of its own (#517): a title rides on
                 // `nodes:write`'s save (`rename_refusal`).
-                Scope::NodesRename => panic!("{m} {p}"),
+                // `nodes:publish` the same (`publish_refusal`).
+                Scope::NodesRename | Scope::NodesPublish => panic!("{m} {p}"),
                 Scope::NotesEdit => {
                     assert!(*m == "PATCH" && *p == "/notes/{note_id}", "{m} {p}");
                 }
@@ -1715,11 +1765,11 @@ mod tests {
             f(&mut r);
             body_save_refusal(&r)
         };
-        let body_only = Some("a token may change a node's body and title only");
+        let body_only = Some("a token may change a node's body, title and status only");
         assert_eq!(bad(|r| r.metadata = Some(serde_json::json!({}))), body_only);
         assert_eq!(
-            bad(|r| r.status = Some(crate::node::NodeStatus::Archived)),
-            body_only
+            bad(|r| r.status = Some(NodeStatus::Archived)),
+            Some("a token can't archive a node; the status may be draft or published")
         );
         assert_eq!(bad(|r| r.project_status = Some(None)), body_only);
         assert!(bad(|r| r.body = None).is_some());
@@ -1771,6 +1821,52 @@ mod tests {
         ));
         assert!(ROUTES.iter().all(|(_, _, s)| *s != Scope::NodesRename));
         assert_eq!(Scope::parse("nodes:rename"), Some(Scope::NodesRename));
+    }
+
+    /// Draft or published needs `nodes:publish`; no other scope sets it,
+    /// the scope refuses nothing of a save that carries no status, and
+    /// archived is refused whatever the token holds.
+    #[test]
+    fn draft_or_published_in_a_tokens_save_needs_nodes_publish() {
+        let save = |status: Option<NodeStatus>| crate::node::UpdateNodeRequest {
+            title: None,
+            body: None,
+            metadata: None,
+            status,
+            project_status: None,
+            expected_updated_at: Some(Timestamp::now()),
+        };
+        let every_other: Vec<Scope> = Scope::ALL
+            .iter()
+            .copied()
+            .filter(|s| *s != Scope::NodesPublish)
+            .collect();
+        let both = [Scope::NodesWrite, Scope::NodesPublish];
+        for status in [NodeStatus::Draft, NodeStatus::Published] {
+            let req = save(Some(status));
+            let why = publish_refusal(&every_other, &req).expect("refused");
+            assert!(why.contains("nodes:publish"), "{why}");
+            assert_eq!(publish_refusal(&both, &req), None);
+            // A status may go alone, still at a version.
+            assert_eq!(body_save_refusal(&req), None);
+            let mut unversioned = req.clone();
+            unversioned.expected_updated_at = None;
+            assert!(body_save_refusal(&unversioned).is_some());
+            // Each part of a save needs its own scope.
+            let mut titled = req;
+            titled.title = Some("t".into());
+            assert!(rename_refusal(&both, &titled).is_some());
+        }
+        assert_eq!(publish_refusal(&every_other, &save(None)), None);
+        assert!(body_save_refusal(&save(None)).is_some());
+        assert!(body_save_refusal(&save(Some(NodeStatus::Archived))).is_some());
+        // The scope opens no route: alone it can't reach the save at all.
+        assert!(!token_may_call(
+            &[Scope::NodesPublish],
+            "PUT",
+            "/api/nodes/{id}"
+        ));
+        assert_eq!(Scope::parse("nodes:publish"), Some(Scope::NodesPublish));
     }
 
     #[test]

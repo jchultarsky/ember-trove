@@ -833,7 +833,8 @@ async fn update_node(
     req.validate()
         .map_err(|e| ApiError::Validation(e.to_string()))?;
     // A token (`nodes:write`, #412 stage 3) changes the body, and the
-    // title with `nodes:rename` (#517), at the version it read. Decided
+    // title with `nodes:rename` (#517) and draft or published with
+    // `nodes:publish`, at the version it read. Decided
     // from its scopes and the request alone, so the refusal says nothing
     // about the node.
     let token = caller.map(|Extension(c)| c);
@@ -841,13 +842,17 @@ async fn update_node(
         if let Some(why) = common::api_token::rename_refusal(&t.scopes, &req) {
             return Err(ApiError::Forbidden(why.to_string()));
         }
+        if let Some(why) = common::api_token::publish_refusal(&t.scopes, &req) {
+            return Err(ApiError::Forbidden(why.to_string()));
+        }
         if let Some(why) = common::api_token::body_save_refusal(&req) {
             return Err(ApiError::Validation(why.to_string()));
         }
     }
     let via = token.as_ref().map(crate::auth::api_token::TokenCaller::via);
-    // A token's save that carries no body is a rename alone: no version
-    // and no "Edited" line, the `renamed` line says it.
+    // A token's save that carries no body only renames or publishes: no
+    // version and no "Edited" line, the `renamed` or `lifecycle_changed`
+    // line says it.
     let token_body = via.is_some() && req.body.is_some();
     // A set project status is validated; blank means clear (#143).
     if let Some(Some(raw)) = &req.project_status {

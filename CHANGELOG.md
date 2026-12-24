@@ -6,6 +6,28 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.8.0] - 2026-12-24
+
+A permission that lets an API token set a node to Draft or Published. No
+migration.
+
+### Added
+
+- **API tokens can set a node to Draft or Published** (owner decision,
+  2026-12-24). With `nodes:write` and the new scope `nodes:publish`,
+  `PUT /api/nodes/{id}` may carry `status` as `draft` or `published`, alone
+  or with the body, at the version that was read. History says the change
+  was made via an API token. Archiving stays in the app (422), because an
+  archived node is hidden from every list. Neither label changes who can
+  see a node. No existing token gains the scope: tick it on a new token or
+  at a renewal. No migration.
+
+### Security
+
+- `nodes:publish` is implied by no other scope and opens no route alone. A
+  refusal for its absence is decided from the token's scopes and the
+  request, so it says nothing about the node.
+
 ## [4.7.0] - 2026-12-23
 
 A page to restore your deleted notes from, and a line in History when a

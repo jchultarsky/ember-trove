@@ -14486,11 +14486,11 @@ async fn a_nodes_write_token_saves_a_body_only_and_only_at_a_stated_version() {
     for (body, says) in [
         (
             format!(r#"{{"status":"archived","body":"x","expected_updated_at":{at}}}"#),
-            "body and title only",
+            "can't archive",
         ),
         (
             format!(r#"{{"metadata":{{}},"body":"x","expected_updated_at":{at}}}"#),
-            "body and title only",
+            "body, title and status only",
         ),
         (r#"{"body":"x"}"#.to_string(), "expected_updated_at"),
         (
@@ -14594,6 +14594,101 @@ async fn a_token_renames_a_node_only_with_nodes_rename_and_at_a_stated_version()
     // A rename alone takes no version of the body: the stub's version
     // list panics when asked.
     let (status, answer) = put(state_with(&both), AZ_EDIT_NODE, rename).await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{answer}");
+}
+
+/// Draft or published in a token's save needs `nodes:publish` beside
+/// `nodes:write` (owner decision, 2026-12-24). Without it the refusal comes
+/// from the scopes and the request alone, the same for the caller's own
+/// node, a stranger's and a missing one. With it the save reaches the repo,
+/// still at a version (the stub answers 412 to any save that got past every
+/// check).
+#[tokio::test]
+async fn a_token_publishes_a_node_only_with_nodes_publish_and_at_a_stated_version() {
+    use common::api_token::Scope;
+    let state_with = |scopes: &[Scope]| {
+        let tokens = StubTokenRepo::default();
+        tokens.add_scoped("test-sub", TOKEN_A, a_day_from_now(), false, scopes);
+        let mut state = test_state();
+        state.api_tokens = Arc::new(tokens);
+        state
+    };
+    let at = serde_json::to_string(&Timestamp::now()).unwrap();
+    let put = |state: AppState, node: u128, body: String| async move {
+        let uri = format!("/nodes/{}", Uuid::from_u128(node));
+        token_call_with(state, "PUT", &uri, TOKEN_A, &body).await
+    };
+    let save = |fields: &str| format!(r#"{{{fields},"expected_updated_at":{at}}}"#);
+
+    // Every scope but the one: nothing learned of the node.
+    let every_other: Vec<Scope> = Scope::ALL
+        .iter()
+        .copied()
+        .filter(|s| *s != Scope::NodesPublish)
+        .collect();
+    let published = save(r#""status":"published""#);
+    let refused = put(state_with(&every_other), AZ_EDIT_NODE, published.clone()).await;
+    assert_eq!(refused.0, StatusCode::FORBIDDEN, "{}", refused.1);
+    assert!(refused.1.contains("nodes:publish"), "{}", refused.1);
+    for node in [AZ_EDIT_NODE, AZ_FOREIGN_NODE, AZ_VIEW_NODE, AZ_MISSING] {
+        for fields in [r#""status":"draft""#, r#""status":"published","body":"x""#] {
+            let answer = put(state_with(&every_other), node, save(fields)).await;
+            assert_eq!(answer, refused, "{node:#x} {fields}");
+        }
+    }
+    // The scope alone opens no route.
+    let alone = put(
+        state_with(&[Scope::NodesPublish]),
+        AZ_EDIT_NODE,
+        published.clone(),
+    )
+    .await;
+    assert_eq!(alone.0, StatusCode::FORBIDDEN, "{}", alone.1);
+    assert!(alone.1.contains("nodes:write"), "{}", alone.1);
+
+    // With both: still the owner's rights.
+    let both = [Scope::NodesWrite, Scope::NodesPublish];
+    for node in [AZ_FOREIGN_NODE, AZ_VIEW_NODE] {
+        let (status, body) = put(state_with(&both), node, published.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{node:#x}: {body}");
+        assert!(!body.contains("nodes:publish"), "{body}");
+    }
+    // Still a version, never archived, and nothing else rides along; a
+    // title needs its own scope.
+    for (body, code, says) in [
+        (
+            r#"{"status":"published"}"#.to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "expected_updated_at",
+        ),
+        (
+            save(r#""status":"archived""#),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "can't archive",
+        ),
+        (
+            save(r#""status":"published","metadata":{}"#),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "body, title and status only",
+        ),
+        (
+            save(r#""status":"published","project_status":"x""#),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "body, title and status only",
+        ),
+        (
+            save(r#""status":"published","title":"New""#),
+            StatusCode::FORBIDDEN,
+            "nodes:rename",
+        ),
+    ] {
+        let (status, answer) = put(state_with(&both), AZ_EDIT_NODE, body.clone()).await;
+        assert_eq!(status, code, "{body}: {answer}");
+        assert!(answer.contains(says), "{body}: {answer}");
+    }
+    // A status alone takes no version of the body: the stub's version
+    // list panics when asked.
+    let (status, answer) = put(state_with(&both), AZ_EDIT_NODE, published).await;
     assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{answer}");
 }
 

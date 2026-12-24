@@ -11,6 +11,10 @@ review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
+- **Tokens publish a node** (v4.8.0, 2026-12-24, PR #539; owner decision;
+  no migration): `nodes:publish` beside `nodes:write` lets a token set
+  Draft or Published, an archived node included. Archiving stays in the
+  app. A token gains it only at a renewal.
 - **v4.6.0 shipped 2026-12-23** (PRs #532, #533; migration 083, after a
   Lightsail snapshot). Tokens delete and correct any of their owner's notes
   (owner decisions, 2026-12-23): the new `notes:delete` scope, and
