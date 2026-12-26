@@ -709,7 +709,7 @@ pub fn NodeView(id: NodeId) -> impl IntoView {
                                         <PermissionPanel node_id=id is_owner=is_owner />
                                         <VersionPanel
                                             node_id=id
-                                            is_editor=is_owner
+                                            is_owner=is_owner
                                             on_restore=reload_node
                                         />
                                         <ActivityPanel node_id=id />

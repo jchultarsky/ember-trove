@@ -912,6 +912,37 @@ test('files:write attaches a file, files:read gets it back, and only files:delet
   expect(gone?.metadata?.filename).toBe(`summary-${stamp}.txt`);
 });
 
+// Deleting saved versions is a scope of its own (2026-12-25).
+test('versions:delete removes old versions and nothing else does', async ({ page, request }) => {
+  const project = await createProject(request, `${NOTE_NODES}versions ${Date.now()}`);
+  const url = `/api/nodes/${project.id}`;
+  for (const body of ['one', 'two', 'three', 'four']) {
+    expect((await request.put(url, { data: { body } })).ok()).toBeTruthy();
+  }
+  const reader = asToken(await makeToken(page, 'e2e tok read', { nodesWrite: true }));
+  const cleaner = asToken(await makeToken(page, 'e2e tok clean', { also: ['versions:delete'] }));
+  const list = async () =>
+    (await (await request.get(`${url}/versions`, reader)).json()) as {
+      id: string;
+      body: string;
+      is_current?: boolean;
+    }[];
+  const [four, , two, one] = await list();
+  expect(four.is_current).toBe(true);
+
+  const refused = await request.delete(`${url}/versions/${one.id}`, reader);
+  expect(refused.status()).toBe(403);
+  expect(await refused.text()).toContain('versions:delete');
+  expect((await request.delete(`${url}/versions/${four.id}`, cleaner)).status()).toBe(422);
+  expect((await request.delete(`${url}/versions`, cleaner)).status()).toBe(422);
+
+  expect((await request.delete(`${url}/versions/${two.id}`, cleaner)).status()).toBe(204);
+  expect((await request.delete(`${url}/versions/${two.id}`, cleaner)).status()).toBe(404);
+  const all = await request.delete(`${url}/versions?through=${four.id}`, cleaner);
+  expect(await all.json()).toEqual({ deleted: 2 });
+  expect((await list()).map((v) => v.body)).toEqual(['four']);
+});
+
 // #517: a title needs nodes:rename beside nodes:write, at a version, and
 // Activity keeps the old one.
 test('nodes:rename renames at a version and Activity keeps the old title', async ({

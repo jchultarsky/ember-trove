@@ -834,7 +834,9 @@ Two distinct concepts that are easily confused:
 History is distinct from a node's body *version history* — version
 snapshots are a text mechanism, not the semantic record of what occurred.
 In the app the two have different names: **History** is this chronology,
-and saved text versions are **Versions**.
+and saved text versions are **Versions**. A version is a safety net and
+not a record: the node's owner may delete one for good (2026-12-25), which
+History does not mention and the audit trail does, without its words.
 
 History is also distinct from the node's *audit trail* (who created,
 edited, tagged, shared or exported it), which the app shows apart, as

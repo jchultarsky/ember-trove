@@ -6,6 +6,40 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Saved versions can be deleted** (owner decision, 2026-12-25). Text taken
+  out of a node, an old password for example, stayed readable in its
+  Versions section with no way to remove it. The node's owner can now delete
+  one version, or all the old ones in one step. The text is removed from the
+  database, not hidden, and can't be brought back. The node's current text
+  can't be deleted this way. Activity says how many versions were deleted
+  and by whom, never what they said. No migration.
+- Versions show their text, so you can tell which one to restore or delete,
+  and "Show older versions" reaches all of them. The section stopped at the
+  newest 20.
+- **API tokens can delete saved versions** with the new scope
+  `versions:delete`, on a node their owner owns:
+  `DELETE /api/nodes/{id}/versions/{version_id}` for one, and
+  `DELETE /api/nodes/{id}/versions?through={version_id}` for that one and
+  every older one. No existing token gains it: tick it on a new token or at a
+  renewal.
+
+### Security
+
+- `versions:delete` is implied by no other scope. Versions are the way back
+  from what a `nodes:write` token does to a body, so a token that holds both
+  can change a text beyond recovery.
+- The browser no longer keeps a copy of a node's versions for offline
+  reading, and drops the copies it had: a deleted version must not live on
+  in a cache.
+
+### Known limits
+
+- Deleting a version reaches only that node's versions. The same words can
+  remain in a copy of the node, a template, a note, a replaced Brief in
+  History, and in backups and snapshots made before the delete.
+
 ### Tooling
 
 - `save-token` takes the tool's name: `save-token claude` or `save-token

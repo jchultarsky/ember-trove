@@ -159,6 +159,14 @@ pub enum Scope {
     /// them off a node.
     #[serde(rename = "notes:delete")]
     NotesDelete,
+    /// Delete saved versions of a node its owner owns (owner decision,
+    /// 2026-12-25), so that a password taken out of a body can be taken
+    /// out of its history too. Never the current text. Its own scope,
+    /// implied by nothing, `nodes:write` least of all: the versions are
+    /// the way back from what a `nodes:write` token does to a body, and
+    /// this one can't be undone.
+    #[serde(rename = "versions:delete")]
+    VersionsDelete,
 }
 
 /// The largest file a token may upload: the app's own limit (#517, owner
@@ -199,6 +207,7 @@ impl Scope {
         Scope::NodesPublish,
         Scope::NotesEdit,
         Scope::NotesDelete,
+        Scope::VersionsDelete,
     ];
 
     #[must_use]
@@ -226,6 +235,7 @@ impl Scope {
             Scope::NodesPublish => "nodes:publish",
             Scope::NotesEdit => "notes:edit",
             Scope::NotesDelete => "notes:delete",
+            Scope::VersionsDelete => "versions:delete",
         }
     }
 
@@ -260,6 +270,7 @@ impl Scope {
             Scope::NodesPublish => "publish nodes",
             Scope::NotesEdit => "correct notes",
             Scope::NotesDelete => "delete notes",
+            Scope::VersionsDelete => "delete saved versions",
         }
     }
 
@@ -376,6 +387,13 @@ impl Scope {
                  Notes, Deleted notes. A token can't. To read a note it \
                  needs nodes:read."
             }
+            Scope::VersionsDelete => {
+                "Delete saved versions of a node you own: one, or one and every older one. \
+                 This can't be undone: the text is removed, not hidden. Never the node's \
+                 current text. Together with nodes:write it can replace a body and leave no \
+                 way back. Activity says how many the token deleted. To read the versions it \
+                 needs nodes:read."
+            }
             Scope::ProjectsClose => {
                 "Close a Project you can edit, as complete or cancelled; it needs nodes:write \
                  too. There is no confirmation: what is still open under the project closes \
@@ -430,6 +448,14 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     // `delete_at`).
     // The restore stays closed: it could bring back what a person deleted.
     ("DELETE", "/notes/{note_id}", Scope::NotesDelete),
+    // versions:delete: saved versions of a node the owner owns, never the
+    // current text. The restore stays closed to every token.
+    ("DELETE", "/nodes/{id}/versions", Scope::VersionsDelete),
+    (
+        "DELETE",
+        "/nodes/{id}/versions/{version_id}",
+        Scope::VersionsDelete,
+    ),
     // nodes:write (stage 3): a body (and nothing else of the node, checked
     // in the route; a title also needs `nodes:rename`, `rename_refusal`,
     // and draft or published `nodes:publish`, `publish_refusal`)
@@ -1596,6 +1622,40 @@ mod tests {
     }
 
     #[test]
+    fn deleting_versions_is_its_own_scope_that_nothing_else_brings() {
+        assert_eq!(Scope::parse("versions:delete"), Some(Scope::VersionsDelete));
+        for s in Scope::ALL {
+            for p in [
+                "/api/nodes/{id}/versions",
+                "/api/nodes/{id}/versions/{version_id}",
+            ] {
+                assert_eq!(
+                    token_may_call(&[*s], "DELETE", p),
+                    *s == Scope::VersionsDelete,
+                    "{s:?} {p}"
+                );
+            }
+            if *s != Scope::VersionsDelete {
+                assert!(
+                    !ticked(&[], *s, true).contains(&Scope::VersionsDelete),
+                    "{s:?}"
+                );
+            }
+        }
+        // It reads nothing: finding the version takes `nodes:read`.
+        assert!(!token_may_call(
+            &[Scope::VersionsDelete],
+            "GET",
+            "/api/nodes/{id}/versions"
+        ));
+        assert!(
+            Scope::VersionsDelete
+                .describes()
+                .contains("can't be undone")
+        );
+    }
+
+    #[test]
     fn nodes_read_only_reads_and_notes_write_only_adds_notes() {
         for (m, p, s) in ROUTES {
             match s {
@@ -1666,6 +1726,12 @@ mod tests {
                 Scope::NotesDelete => {
                     assert!(*m == "DELETE" && *p == "/notes/{note_id}", "{m} {p}");
                 }
+                Scope::VersionsDelete => assert!(
+                    *m == "DELETE"
+                        && ["/nodes/{id}/versions", "/nodes/{id}/versions/{version_id}"]
+                            .contains(p),
+                    "{m} {p}"
+                ),
                 Scope::TasksWrite => assert!(
                     (*m == "POST" && ["/nodes/{node_id}/tasks", "/tasks"].contains(p))
                         || (*m == "PATCH" && *p == "/tasks/{id}"),

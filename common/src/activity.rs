@@ -121,6 +121,11 @@ pub enum ActivityAction {
     NoteDeleted,
     /// A note came back from the trash. The same metadata.
     NoteRestored,
+    /// Saved versions of the node's body were deleted for good (owner
+    /// decision, 2026-12-25). Metadata carries `count` and `newest_at`
+    /// (when the newest of them was saved, RFC 3339), never their words:
+    /// removing those is what the delete is for.
+    VersionsDeleted,
 }
 
 /// The response header `GET /nodes/{id}/activity` sets (to `1`) when the
@@ -177,7 +182,7 @@ impl ActivityScope {
 
 impl ActivityAction {
     /// Every action this build knows, in declaration order.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Created,
         Self::Edited,
         Self::TagAdded,
@@ -197,6 +202,7 @@ impl ActivityAction {
         Self::AttachmentDeleted,
         Self::NoteDeleted,
         Self::NoteRestored,
+        Self::VersionsDeleted,
     ];
 
     /// Whether this is part of the node's **History** (§10: what occurred
@@ -226,7 +232,8 @@ impl ActivityAction {
             | Self::Exported
             | Self::CreatedFromTemplate
             | Self::Renamed
-            | Self::AttachmentDeleted => false,
+            | Self::AttachmentDeleted
+            | Self::VersionsDeleted => false,
         }
     }
 
@@ -261,6 +268,7 @@ impl ActivityAction {
             Self::AttachmentDeleted => "attachment_deleted",
             Self::NoteDeleted => "note_deleted",
             Self::NoteRestored => "note_restored",
+            Self::VersionsDeleted => "versions_deleted",
         }
     }
 
@@ -285,6 +293,7 @@ impl ActivityAction {
             "attachment_deleted" => Some(Self::AttachmentDeleted),
             "note_deleted" => Some(Self::NoteDeleted),
             "note_restored" => Some(Self::NoteRestored),
+            "versions_deleted" => Some(Self::VersionsDeleted),
             _ => None,
         }
     }
@@ -310,7 +319,7 @@ impl ActivityAction {
             Self::LifecycleChanged => "move_item",
             // Both glyphs are in the font subset already (edit, delete).
             Self::Renamed => "edit",
-            Self::AttachmentDeleted | Self::NoteDeleted => "delete",
+            Self::AttachmentDeleted | Self::NoteDeleted | Self::VersionsDeleted => "delete",
             Self::NoteRestored => "restore",
         }
     }
@@ -339,6 +348,7 @@ impl ActivityAction {
             Self::AttachmentDeleted => "deleted attachment",
             Self::NoteDeleted => "deleted a note",
             Self::NoteRestored => "restored a note",
+            Self::VersionsDeleted => "deleted from Versions",
         }
     }
 }
@@ -535,6 +545,7 @@ mod tests {
                 ActivityAction::AttachmentDeleted => 16,
                 ActivityAction::NoteDeleted => 17,
                 ActivityAction::NoteRestored => 18,
+                ActivityAction::VersionsDeleted => 19,
             }
         }
         for (i, a) in ActivityAction::ALL.iter().enumerate() {

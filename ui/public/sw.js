@@ -64,7 +64,9 @@
 //        mention as unresolved.
 //   v25: account exports and attachment files are no longer kept on the
 //        device (security review, 2026-12-03); evicts the copies v24 kept.
-const CACHE_NAME = "ember-trove-v25";
+//   v26: a node's saved versions are no longer kept on the device: a deleted
+//        version must not live on in a cache; evicts the copies v25 kept.
+const CACHE_NAME = "ember-trove-v26";
 
 // Trunk's content-hashed output, e.g. /ui-847b9072e1d6f172_bg.wasm.
 const HASHED_ASSET = /-[0-9a-f]{16}(_bg)?\.[a-z0-9]+$/;
@@ -104,6 +106,11 @@ function isFile(pathname) {
     || pathname.startsWith("/api/export/")
     || /^\/api\/nodes\/[^/]+\/export$/.test(pathname)
     || pathname.startsWith("/api/attachments/");
+}
+
+/** Whether an API path is a node's saved versions. */
+function isVersions(pathname) {
+  return /^\/api\/nodes\/[^/]+\/versions(\/|$)/.test(pathname);
 }
 
 // ── Fetch: routing strategy ──────────────────────────────────────────────────
@@ -147,6 +154,11 @@ self.addEventListener("fetch", (event) => {
   // looked at, not read offline, and a cached copy would stay on a shared
   // device until the next logout (security review, 2026-12-03).
   if (isFile(url.pathname)) return;
+
+  // Nor are a node's saved versions (2026-12-25). Deleting one is how a
+  // password that was once in a body is removed for good, so no device may
+  // hold a copy of the list from before.
+  if (isVersions(url.pathname)) return;
 
   // API mutations — network only, never cache.
   if (url.pathname.startsWith("/api/") && request.method !== "GET") return;
