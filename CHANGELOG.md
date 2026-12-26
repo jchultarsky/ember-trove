@@ -6,6 +6,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.11.0] - 2026-12-26
+
+Saved versions of a node can be deleted for good. No migration.
+
 ### Added
 
 - **Saved versions can be deleted** (owner decision, 2026-12-25). Text taken
