@@ -19,7 +19,7 @@ fake() { # name, body
   fake pbpaste 'cat "$TMP/clip"'
   fake pbcopy 'cat >"$TMP/clip"'
   fake curl 'echo "$*" >>"$TMP/args"; cat >/dev/null; [ "$(cat "$TMP/http")" = down ] && exit 7
-printf "{\"name\":\"Work Mac\"}\n%s" "$(cat "$TMP/http")"'
+printf "{\"name\":\"%s\"}\n%s" "$(cat "$TMP/name")" "$(cat "$TMP/http")"'
   fake security 'echo "$*" >>"$TMP/args"
 if [ "$1" = -i ]; then tee "$TMP/cmd" | sed "s/.* -w //" >"$TMP/chain"; else cat "$TMP/chain"; fi'
 }
@@ -34,7 +34,8 @@ check() { # name, expected, actual
   fi
 }
 GOOD="et_pat_$(printf 'a1%.0s' {1..32})"
-run() { # clipboard, http status, argument: prints "<exit> <keychain> <clipboard>"
+echo 'Claude - Work Mac' >"$TMP/name"
+run() { # clipboard, http status, tool ("" for none): prints "<exit> <keychain> <clipboard>"
   printf '%s' "$1" >"$TMP/clip"
   echo "$2" >"$TMP/http"
   echo old >"$TMP/chain"
@@ -44,21 +45,28 @@ run() { # clipboard, http status, argument: prints "<exit> <keychain> <clipboard
   echo "$code $(cat "$TMP/chain") $(cat "$TMP/clip")"
 }
 
-check "a token is saved and the clipboard cleared" "0 $GOOD " "$(run "$GOOD" 200)"
-check "it says which token" "Saved as ember-trove-api-token and working: Work Mac. The clipboard is cleared." "$(cat "$TMP/out")"
+check "a token is saved and the clipboard cleared" "0 $GOOD " "$(run "$GOOD" 200 claude)"
+check "it says which token" "Saved as ember-trove-api-token and working: Claude - Work Mac. The clipboard is cleared." "$(cat "$TMP/out")"
 check "the secret is in no argument" "0" "$(grep -c "$GOOD" "$TMP/args" || true)"
 
+check "with no tool named, nothing is saved" "1 old $GOOD" "$(run "$GOOD" 200 "")"
+check "and both choices are shown" "2" "$(grep -cE '^  save-token (claude|codex) ' "$TMP/out" || true)"
+check "claude's token is not codex's" "1 old $GOOD" "$(run "$GOOD" 200 codex)"
+
+echo 'ChatGPT - Work Mac' >"$TMP/name"
+check "codex's token is not claude's" "1 old $GOOD" "$(run "$GOOD" 200 claude)"
 check "codex has its own entry" "0 $GOOD " "$(run "$GOOD" 200 codex)"
 check "saved under codex's name" "1" "$(grep -c -- '-s ember-trove-codex -w' "$TMP/cmd" || true)"
 check "an unknown name is refused" "1 old $GOOD" "$(run "$GOOD" 200 chatgpt)"
 
+echo 'Claude - Work Mac' >"$TMP/name"
 CMD='security add-generic-password -U -s ember-trove-api-token -w'
-check "a copied command never replaces the token" "1 old $CMD" "$(run "$CMD" 200)"
-check "a cut-off token is refused" "1 old ${GOOD%??}" "$(run "${GOOD%??}" 200)"
-check "a refused token is not saved" "1 old $GOOD" "$(run "$GOOD" 401)"
+check "a copied command never replaces the token" "1 old $CMD" "$(run "$CMD" 200 claude)"
+check "a cut-off token is refused" "1 old ${GOOD%??}" "$(run "${GOOD%??}" 200 claude)"
+check "a refused token is not saved" "1 old $GOOD" "$(run "$GOOD" 401 claude)"
 check "no message shows the secret" "0" "$(grep -c "$GOOD" "$TMP/out" || true)"
-check "no connection saves nothing" "1 old $GOOD" "$(run "$GOOD" down)"
-check "an http address is refused" "1 old $GOOD" "$(TROVE_URL=http://x.test run "$GOOD" 200)"
+check "no connection saves nothing" "1 old $GOOD" "$(run "$GOOD" down claude)"
+check "an http address is refused" "1 old $GOOD" "$(TROVE_URL=http://x.test run "$GOOD" 200 claude)"
 
 [ "$FAILS" -eq 0 ] || { echo "$FAILS failed"; exit 1; }
 echo "all passed"

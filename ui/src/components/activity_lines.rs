@@ -75,6 +75,20 @@ fn entry_detail(entry: &ActivityEntry) -> Option<String> {
             .and_then(|v| v.as_str())
             .and_then(common::when::Timestamp::parse)
             .map(|at| format!("the note of {}", local_date(&at).strf("%b %-d, %Y"))),
+        // How many, and when the newest was saved: never what they said.
+        ActivityAction::VersionsDeleted => {
+            let count = entry
+                .metadata
+                .get("count")
+                .and_then(serde_json::Value::as_u64)?;
+            let day = entry
+                .metadata
+                .get("newest_at")
+                .and_then(|v| v.as_str())
+                .and_then(common::when::Timestamp::parse)
+                .map(|at| local_date(&at).strf("%b %-d, %Y").to_string());
+            Some(common::node_version::deleted_words(count, day.as_deref()))
+        }
         // A token's rename (#517): the old title, which nothing else keeps.
         ActivityAction::Renamed => {
             let title = |k: &str| entry.metadata.get(k).and_then(|v| v.as_str());
@@ -160,7 +174,9 @@ pub fn action_colour(action: &ActivityAction) -> &'static str {
         ActivityAction::TagAdded | ActivityAction::TagRemoved => {
             "bg-violet-100 text-violet-700 dark:bg-violet-900 dark:text-violet-300"
         }
-        ActivityAction::AttachmentUploaded | ActivityAction::AttachmentDeleted => {
+        ActivityAction::AttachmentUploaded
+        | ActivityAction::AttachmentDeleted
+        | ActivityAction::VersionsDeleted => {
             "bg-sky-100 text-sky-700 dark:bg-sky-900 dark:text-sky-300"
         }
         ActivityAction::PermissionGranted | ActivityAction::PermissionRevoked => {

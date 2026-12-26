@@ -282,6 +282,12 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   one request per node and title however often the page renders, and
   `forget_visit` on unmount. Each answer replaces the list. Every read
   is secondary: a failure keeps what is shown and says nothing.
+- **Versions** (`version_panel.rs`, 2026-12-25): a keyed `<For>` over what
+  was read, a page at a time (`offset` is how many are held). Which one is
+  current is the server's `is_current`, never "the first row". A version's
+  text is a text node in a `<pre>`, never rendered Markdown. Both deletes
+  ask with `InlineConfirm`; "Delete all old versions" names the newest on
+  screen, so one saved since stays.
 - **Focus is the viewer's own** (#282). `FocusToggle` / `FocusMenuItem`
   (`project_focus.rs`) take `state: RwSignal<Option<bool>>` and render
   nothing while it is `None`: a control that guessed "not in Focus" would

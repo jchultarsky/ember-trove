@@ -12204,6 +12204,176 @@ async fn a_files_delete_is_logged_with_its_name_or_not_made(pool: PgPool) {
     assert_eq!(lines().await.len(), 2);
 }
 
+/// Deleting saved versions (2026-12-25) takes the text out of the table,
+/// never the current text, never another node's, never one newer than the
+/// caller has read; Activity says how many, not what they said, and a
+/// delete that can't write that line is not made.
+#[sqlx::test(migrations = "../migrations")]
+async fn versions_are_deleted_for_good_but_never_the_current_text(pool: PgPool) {
+    use super::node_version::{NodeVersionRepo, PgNodeVersionRepo, Which};
+    use common::id::{NodeId, NodeVersionId};
+    let versions = PgNodeVersionRepo::new(pool.clone());
+    let node = create_node(&pool, "alice", "Holds a secret").await.id;
+    let other = create_node(&pool, "alice", "Another").await.id;
+    // A minute apart, oldest first; the node says what the last one says.
+    let add = |node: NodeId, body: &'static str, minute: i32| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, uuid::Uuid>(
+                "INSERT INTO node_versions (node_id, body, created_by, created_at) \
+                 VALUES ($1, $2, 'alice', now() - interval '1 day' + $3 * interval '1 minute') \
+                 RETURNING id",
+            )
+            .bind(node.0)
+            .bind(body)
+            .bind(minute)
+            .fetch_one(&pool)
+            .await
+            .map(NodeVersionId)
+            .expect("version")
+        }
+    };
+    let v1 = add(node, "pw hunter2", 1).await;
+    let v2 = add(node, "pw hunter3", 2).await;
+    let v3 = add(node, "clean", 3).await;
+    let v4 = add(node, "pw hunter4", 4).await;
+    let v5 = add(node, "clean", 5).await;
+    let theirs = add(other, "pw hunter2", 1).await;
+    sqlx::query("UPDATE nodes SET body = 'clean' WHERE id = $1")
+        .bind(node.0)
+        .execute(&pool)
+        .await
+        .expect("body");
+    let left = || async {
+        versions
+            .list(node, 50, 0)
+            .await
+            .expect("list")
+            .into_iter()
+            .map(|v| (v.id, v.is_current))
+            .collect::<Vec<_>>()
+    };
+    let lines = || async {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT metadata FROM activity_log WHERE node_id = $1 \
+             AND action = 'versions_deleted' ORDER BY created_at",
+        )
+        .bind(node.0)
+        .fetch_all(&pool)
+        .await
+        .expect("lines")
+    };
+    // Only the newest is current: an older one with the same text is not.
+    assert_eq!(
+        left().await,
+        [
+            (v5, true),
+            (v4, false),
+            (v3, false),
+            (v2, false),
+            (v1, false)
+        ]
+    );
+    // Every version can be reached.
+    let page = versions.list(node, 2, 3).await.expect("page");
+    assert_eq!(page.iter().map(|v| v.id).collect::<Vec<_>>(), [v2, v1]);
+
+    // One.
+    let alice = actor("alice");
+    assert_eq!(
+        versions.delete(node, Which::One(v4), &alice).await.unwrap(),
+        1
+    );
+    assert!(matches!(
+        versions.get(v4).await,
+        Err(EmberTroveError::NotFound(_))
+    ));
+    // Not the current text, not twice, not another node's.
+    assert!(matches!(
+        versions.delete(node, Which::One(v5), &alice).await,
+        Err(EmberTroveError::Validation(_))
+    ));
+    for id in [v4, theirs] {
+        for which in [Which::One(id), Which::Through(id)] {
+            assert!(matches!(
+                versions.delete(node, which, &alice).await,
+                Err(EmberTroveError::NotFound(_))
+            ));
+        }
+    }
+    assert_eq!(lines().await.len(), 1);
+
+    // It and older: v3, newer than what the caller read, stays.
+    let mut token = actor("alice");
+    token.metadata["via_token"] = serde_json::json!(true);
+    assert_eq!(
+        versions
+            .delete(node, Which::Through(v2), &token)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(left().await, [(v5, true), (v3, false)]);
+    let said = lines().await;
+    assert_eq!(said.len(), 2);
+    assert_eq!(said[0]["count"], 1);
+    assert_eq!(said[1]["count"], 2);
+    assert_eq!(said[1]["via_token"], true);
+    assert!(said[1]["newest_at"].is_string());
+    assert!(said.iter().all(|m| !m.to_string().contains("hunter")));
+
+    // Together or not at all.
+    sql(
+        &pool,
+        "ALTER TABLE activity_log ADD CONSTRAINT no_version_lines \
+         CHECK (action <> 'versions_deleted') NOT VALID",
+    )
+    .await;
+    assert!(versions.delete(node, Which::One(v3), &alice).await.is_err());
+    assert_eq!(left().await.len(), 2);
+    sql(
+        &pool,
+        "ALTER TABLE activity_log DROP CONSTRAINT no_version_lines",
+    )
+    .await;
+
+    // Everything old, by naming the newest; again, there is nothing to do.
+    assert_eq!(
+        versions
+            .delete(node, Which::Through(v5), &alice)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        versions
+            .delete(node, Which::Through(v5), &alice)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(left().await, [(v5, true)]);
+    assert_eq!(lines().await.len(), 3);
+    let secrets = scalar(
+        &pool,
+        "SELECT count(*) FROM node_versions WHERE body LIKE '%hunter%'",
+    )
+    .await;
+    assert_eq!(secrets, 1, "only the other node's own version is left");
+
+    // Once the node says something else, the newest is an old version too.
+    sqlx::query("UPDATE nodes SET body = 'edited' WHERE id = $1")
+        .bind(node.0)
+        .execute(&pool)
+        .await
+        .expect("body");
+    assert_eq!(left().await, [(v5, false)]);
+    assert_eq!(
+        versions.delete(node, Which::One(v5), &alice).await.unwrap(),
+        1
+    );
+}
+
 /// Backup format 11 carries a note's `edited_at`, and a restore keeps
 /// what the archive says: a date, or "never". An archive from before the
 /// field says nothing, and its notes are marked by the rule migration 052
@@ -25526,7 +25696,7 @@ async fn a_body_or_brief_saved_with_a_token_is_marked_and_the_mark_stays_out_of_
         .record_via(node, "written by the agent", "owner-a", Some(&via))
         .await
         .unwrap();
-    let listed = versions.list(node, 10).await.unwrap();
+    let listed = versions.list(node, 10, 0).await.unwrap();
     let by_body = |b: &str| listed.iter().find(|v| v.body == b).unwrap().clone();
     let marked = by_body("written by the agent");
     assert!(marked.via_token);

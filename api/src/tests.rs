@@ -2475,7 +2475,16 @@ impl NodeVersionRepo for StubNodeVersionRepo {
         &self,
         _: NodeId,
         _: i64,
+        _: i64,
     ) -> Result<Vec<common::node_version::NodeVersion>, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn delete(
+        &self,
+        _: NodeId,
+        _: crate::repo::node_version::Which,
+        _: &crate::repo::activity::ActivityActor,
+    ) -> Result<u64, EmberTroveError> {
         unimplemented!()
     }
     async fn get(
@@ -14517,6 +14526,8 @@ async fn a_nodes_write_token_saves_a_body_only_and_only_at_a_stated_version() {
         ("PUT", format!("/nodes/{edit}/home")),
         ("DELETE", format!("/nodes/{edit}/brief")),
         ("POST", format!("/nodes/{edit}/versions/{id}/restore")),
+        ("DELETE", format!("/nodes/{edit}/versions/{id}")),
+        ("DELETE", format!("/nodes/{edit}/versions?through={id}")),
         ("POST", format!("/nodes/{edit}/duplicate")),
         ("POST", format!("/nodes/{edit}/tasks")),
         ("POST", format!("/nodes/{edit}/notes")),
@@ -17118,6 +17129,145 @@ async fn a_files_delete_token_deletes_only_where_its_owner_may_and_activity_says
         let (status, body) = token_call_on(state.clone(), m, &uri, TOKEN_A).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}: {body}");
     }
+}
+
+// ── Deleting saved versions (2026-12-25) ─────────────────────────────────────
+
+/// What a delete asked for: the node, which versions, the actor's metadata.
+type VersionDelete = (NodeId, crate::repo::node_version::Which, serde_json::Value);
+
+/// Keeps what was asked to be deleted; panics on a delete for a node the
+/// caller doesn't own.
+#[derive(Default)]
+struct DeletableVersions(std::sync::Mutex<Vec<VersionDelete>>);
+
+#[async_trait]
+impl NodeVersionRepo for DeletableVersions {
+    async fn list_all(&self) -> Result<Vec<common::node_version::NodeVersion>, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn record(&self, _: NodeId, _: &str, _: &str) -> Result<(), EmberTroveError> {
+        unimplemented!()
+    }
+    async fn list(
+        &self,
+        _: NodeId,
+        _: i64,
+        _: i64,
+    ) -> Result<Vec<common::node_version::NodeVersion>, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn get(
+        &self,
+        _: common::id::NodeVersionId,
+    ) -> Result<common::node_version::NodeVersion, EmberTroveError> {
+        unimplemented!()
+    }
+    async fn delete(
+        &self,
+        node: NodeId,
+        which: crate::repo::node_version::Which,
+        actor: &crate::repo::activity::ActivityActor,
+    ) -> Result<u64, EmberTroveError> {
+        assert_eq!(
+            node.0.as_u128(),
+            AZ_OWNED_NODE,
+            "authorization bypass: versions were deleted past the rights check"
+        );
+        let mut asked = self.0.lock().expect("lock");
+        asked.push((node, which, actor.metadata.clone()));
+        Ok(3)
+    }
+}
+
+/// Only an owner of the node deletes its versions: an editor may change the
+/// body, and the versions are the owner's way back from that. A stranger's
+/// node and a missing one answer alike. With a token it takes
+/// `versions:delete`, and no other scope, `nodes:write` included.
+#[tokio::test]
+async fn only_a_nodes_owner_deletes_versions_and_a_token_only_with_its_own_scope() {
+    use crate::repo::node_version::Which;
+    use common::{api_token::Scope, id::NodeVersionId};
+    let version = Uuid::from_u128(0xa2_0777);
+    let uris = |node: u128| {
+        let node = Uuid::from_u128(node);
+        [
+            format!("/nodes/{node}/versions/{version}"),
+            format!("/nodes/{node}/versions?through={version}"),
+        ]
+    };
+    let state_with = |scopes: &[Scope]| {
+        let (mut state, _) = tags_token_state(scopes);
+        let versions = Arc::new(DeletableVersions::default());
+        state.node_versions = versions.clone();
+        (state, versions)
+    };
+
+    // A session: the owner, and nobody else.
+    let (state, versions) = state_with(&[]);
+    let app = Router::new()
+        .nest("/nodes", crate::routes::nodes::router())
+        .layer(axum::Extension(fake_claims()))
+        .with_state(state);
+    for uri in [AZ_EDIT_NODE, AZ_VIEW_NODE, AZ_FOREIGN_NODE, AZ_MISSING]
+        .into_iter()
+        .flat_map(uris)
+    {
+        let status = send_to(&app, "DELETE", &uri, "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    assert!(versions.0.lock().unwrap().is_empty());
+    let [one, through] = uris(AZ_OWNED_NODE);
+    assert_eq!(
+        send_to(&app, "DELETE", &one, "").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(send_to(&app, "DELETE", &through, "").await, StatusCode::OK);
+    // Which versions is always said, never "all of them".
+    let bare = format!("/nodes/{}/versions", Uuid::from_u128(AZ_OWNED_NODE));
+    assert_eq!(
+        send_to(&app, "DELETE", &bare, "").await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    {
+        let asked = versions.0.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[0].1, Which::One(NodeVersionId(version)));
+        assert_eq!(asked[1].1, Which::Through(NodeVersionId(version)));
+        assert!(asked.iter().all(|a| a.2.get("via_token").is_none()));
+    }
+
+    // Every scope but its own: refused, and nothing asked of the repo.
+    let others: Vec<Scope> = Scope::ALL
+        .iter()
+        .copied()
+        .filter(|s| *s != Scope::VersionsDelete)
+        .collect();
+    let (state, versions) = state_with(&others);
+    for uri in uris(AZ_OWNED_NODE) {
+        let (status, body) = token_call_on(state.clone(), "DELETE", &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {body}");
+        assert!(body.contains("versions:delete"), "{body}");
+    }
+    assert!(versions.0.lock().unwrap().is_empty());
+
+    // With it: the owner's rights still decide, and Activity is told.
+    let (state, versions) = state_with(&[Scope::VersionsDelete]);
+    for uri in [AZ_EDIT_NODE, AZ_FOREIGN_NODE].into_iter().flat_map(uris) {
+        let (status, body) = token_call_on(state.clone(), "DELETE", &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {body}");
+        assert!(!body.contains("versions:delete"), "{body}");
+    }
+    let (status, body) = token_call_on(state.clone(), "DELETE", &one, TOKEN_A).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, body) = token_call_on(state, "DELETE", &through, TOKEN_A).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::OK, r#"{"deleted":3}"#)
+    );
+    let asked = versions.0.lock().unwrap();
+    assert_eq!(asked.len(), 2);
+    assert!(asked.iter().all(|a| a.2["via_token"] == true));
 }
 
 // ── tags:write (#507) ────────────────────────────────────────────────────────

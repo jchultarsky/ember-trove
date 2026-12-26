@@ -21,7 +21,7 @@ use common::{
         NodeListResponse, NodeLookupHit, NodeLookupParams, NodeTitleEntry, ProjectStatusCount,
         UpdateNodeRequest, ViewedNode,
     },
-    node_version::NodeVersion,
+    node_version::{NEEDS_THROUGH, NodeVersion, VersionsDeleted},
     ontology::{Capability, allows, edge_kind_violation},
     permission::{GrantPermissionRequest, InviteRequest, Permission, PermissionRole},
     project_state::{DeclareProjectState, ProjectState, label_disagrees},
@@ -40,7 +40,7 @@ use crate::{
     },
     error::ApiError,
     notify::maybe_notify_invite,
-    repo::activity::ActivityActor,
+    repo::{activity::ActivityActor, node_version::Which},
     routes::capability::{refuse_unless, require_capability},
     state::AppState,
     webhook_dispatch::dispatch,
@@ -80,7 +80,11 @@ pub fn router() -> Router<AppState> {
         .route("/{id}/export", get(export_node))
         .route("/{id}/activity", get(list_activity))
         .route("/{id}/events", get(crate::routes::events::list_for_node))
-        .route("/{id}/versions", get(list_versions))
+        .route(
+            "/{id}/versions",
+            get(list_versions).delete(delete_old_versions),
+        )
+        .route("/{id}/versions/{version_id}", delete(delete_version))
         .route("/{id}/versions/{version_id}/restore", post(restore_version))
         .route("/{id}/duplicate", post(duplicate_node))
         .route("/{id}/pin", axum::routing::put(set_pin))
@@ -744,7 +748,7 @@ async fn snapshot_body(
     created_by: &str,
     via: Option<&common::note::ViaToken>,
 ) {
-    let latest_body = match versions.list(node_id, 1).await {
+    let latest_body = match versions.list(node_id, 1, 0).await {
         Ok(found) => found.into_iter().next().map(|v| v.body),
         Err(e) => {
             tracing::warn!("latest version lookup failed (non-fatal): {e}");
@@ -1848,10 +1852,13 @@ async fn export_node(
 #[derive(Debug, serde::Deserialize)]
 struct VersionParams {
     limit: Option<i64>,
+    offset: Option<i64>,
 }
 
-/// `GET /nodes/{id}/versions?limit=N`
-/// Returns up to `limit` (default 20, max 50) most-recent body snapshots.
+/// `GET /nodes/{id}/versions?limit=N&offset=M`
+/// Returns up to `limit` (default 20, max 50) body snapshots, newest first,
+/// after the `offset` newest: every version can be reached, so every one
+/// can be read and deleted.
 /// Requires Viewer permission.
 async fn list_versions(
     State(state): State<AppState>,
@@ -1860,12 +1867,73 @@ async fn list_versions(
     Query(params): Query<VersionParams>,
 ) -> Result<Json<Vec<NodeVersion>>, ApiError> {
     require_viewer(state.permissions.as_ref(), &claims, NodeId(id)).await?;
-    let limit = params.limit.unwrap_or(20).clamp(1, 50);
-    let mut versions = state.node_versions.list(NodeId(id), limit).await?;
+    let limit = params
+        .limit
+        .unwrap_or(20)
+        .clamp(1, common::node_version::MAX_LISTED);
+    let offset = params.offset.unwrap_or(0).max(0);
+    let mut versions = state.node_versions.list(NodeId(id), limit, offset).await?;
     for v in &mut versions {
         v.for_reader(&claims.sub);
     }
     Ok(Json(versions))
+}
+
+/// `DELETE /nodes/{id}/versions/{version_id}`: one saved version, for good.
+///
+/// SECURITY: Owner on the node, as deleting the node itself is, and not an
+/// editor: the versions are the owner's way back from what an editor or a
+/// token does to the body, and this can't be undone. Open to a token with
+/// `versions:delete`, under the same rule. The rights come first, so a
+/// stranger learns nothing about an id. Activity says that it was done and
+/// by whom, never what the version said.
+async fn delete_version(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
+    Path((id, version_id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    require_owner(state.permissions.as_ref(), &claims, NodeId(id)).await?;
+    state
+        .node_versions
+        .delete(
+            NodeId(id),
+            Which::One(NodeVersionId(version_id)),
+            &state_actor(&claims, caller.is_some()),
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct OldVersionsParams {
+    through: Option<Uuid>,
+}
+
+/// `DELETE /nodes/{id}/versions?through={version_id}`: that version and
+/// every older one, never the node's current text. The same rule as
+/// [`delete_version`]. `through` is required (422, from the request alone):
+/// see `common::node_version::NEEDS_THROUGH`.
+async fn delete_old_versions(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    caller: Option<Extension<crate::auth::api_token::TokenCaller>>,
+    Path(id): Path<Uuid>,
+    Query(params): Query<OldVersionsParams>,
+) -> Result<Json<VersionsDeleted>, ApiError> {
+    let through = params
+        .through
+        .ok_or_else(|| ApiError::Validation(NEEDS_THROUGH.to_string()))?;
+    require_owner(state.permissions.as_ref(), &claims, NodeId(id)).await?;
+    let deleted = state
+        .node_versions
+        .delete(
+            NodeId(id),
+            Which::Through(NodeVersionId(through)),
+            &state_actor(&claims, caller.is_some()),
+        )
+        .await?;
+    Ok(Json(VersionsDeleted { deleted }))
 }
 
 /// `POST /nodes/{id}/versions/{version_id}/restore`
@@ -2186,6 +2254,7 @@ mod tests {
             &self,
             node_id: NodeId,
             limit: i64,
+            _: i64,
         ) -> Result<Vec<NodeVersion>, common::EmberTroveError> {
             let bodies = self.0.lock().expect("lock");
             Ok(bodies
@@ -2200,8 +2269,17 @@ mod tests {
                     created_at: Timestamp::now(),
                     via_token: false,
                     via_token_name: None,
+                    is_current: false,
                 })
                 .collect())
+        }
+        async fn delete(
+            &self,
+            _: NodeId,
+            _: Which,
+            _: &ActivityActor,
+        ) -> Result<u64, common::EmberTroveError> {
+            Ok(0)
         }
         async fn get(&self, _: NodeVersionId) -> Result<NodeVersion, common::EmberTroveError> {
             Err(common::EmberTroveError::NotFound("version".to_string()))

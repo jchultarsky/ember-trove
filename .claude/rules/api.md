@@ -1761,6 +1761,34 @@ cargo check && cargo clippy -- -D warnings
 - A rule change there changes which `wiki_link` edges exist: sync runs on
   the next save of each node.
 
+## Deleting saved versions (2026-12-25)
+
+- `DELETE /nodes/{id}/versions/{version_id}` (one) and `DELETE
+  /nodes/{id}/versions?through={version_id}` (it and every older one).
+  `NodeVersionRepo::delete(node, Which, actor)` is the only statement that
+  deletes a version by hand. It is a real `DELETE`: no trash, no tombstone.
+  Don't add an undo: the text going away is the point.
+- **SECURITY: `require_owner`, not `require_editor`** (a restore is an
+  editor's): versions are the owner's way back from an editor or a token.
+- **Never the current text**: `IS_CURRENT_SQL` (the newest version, with the
+  node's body) is read by the list (`NodeVersion::is_current`) and by the
+  delete, so the page offers what the API does. Don't decide "current" by a
+  row's place in a list.
+- `through` is required (422 from the request alone): a version saved since
+  the caller's read is never deleted unread. No "delete all" without it.
+- **Activity**: `versions_deleted` (audit), in the delete's transaction,
+  with `count` and `newest_at`. **Never a word of the text, in the metadata
+  or a log.**
+- **`versions:delete`** opens those two routes to a token, implied by no
+  scope: with `nodes:write` it can destroy a text for good. Restore stays
+  closed to every token.
+- The list reaches every version (`offset`): a version that can't be listed
+  can't be cleaned. The service worker keeps none of them (`isVersions`).
+- Not reached by it: a copy of the node, templates, notes, a replaced Brief
+  (`brief_superseded` holds its words), backups, VM snapshots.
+- `versions_are_deleted_for_good_but_never_the_current_text`,
+  `only_a_nodes_owner_deletes_versions_and_a_token_only_with_its_own_scope`.
+
 ## Request validation (#281, 1.5)
 
 - An update request validates like its create: `UpdateNodeRequest` and
