@@ -579,6 +579,12 @@ CI job is too slow a feedback loop for selector work.
   (textboxes "Name", "Web address (optional)"). Vaults belong to the
   identity: wipe them through `/api/vaults` before and after.
 
+- **Versions** (versions.spec.ts): the section is `node-versions`, a row
+  `version-row` with `data-version-id`, its text `version-text` after "Show
+  the text saved …". The confirmations are
+  `getByRole('group', { name: 'Confirm delete' })` and `'Confirm delete
+  all'` (`exact: true`: one name holds the other). A node's first save by
+  `PUT` makes its first version; creating it makes none.
 - **The debrief** (#457, debrief.spec.ts): the dialog is
   `getByRole('dialog', { name: 'Debrief' })`; the opener is named
   "Debrief <title>" (`debrief-open`; `agenda-debrief`, `prep-debrief`).

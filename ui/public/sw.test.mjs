@@ -162,6 +162,15 @@ test('exports and attachment files are never kept on the device', async () => {
   assert.deepEqual([...sw.store.keys()], [`${ORIGIN}/api/nodes/abc`, `${ORIGIN}/api/nodes/abc/exports-like-title`]);
 });
 
+test('saved versions are never kept on the device', async () => {
+  const sw = loadWorker((path) => ok(`net:${path}`));
+  assert.equal(await sw.dispatch('/api/nodes/1/versions?limit=20&offset=0'), undefined);
+  assert.equal(await sw.dispatch('/api/nodes/1/versions'), undefined);
+  // The node itself still is, for reading offline.
+  await sw.dispatch('/api/nodes/1');
+  assert.deepEqual([...sw.store.keys()], [`${ORIGIN}/api/nodes/1`]);
+});
+
 test('logout purges every cached API response, keeping static files', async () => {
   const sw = loadWorker((path) => ok(`net:${path}`));
   await sw.dispatch('/api/nodes/1');
