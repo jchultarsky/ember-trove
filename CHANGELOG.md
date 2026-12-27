@@ -6,6 +6,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.13.1] - 2026-12-27
+
+Links out of Trove no longer tell the other site where you came from. No migration.
+
 ### Security
 
 - **Trove no longer tells other sites its address.** The `Referrer-Policy`
