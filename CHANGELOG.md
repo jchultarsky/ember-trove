@@ -6,6 +6,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.13.0] - 2026-12-27
+
+The sidebar says "My Day" instead of "Tasks". No migration.
+
 ### Changed
 
 - **"Tasks" in the sidebar is now "My Day", and its first tab is "Today"**
