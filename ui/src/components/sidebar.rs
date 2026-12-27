@@ -80,12 +80,13 @@ pub fn Sidebar(
             }}
             <div class="border-t border-stone-200 dark:border-stone-700 my-3" />
             // ── Section 1: Daily workflow ──────────────────────────────────────
-            // Tasks (My Day / Captures / Calendar) share one sidebar entry; the
+            // My Day (tabs Today / Captures / Calendar; it was "Tasks" until
+            // 2026-12-27, owner decision) is one sidebar entry; the
             // view itself exposes the three via a tab bar for clearer IA.
             // (The morning-ritual /plan entry was removed in v2.6.1 — the
             // Kanban surface made it redundant.)
             // The caption marks these entries as app-wide: a node page has
-            // its own Tasks / Notes / People sections (#173).
+            // its own Tasks / People sections (#173).
             {move || (!collapsed.get()).then(|| view! {
                 <p class="px-3 mb-1 text-[10px] font-semibold uppercase tracking-widest
                            text-stone-400 dark:text-stone-500 select-none"
@@ -93,7 +94,7 @@ pub fn Sidebar(
                     "Workspace"
                 </p>
             })}
-            <SidebarLink icon=TASKS_ICON       label="Tasks"     on_click=nav!("/tasks/my-day") collapsed=collapsed />
+            <SidebarLink icon=TASKS_ICON       label="My Day"    on_click=nav!("/tasks/my-day") collapsed=collapsed />
             <SidebarLink icon=crate::components::review::REVIEW_ICON label="Review" on_click=nav!("/review") collapsed=collapsed />
             <SidebarLink icon=NOTES_ICON       label="Notes"     on_click=nav!("/notes")     collapsed=collapsed />
             <SidebarLink icon=PEOPLE_ICON      label="People"    on_click=nav!("/people")    collapsed=collapsed />

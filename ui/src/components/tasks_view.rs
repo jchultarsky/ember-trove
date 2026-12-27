@@ -1,6 +1,10 @@
-//! Unified Tasks area: one route family (`/tasks/*`) with a tab bar above
-//! the My Day, Captures and Calendar views.  Consolidates three sidebar
-//! entries into one without changing the inner views.
+//! The sidebar's My Day entry: one route family (`/tasks/*`) with a tab bar
+//! above three views, Today, Captures and Calendar.
+//!
+//! The names are an owner decision (2026-12-27): the entry was "Tasks" and
+//! its first tab "My Day". The addresses kept their words, so bookmarks and
+//! installed shortcuts still work. The tab is not "Agenda": that is a
+//! section of the page.
 
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
@@ -20,7 +24,7 @@ pub enum TasksTab {
 impl TasksTab {
     fn label(self) -> &'static str {
         match self {
-            Self::MyDay => "My Day",
+            Self::MyDay => "Today",
             Self::Captures => "Captures",
             Self::Calendar => "Calendar",
         }
@@ -90,7 +94,7 @@ fn TasksTabBar(active: TasksTab) -> impl IntoView {
     view! {
         <div class="flex items-center gap-1 px-4 sm:px-6 pt-2 border-b border-stone-200 dark:border-stone-800
                     bg-stone-50/50 dark:bg-stone-900/40"
-             role="tablist" aria-label="Tasks views"
+             role="tablist" aria-label="My Day views"
              on:keydown=on_keydown>
             <TabButton tab=TasksTab::MyDay    active=active />
             <TabButton tab=TasksTab::Captures active=active />

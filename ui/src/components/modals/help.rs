@@ -377,7 +377,7 @@ const WORKFLOW_STEPS: &[WorkflowStep] = &[
         body: "Press n anywhere → one textarea → Cmd+Enter to stick it on the \
                Captures wall. On iPhone, share text or a URL from any app to \"Trove\" \
                via the iOS Share Sheet — the PWA handles it the same way. Turn each \
-               capture into one thing at Tasks \u{2192} Captures later.",
+               capture into one thing at My Day \u{2192} Captures later.",
     },
     WorkflowStep {
         heading: "Find anything — Cmd-K",
