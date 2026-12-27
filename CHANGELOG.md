@@ -6,6 +6,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.13.0] - 2026-12-27
+
+The sidebar says "My Day" instead of "Tasks". No migration.
+
+### Changed
+
+- **"Tasks" in the sidebar is now "My Day", and its first tab is "Today"**
+  (owner decision, 2026-12-27). The entry always opened My Day, and nothing
+  behind it listed every task. Captures and Calendar are still its other two
+  tabs, and no address changed: bookmarks and installed shortcuts work.
+
 ## [4.12.0] - 2026-12-27
 
 My Day counts the tasks you accomplished today. No migration.
