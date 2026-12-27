@@ -11,8 +11,8 @@ use common::{
     node::{NodeListParams, NodeType},
     ontology::Capability,
     task::{
-        CreateTaskRequest, ListedTask, MyDayTask, ProjectDashboardEntry, ReorderTasksRequest, Task,
-        TaskCounts, TaskSummary, UpdateTaskRequest,
+        CreateTaskRequest, DoneCount, ListedTask, MyDayTask, ProjectDashboardEntry,
+        ReorderTasksRequest, Task, TaskCounts, TaskSummary, UpdateTaskRequest,
     },
     task_dependency::{AddDependencyRequest, TaskDependencies, TaskLink, refused_outright},
     task_waiting::{NOT_WAITING, Waiting, WaitingInput},
@@ -42,6 +42,7 @@ pub fn task_router() -> Router<AppState> {
     Router::new()
         .route("/", post(create_task_named_in_body))
         .route("/all", get(list_all_open))
+        .route("/done-count", get(done_count))
         .route("/{id}", patch(update_task).delete(delete_task))
         .route("/{id}/restore", post(restore_task))
         .route(
@@ -740,6 +741,35 @@ async fn my_day(
         .await?;
     name_feed(&state, &claims, &mut tasks).await?;
     Ok(Json(tasks))
+}
+
+#[derive(Deserialize)]
+struct DoneBetween {
+    from: Timestamp,
+    to: Timestamp,
+}
+
+/// GET /tasks/done-count?from=…&to=… — how many of the caller's own tasks
+/// were completed at or after `from` and before `to`.
+///
+/// The browser sends the start and the end of its own day: the server
+/// stores no time zone and can't know anyone's "today".
+/// SECURITY: the caller's tasks only, an admin's included.
+async fn done_count(
+    State(state): State<AppState>,
+    Extension(claims): Extension<AuthClaims>,
+    Query(q): Query<DoneBetween>,
+) -> Result<Json<DoneCount>, ApiError> {
+    if !common::task::is_a_day_at_most(q.from, q.to) {
+        return Err(ApiError::Validation(
+            "from must be before to, and at most one day apart".into(),
+        ));
+    }
+    let count = state
+        .tasks
+        .count_done_between(&claims.sub, subject_scope(&claims), q.from, q.to)
+        .await?;
+    Ok(Json(DoneCount { count }))
 }
 
 #[derive(Deserialize)]

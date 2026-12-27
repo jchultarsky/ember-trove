@@ -152,6 +152,9 @@ CI job is too slow a feedback loop for selector work.
   project are in `set-aside-section`, a fold closed on every load:
   press `set-aside-toggle` (`aria-expanded`) after each `goto`/`reload`
   before looking for a row there (#478).
+- **My Day's header has two counts**: `accomplished-today` (every task
+  finished today, absent at none; other specs' tasks count too, so assert
+  the change, not the number) and "X / Y done" (the tasks marked for today).
 - **A clipped control doesn't scroll the page** (2026-11-13): the state
   picker's last label was cut off inside its own `overflow-hidden` box at
   375px, and the phone-width gate (page scroll width) stayed green. To

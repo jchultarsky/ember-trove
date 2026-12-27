@@ -982,6 +982,18 @@ impl TaskRepo for StubTaskRepo {
     ) -> Result<Vec<MyDayTask>, EmberTroveError> {
         unimplemented!()
     }
+    /// Two for an ordinary account, three for an admin, each only when
+    /// asked for as themself with the right scope.
+    async fn count_done_between(
+        &self,
+        owner: &str,
+        viewer: Option<&str>,
+        _: Timestamp,
+        _: Timestamp,
+    ) -> Result<u32, EmberTroveError> {
+        assert_eq!(owner, "test-sub", "counted another account's tasks");
+        Ok(if viewer == Some(owner) { 2 } else { 3 })
+    }
     async fn counts_for_nodes(
         &self,
         _: &[NodeId],
@@ -3764,6 +3776,31 @@ async fn inbox_quick_route_registered() {
 #[tokio::test]
 async fn tasks_all_open_route_registered() {
     assert_route_registered("GET", "/tasks/all").await;
+}
+
+/// The count of tasks completed today is the caller's own, an admin's
+/// included, and is answered for one day at most.
+#[tokio::test]
+async fn the_done_count_is_the_callers_own_and_for_one_day() {
+    let app = |who| {
+        Router::new()
+            .nest("/tasks", crate::routes::tasks::task_router())
+            .layer(axum::Extension(who))
+            .with_state(test_state())
+    };
+    let day = "/tasks/done-count?from=2026-12-26T05:00:00Z&to=2026-12-27T05:00:00Z";
+    let (status, body) = vault_call(&app(fake_claims()), "GET", day, "").await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, r#"{"count":2}"#));
+    let (status, body) = vault_call(&app(admin_claims()), "GET", day, "").await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, r#"{"count":3}"#));
+
+    for refused in [
+        "/tasks/done-count?from=2026-12-26T05:00:00Z&to=2026-12-28T05:00:00Z",
+        "/tasks/done-count?from=2026-12-27T05:00:00Z&to=2026-12-26T05:00:00Z",
+    ] {
+        let (status, _) = vault_call(&app(fake_claims()), "GET", refused, "").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    }
 }
 
 // ── Soft delete + undo (restore endpoints) ────────────────────────────────────
