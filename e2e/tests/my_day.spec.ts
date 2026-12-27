@@ -112,6 +112,35 @@ const COMPLETE_PREFIX = 'e2e complete';
 
 test.describe('completing a task', () => {
 
+  test('the header counts every task finished today, ticked here or not', async ({
+    page,
+    request,
+  }) => {
+    const stamp = Date.now();
+    const project = await host(request);
+    // Neither is marked for today: the list's own "X / Y done" has neither.
+    const elsewhere = await addTask(request, project.id, { title: `${COMPLETE_PREFIX} away ${stamp}` });
+    const title = `${COMPLETE_PREFIX} here ${stamp}`;
+    await addTask(request, project.id, { title });
+    const done = await request.patch(`/api/tasks/${elsewhere.id}`, { data: { status: 'done' } });
+    expect(done.ok()).toBeTruthy();
+
+    await page.goto('/tasks/my-day');
+    const line = page.getByTestId('accomplished-today');
+    // Other specs finish tasks today too, so count from what is there.
+    await expect(line).toHaveText(/^\d+ tasks? accomplished today$/);
+    const before = parseInt((await line.textContent()) ?? '', 10);
+    const words = (n: number) => `${n} ${n === 1 ? 'task' : 'tasks'} accomplished today`;
+
+    await page
+      .locator('[data-task-id]', { hasText: title })
+      .locator('button[title="Toggle done"]')
+      .click();
+    await expect(line).toHaveText(words(before + 1));
+    await page.locator('[role="status"]').getByRole('button', { name: 'Undo' }).click();
+    await expect(line).toHaveText(words(before));
+  });
+
   test('carried-over task stays in Today as done; Undo restores it', async ({
     page,
     request,

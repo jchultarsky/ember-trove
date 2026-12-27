@@ -797,6 +797,64 @@ pub struct ReorderTasksRequest {
     pub tasks: Vec<ReorderTaskEntry>,
 }
 
+/// How many of a person's tasks were completed in a stretch of time: the
+/// answer of `GET /tasks/done-count`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoneCount {
+    pub count: u32,
+}
+
+/// The longest stretch `GET /tasks/done-count` counts over, in hours. It
+/// answers for one day, and a day is 25 hours long when the clocks go back.
+pub const DONE_COUNT_MAX_HOURS: i64 = 25;
+
+/// Whether `from..to` is a stretch the count is answered for.
+#[must_use]
+pub fn is_a_day_at_most(from: Timestamp, to: Timestamp) -> bool {
+    from < to && to - from <= crate::when::Duration::hours(DONE_COUNT_MAX_HOURS)
+}
+
+/// My Day's line for the tasks completed today, wherever they were ticked.
+/// None says nothing: a zero is no reward.
+#[must_use]
+pub fn accomplished_words(count: u32) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 task accomplished today".to_string()),
+        n => Some(format!("{n} tasks accomplished today")),
+    }
+}
+
+#[cfg(test)]
+mod accomplished_tests {
+    use super::{accomplished_words, is_a_day_at_most};
+    use crate::when::Timestamp;
+
+    #[test]
+    fn the_line_counts_in_words_and_never_says_zero() {
+        assert_eq!(accomplished_words(0), None);
+        assert_eq!(
+            accomplished_words(1).as_deref(),
+            Some("1 task accomplished today")
+        );
+        assert_eq!(
+            accomplished_words(12).as_deref(),
+            Some("12 tasks accomplished today")
+        );
+    }
+
+    #[test]
+    fn a_count_is_for_one_day_the_longest_included() {
+        let at = |s: &str| Timestamp::parse(s).expect("timestamp");
+        let from = at("2026-11-01T04:00:00Z");
+        // New York's day of 25 hours.
+        assert!(is_a_day_at_most(from, at("2026-11-02T05:00:00Z")));
+        assert!(!is_a_day_at_most(from, at("2026-11-02T05:00:01Z")));
+        assert!(!is_a_day_at_most(from, from));
+        assert!(!is_a_day_at_most(from, at("2026-10-31T04:00:00Z")));
+    }
+}
+
 #[cfg(test)]
 mod overdue_tests {
     use super::{TaskStatus, is_overdue};

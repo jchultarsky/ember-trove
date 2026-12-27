@@ -125,6 +125,19 @@ pub trait TaskRepo: Send + Sync {
         viewer: Option<&str>,
     ) -> Result<Vec<MyDayTask>, EmberTroveError>;
 
+    /// How many of `owner_id`'s tasks were completed at or after `from` and
+    /// before `to`, whether or not they were ever on My Day. Only what the
+    /// feeds would list: not in the trash, and on a node `viewer` sees
+    /// ([`ON_A_NODE_THEY_SEE`]). A reopened task has no completion date, so
+    /// it is not counted.
+    async fn count_done_between(
+        &self,
+        owner_id: &str,
+        viewer: Option<&str>,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Result<u32, EmberTroveError>;
+
     /// All tasks across all owners — used for full backup.
     async fn list_all(&self) -> Result<Vec<Task>, EmberTroveError>;
 
@@ -810,6 +823,38 @@ impl TaskRepo for PgTaskRepo {
         .map_err(|e| EmberTroveError::Internal(format!("list open for owner failed: {e}")))?;
 
         rows.into_iter().map(my_day_row_to_task).collect()
+    }
+
+    async fn count_done_between(
+        &self,
+        owner_id: &str,
+        viewer: Option<&str>,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Result<u32, EmberTroveError> {
+        let count: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+            r#"
+            SELECT COUNT(*)
+            FROM node_tasks t
+            LEFT JOIN nodes n ON n.id = t.node_id AND {visible}
+            WHERE t.owner_id = $1
+              AND t.deleted_at IS NULL
+              AND {on_a_node_they_see}
+              AND t.completed_at >= $2
+              AND t.completed_at < $3
+            "#,
+            visible = super::visible_to("n", 4),
+            on_a_node_they_see = ON_A_NODE_THEY_SEE,
+        )))
+        .bind(owner_id)
+        .bind(from)
+        .bind(to)
+        .bind(viewer)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| EmberTroveError::Internal(format!("count done tasks failed: {e}")))?;
+
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 
     async fn counts_for_nodes(

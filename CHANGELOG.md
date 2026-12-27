@@ -6,6 +6,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.12.0] - 2026-12-27
+
+My Day counts the tasks you accomplished today. No migration.
+
+### Added
+
+- **My Day says how many tasks you accomplished today.** The line in the
+  header ("5 tasks accomplished today") counts every task of yours completed
+  since midnight by your own clock: on My Day or not, ticked in the app or by
+  an API token. Reopening a task takes it off the count, and with none
+  finished yet the line is not there. "X / Y done" beside it is still about
+  the tasks marked for today. New read: `GET /api/tasks/done-count`. No
+  migration.
+
 ## [4.11.0] - 2026-12-26
 
 Saved versions of a node can be deleted for good. No migration.

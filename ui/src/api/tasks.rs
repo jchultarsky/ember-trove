@@ -144,6 +144,17 @@ pub async fn fetch_my_day(date: Date) -> Result<Vec<MyDayTask>, UiError> {
     get_json(&format!("/my-day?date={date}")).await
 }
 
+/// How many of the reader's tasks were completed on `day`, by their own
+/// clock: from its midnight to the next one.
+pub async fn fetch_done_count(day: Date) -> Result<u32, UiError> {
+    use crate::components::format_helpers::place_in_time;
+    let from = place_in_time(day, None);
+    let to = place_in_time(day.next_day().unwrap_or(day), None);
+    let done: common::task::DoneCount =
+        get_json(&format!("/tasks/done-count?from={from}&to={to}")).await?;
+    Ok(done.count)
+}
+
 pub async fn fetch_calendar_tasks(year: i32, month: u32) -> Result<Vec<MyDayTask>, UiError> {
     get_json(&format!("/calendar?year={year}&month={month}")).await
 }

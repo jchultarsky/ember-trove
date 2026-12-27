@@ -1896,6 +1896,10 @@ cargo check && cargo clippy -- -D warnings
   (`repo::task::asks_for_attention`), and
   `my_day_carries_over_only_what_asks_for_attention` compares the list
   with the rule for every task state, focus day and project state.
+- **"Accomplished today" on My Day** is `GET /tasks/done-count?from=&to=`
+  (`TaskRepo::count_done_between`): the caller's own tasks (`&claims.sub`)
+  by `completed_at`, on nodes they see, focused or not. The browser sends
+  its own midnights; the server never works out the day. No token reaches it.
 - `done_toggle` takes the project's state as well: completing re-stamps
   an earlier `focus_date` to today only for a task that was carried into
   Today (`asks_for_attention`). A waiting task, or one of a parked

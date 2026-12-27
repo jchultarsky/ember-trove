@@ -75,6 +75,14 @@ pub fn MyDayView() -> impl IntoView {
         async move { crate::api::list_open_tasks().await }
     });
 
+    // Every task completed today, also those never on My Day (ticked on a
+    // node page or by an API token). A secondary read: while it loads, or
+    // when it failed, the line is not there.
+    let accomplished = LocalResource::new(move || {
+        let _ = task_refresh.get();
+        async move { crate::api::fetch_done_count(today).await }
+    });
+
     // ── Keyboard cursor + edit cursor (provided to all KanbanTaskRow's) ─
     let focused_id: RwSignal<Option<TaskId>> = RwSignal::new(None);
     let editing_id: RwSignal<Option<TaskId>> = RwSignal::new(None);
@@ -311,7 +319,19 @@ pub fn MyDayView() -> impl IntoView {
                     </span>
                 }.into_any()
             >
-                // X / Y done counter for today
+                {move || accomplished.get()
+                    .and_then(Result::ok)
+                    .and_then(common::task::accomplished_words)
+                    .map(|words| view! {
+                        <span
+                            data-testid="accomplished-today"
+                            title="Every task you completed today, on My Day or not"
+                            class="text-xs font-medium text-stone-600 dark:text-stone-300"
+                        >
+                            {words}
+                        </span>
+                    })}
+                // X / Y done counter for today's list
                 {move || {
                     let tasks = today_tasks.get()
                         .and_then(|r| r.ok())
