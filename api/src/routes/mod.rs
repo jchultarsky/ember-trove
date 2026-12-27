@@ -449,6 +449,39 @@ mod tests {
         assert_eq!(all.matches("log_format").count(), 1, "no other format");
     }
 
+    /// SECURITY (2026-12-27): no other site is told Trove's address. The
+    /// proxy and the UI container both send the policy and a browser obeys
+    /// the last one, so every copy says the same.
+    #[test]
+    fn no_other_site_is_sent_a_referer() {
+        for (file, conf, copies) in [
+            (
+                "nginx.prod.conf",
+                include_str!("../../../deploy/nginx.prod.conf"),
+                1,
+            ),
+            ("nginx.conf", include_str!("../../../deploy/nginx.conf"), 3),
+            (
+                "nginx.local-auth.conf",
+                include_str!("../../../deploy/nginx.local-auth.conf"),
+                3,
+            ),
+        ] {
+            let set: Vec<&str> = conf
+                .lines()
+                .map(str::trim)
+                .filter(|l| l.starts_with("add_header Referrer-Policy"))
+                .collect();
+            assert_eq!(set.len(), copies, "{file}: {set:?}");
+            for line in set {
+                assert_eq!(
+                    line, "add_header Referrer-Policy \"same-origin\" always;",
+                    "{file}"
+                );
+            }
+        }
+    }
+
     /// S10c: the production API is handed `DATA_KEY` from the host's env
     /// file. Without this line a key set there would never reach the API,
     /// and account numbers would be off with nothing said. Optional

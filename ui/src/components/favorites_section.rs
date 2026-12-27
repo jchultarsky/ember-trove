@@ -334,7 +334,10 @@ fn FavoriteRow(
         } else if let Some(ref u) = url2
             && let Some(win) = web_sys::window()
         {
-            let _ = win.open_with_url_and_target(u, "_blank");
+            // SECURITY: the site is told nothing of Trove (no Referer) and
+            // gets no handle on this tab (`window.opener`), like every
+            // other link out of the app.
+            let _ = win.open_with_url_and_target_and_features(u, "_blank", "noopener,noreferrer");
         }
     };
 
