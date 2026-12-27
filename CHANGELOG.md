@@ -6,6 +6,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.12.0] - 2026-12-27
+
+My Day counts the tasks you accomplished today. No migration.
+
 ### Added
 
 - **My Day says how many tasks you accomplished today.** The line in the
