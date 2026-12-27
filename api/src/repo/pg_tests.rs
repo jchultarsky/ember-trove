@@ -1070,6 +1070,78 @@ async fn my_day_keeps_done_tasks_only_when_focused_today(pool: PgPool) {
     assert!(!ids.contains(&carried_done.id));
 }
 
+/// The count of a day's completed tasks takes every task of the owner that
+/// was finished in it, focused or not. A reopened, cancelled or deleted
+/// task, another account's, and one on a node the owner can't see are not
+/// in it.
+#[sqlx::test(migrations = "../migrations")]
+async fn the_done_count_is_every_own_task_finished_in_the_stretch(pool: PgPool) {
+    let tasks = PgTaskRepo::new(pool.clone());
+    let project = a_project(&pool, "alice", "a project", None).await.id;
+    let hidden = a_project(&pool, "bob", "bob's project", None).await.id;
+    let from = Timestamp::parse("2026-03-12T05:00:00Z").expect("from");
+    let to = from + Duration::hours(24);
+    let count = async || {
+        tasks
+            .count_done_between("alice", Some("alice"), from, to)
+            .await
+            .expect("count")
+    };
+    // Completes a new task and puts its completion at `at`.
+    let finish = async |node, owner: &str, title: &str, at: Timestamp| {
+        let task = tasks
+            .create(node, owner, task_req(title))
+            .await
+            .expect("create");
+        tasks
+            .update(task.id, owner, status_req(TaskStatus::Done))
+            .await
+            .expect("complete");
+        sqlx::query("UPDATE node_tasks SET completed_at = $2 WHERE id = $1")
+            .bind(task.id.0)
+            .bind(at)
+            .execute(&pool)
+            .await
+            .expect("date it");
+        task.id
+    };
+    assert_eq!(count().await, 0);
+
+    // The first instant is in the day, the last one is the next day's.
+    let first = finish(project, "alice", "first instant", from).await;
+    let second = finish(project, "alice", "midday", from + Duration::hours(7)).await;
+    finish(project, "alice", "the next midnight", to).await;
+    finish(
+        project,
+        "alice",
+        "the day before",
+        from - Duration::seconds(1),
+    )
+    .await;
+    finish(project, "bob", "bob's", from).await;
+    finish(hidden, "alice", "on a node she can't see", from).await;
+    let cancelled = tasks
+        .create(project, "alice", task_req("cancelled"))
+        .await
+        .expect("create");
+    tasks
+        .update(cancelled.id, "alice", status_req(TaskStatus::Cancelled))
+        .await
+        .expect("cancel");
+    assert_eq!(count().await, 2);
+
+    tasks
+        .update(first, "alice", status_req(TaskStatus::Open))
+        .await
+        .expect("reopen");
+    assert_eq!(count().await, 1, "a reopened task is not done");
+    tasks.delete(second).await.expect("delete");
+    assert_eq!(count().await, 0, "nor is one in the trash");
+
+    share(&pool, hidden.0, "alice").await;
+    assert_eq!(count().await, 1, "the node is hers to see now");
+}
+
 /// My Day carries a task over only while it asks for attention: it is
 /// open (a Waiting task doesn't carry over; S5a, owner decision
 /// 2026-11-13) and its project is not parked or closed (S6a, owner

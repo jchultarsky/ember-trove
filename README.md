@@ -512,6 +512,7 @@ details.
 | DELETE | `/api/tasks/{id}/dependencies/not-shown` | Remove every prerequisite of the task that the caller isn't shown and that the owner of the task's Project can't see either (or that is in the trash on a Project the caller can see). Needs edit rights on the task. Answers with the fresh lists |
 | GET | `/api/tasks/{id}/dependencies/candidates?q=` | What the picker offers: up to 8 tasks still to do on Projects the caller owns or was given, the same Project's first, never one that would make a loop |
 | GET | `/api/my-day?date=YYYY-MM-DD` | The caller's tasks focused on that day, plus open tasks carried over from an earlier day; a waiting, done or cancelled task doesn't carry over (default: today in UTC; the UI sends the local date). Each carries `blocked_by`, as do the backlog and the calendar |
+| GET | `/api/tasks/done-count?from=…&to=…` | How many of the caller's tasks were completed from `from` until before `to` (UTC timestamps, a day apart at most): My Day's "accomplished today". The browser sends its own midnights |
 | GET | `/api/tasks/all` | Every open task of the caller, with its node's title (the My Day backlog) |
 | POST | `/api/tasks` | Create a task on the Project its body names in `node_id`. A body that names none is refused (**422**): a task needs a Project, and loose input is a capture |
 | PUT | `/api/tasks/reorder` | Set `sort_order` on several tasks; tasks the caller may not edit are skipped |
