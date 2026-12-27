@@ -6,6 +6,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.13.1] - 2026-12-27
+
+Links out of Trove no longer tell the other site where you came from. No migration.
+
+### Security
+
+- **Trove no longer tells other sites its address.** The `Referrer-Policy`
+  header is now `same-origin` (it was `strict-origin-when-cross-origin`), so
+  a link to another site carries no `Referer`. A favorite web link also opens
+  with `noopener,noreferrer`, as Trove's other links do: it was the one way
+  out that sent the address and gave the opened page a handle on the Trove
+  tab. Some sites refuse a visit that names a site they don't know: a
+  firewall's admin page opened from a favorite did.
+
 ## [4.13.0] - 2026-12-27
 
 The sidebar says "My Day" instead of "Tasks". No migration.
