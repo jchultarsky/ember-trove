@@ -82,8 +82,8 @@ impl NodeSection {
         }
     }
 
-    /// Tasks and People share their titles with the sidebar's global
-    /// entries, so their icons must differ from the sidebar's (#173).
+    /// Tasks and People are near the sidebar's global My Day and People
+    /// entries in name or in kind, so their icons must differ (#173).
     pub fn icon(self) -> &'static str {
         match self {
             NodeSection::Brief => "segment",

@@ -23,6 +23,10 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
   use leptos_router::path;
   <Route path=path!("/tasks/captures") view=|| view!{ <TasksView active=TasksTab::Captures/> } />
   ```
+- **The sidebar's "My Day" is the `/tasks/*` area** (tabs Today, Captures,
+  Calendar; owner decision, 2026-12-27). It was "Tasks", with a first tab
+  "My Day"; the addresses kept their words. "Tasks" on screen means tasks
+  themselves (a Project's section), never that entry.
 - **URL map:** `/tasks/my-day` · `/tasks/captures` · `/tasks/calendar` · `/dashboard` ·
   `/graph` · `/search` · `/notes` · `/notes/trash` · `/people` · `/people/:id` · `/companies` · `/companies/:id` · `/events` · `/review` · `/nodes` · `/nodes/new` · `/nodes/:id` ·
   `/nodes/:id/edit` · `/tags` · `/templates` · `/data-health` · `/webhooks` · `/admin/users` · `/admin/permissions` ·

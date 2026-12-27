@@ -22,7 +22,21 @@ test.describe('app shell', () => {
     await expect(page.getByRole('heading', { name: 'My Day' })).toBeVisible();
   });
 
-  // #173: a caption marks the sidebar's Tasks / Notes / People as global,
+  // Owner decision, 2026-12-27: the entry was "Tasks", its first tab "My Day".
+  test('the sidebar says My Day, and its first tab Today', async ({ page }) => {
+    await page.goto('/notes');
+    await expect(page.locator('main')).toBeVisible();
+    // An entry's accessible name starts with its icon's glyph name.
+    await expect(page.getByRole('button', { name: /task_alt\s*Tasks$/ })).toHaveCount(0);
+    await page.getByRole('button', { name: /task_alt\s*My Day$/ }).click();
+    await expect(page).toHaveURL(/\/tasks\/my-day$/);
+
+    const tabs = page.getByRole('tablist', { name: 'My Day views' }).getByRole('tab');
+    await expect(tabs).toHaveText([/Today$/, /Captures$/, /Calendar$/]);
+    await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+  });
+
+  // #173: a caption marks the sidebar's own entries (People, …) as global,
   // not the node page's sections of the same names. CSS uppercases it; the
   // DOM text is "Workspace". Collapsing the sidebar hides it.
   test('captions the global sidebar entries; hidden when collapsed', async ({ page }) => {
