@@ -124,3 +124,39 @@ test('the move controls are reached from the keyboard', async ({ page, request }
   await page.keyboard.press('Enter');
   await expect.poll(() => ours(request)).toEqual([b, a]);
 });
+
+// Some sites refuse a visit that names a site they don't know (a firewall's
+// admin page did), and no site needs to learn where this Trove is.
+test('a favorite opens a site that is told nothing of Trove', async ({
+  context,
+  page,
+  request,
+}) => {
+  const label = `${MARK}ref ${Date.now()}`;
+  const resp = await request.post('/api/favorites', {
+    data: { url: 'https://firewall.example.test/', label },
+  });
+  expect(resp.ok()).toBeTruthy();
+  const referers: (string | undefined)[] = [];
+  await context.route('https://firewall.example.test/**', async (route) => {
+    referers.push((await route.request().allHeaders())['referer']);
+    await route.fulfill({ status: 200, contentType: 'text/html', body: '<p>admin</p>' });
+  });
+
+  const app = await page.goto('/tasks/my-day');
+  expect(app?.headers()['referrer-policy']).toBe('same-origin');
+  await expect(page.locator('main')).toBeVisible();
+  await openWebLinks(page);
+
+  const opened = context.waitForEvent('page');
+  await page
+    .getByTestId('favorite-row')
+    .filter({ has: page.getByTitle(label, { exact: true }) })
+    .locator('[data-favorite-open]')
+    .click();
+  const site = await opened;
+  await expect(site.getByText('admin')).toBeVisible();
+  expect(referers[0]).toBeUndefined();
+  expect(await site.evaluate(() => window.opener === null && document.referrer === '')).toBe(true);
+  await site.close();
+});
