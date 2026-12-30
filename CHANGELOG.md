@@ -6,6 +6,40 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.14.0] - 2026-12-30
+
+An API token can remove a link, and the libraries are up to date. No migration.
+
+### Added
+
+- **An API token can remove a link, with the new `edges:delete` scope**
+  (#567). `DELETE /api/edges/{id}` was closed to every token, so a node
+  that already had a home could not be moved through the API: the second
+  home is refused, and the first could not be taken away. A token with
+  `edges:delete` removes a link its owner could remove in the app, then
+  `edges:write` gives the node its new home. No migration.
+
+### Security
+
+- **`edges:delete` is its own scope, and no other scope brings it.**
+  `edges:write` still only creates, so no token made before this release
+  can remove a link. The scope opens the one route, under the app's own
+  rules: the owner must edit the link's source (either end for a home or a
+  "related to" link), a wiki link is never removed by hand, and a link
+  between nodes the owner can't see reads as missing. Converting a link,
+  the home route and the bulk "links not shown" clear stay closed to
+  tokens. A link has no History, so a removed link leaves no line on the
+  node: a leaked token with this scope can take links away, and they have
+  to be made again.
+
+### Tooling
+
+- Library updates: tokio 1.55, uuid 1.30, axum-extra 0.12.7, thiserror
+  2.0.24, zip 9.10 and three AWS SDK crates (#560).
+- The local and e2e stacks run SeaweedFS 4.59 and a newer build of Keycloak
+  26.8; the e2e suite runs Playwright 1.66.1 in its matching image; CI's
+  `install-action` is 2.91.7 (#529, #531, #551, #552).
+
 ## [4.13.1] - 2026-12-27
 
 Links out of Trove no longer tell the other site where you came from. No migration.
