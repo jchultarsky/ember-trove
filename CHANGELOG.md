@@ -6,6 +6,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [4.14.0] - 2026-12-30
+
+An API token can remove a link, and the libraries are up to date. No migration.
+
 ### Added
 
 - **An API token can remove a link, with the new `edges:delete` scope**
