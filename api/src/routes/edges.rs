@@ -75,6 +75,11 @@ async fn create_edge(
 /// What a link that isn't there, or isn't the caller's to know of, is called.
 const LINK: &str = "link";
 
+/// DELETE /edges/{id}.
+///
+/// Open to a token with `edges:delete` (#567), under the same checks as a
+/// session. A token has no role, so an admin's token removes only what its
+/// account could as an ordinary one.
 async fn delete_edge(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,

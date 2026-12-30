@@ -6,6 +6,28 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **An API token can remove a link, with the new `edges:delete` scope**
+  (#567). `DELETE /api/edges/{id}` was closed to every token, so a node
+  that already had a home could not be moved through the API: the second
+  home is refused, and the first could not be taken away. A token with
+  `edges:delete` removes a link its owner could remove in the app, then
+  `edges:write` gives the node its new home. No migration.
+
+### Security
+
+- **`edges:delete` is its own scope, and no other scope brings it.**
+  `edges:write` still only creates, so no token made before this release
+  can remove a link. The scope opens the one route, under the app's own
+  rules: the owner must edit the link's source (either end for a home or a
+  "related to" link), a wiki link is never removed by hand, and a link
+  between nodes the owner can't see reads as missing. Converting a link,
+  the home route and the bulk "links not shown" clear stay closed to
+  tokens. A link has no History, so a removed link leaves no line on the
+  node: a leaked token with this scope can take links away, and they have
+  to be made again.
+
 ## [4.13.1] - 2026-12-27
 
 Links out of Trove no longer tell the other site where you came from. No migration.
