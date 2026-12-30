@@ -72,7 +72,7 @@ pub enum Scope {
     #[serde(rename = "nodes:create")]
     NodesCreate,
     /// Make a link between two nodes, a home included, under the app's
-    /// rules. Never delete or convert one.
+    /// rules. Never delete (that is `edges:delete`) or convert one.
     #[serde(rename = "edges:write")]
     EdgesWrite,
     /// Add a person to the registry and put a person on a node. Never
@@ -167,6 +167,14 @@ pub enum Scope {
     /// this one can't be undone.
     #[serde(rename = "versions:delete")]
     VersionsDelete,
+    /// Remove a link the owner could remove in the app (#567): an editor
+    /// of its source, or of either end for a home or a `related_to` link.
+    /// Never a wiki link, never a conversion, never the bulk "links not
+    /// shown" clear. Its own scope, implied by nothing: `edges:write`
+    /// creates and never deletes (owner decision, 2026-12-06), and a link
+    /// has no History, so a removed one leaves no trail to remake it from.
+    #[serde(rename = "edges:delete")]
+    EdgesDelete,
 }
 
 /// The largest file a token may upload: the app's own limit (#517, owner
@@ -208,6 +216,7 @@ impl Scope {
         Scope::NotesEdit,
         Scope::NotesDelete,
         Scope::VersionsDelete,
+        Scope::EdgesDelete,
     ];
 
     #[must_use]
@@ -236,6 +245,7 @@ impl Scope {
             Scope::NotesEdit => "notes:edit",
             Scope::NotesDelete => "notes:delete",
             Scope::VersionsDelete => "versions:delete",
+            Scope::EdgesDelete => "edges:delete",
         }
     }
 
@@ -271,6 +281,7 @@ impl Scope {
             Scope::NotesEdit => "correct notes",
             Scope::NotesDelete => "delete notes",
             Scope::VersionsDelete => "delete saved versions",
+            Scope::EdgesDelete => "remove links",
         }
     }
 
@@ -314,7 +325,7 @@ impl Scope {
             }
             Scope::EdgesWrite => {
                 "Link two nodes you may link, a home included, under the same rules as the \
-                 app. A token can't remove or convert a link."
+                 app. Removing a link needs edges:delete; a token can't convert one."
             }
             Scope::PeopleWrite => {
                 "Add people to your People, and put one of your people on a node you own. \
@@ -393,6 +404,13 @@ impl Scope {
                  current text. Together with nodes:write it can replace a body and leave no \
                  way back. Activity says how many the token deleted. To read the versions it \
                  needs nodes:read."
+            }
+            Scope::EdgesDelete => {
+                "Remove a link you could remove in the app: one that starts at a node you \
+                 can edit, and a node's home or a \"related to\" link from either end. A node \
+                 whose home is removed can be given a new one with edges:write. Never a \
+                 [[wiki link]], which follows the text. Nothing records a removed link: to \
+                 put it back, make it again. To find a link's id it needs nodes:read."
             }
             Scope::ProjectsClose => {
                 "Close a Project you can edit, as complete or cancelled; it needs nodes:write \
@@ -487,6 +505,11 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     // or delete. Each route keeps its own rights checks.
     ("POST", "/nodes", Scope::NodesCreate),
     ("POST", "/edges", Scope::EdgesWrite),
+    // edges:delete (#567): one link, under the route's own rights checks
+    // (`EdgeType::removable_by`). The conversion, the home route (it
+    // replaces a home, hidden ones included) and the bulk "not shown"
+    // clear stay closed to every token.
+    ("DELETE", "/edges/{id}", Scope::EdgesDelete),
     ("POST", "/people", Scope::PeopleWrite),
     ("POST", "/nodes/{node_id}/people", Scope::PeopleWrite),
     ("GET", "/events", Scope::EventsRead),
@@ -1375,8 +1398,10 @@ mod tests {
             ("PUT", "/api/events/{id}"),
             ("DELETE", "/api/events/{id}"),
             ("DELETE", "/api/events/{id}/people/{person_id}"),
-            ("DELETE", "/api/edges/{id}"),
+            // `DELETE /edges/{id}` is `edges:delete`'s (#567); these stay shut.
             ("POST", "/api/edges/{id}/convert"),
+            ("PUT", "/api/nodes/{id}/home"),
+            ("DELETE", "/api/nodes/{id}/edges/not-shown"),
             ("DELETE", "/api/people/{id}"),
             ("PUT", "/api/nodes/{node_id}/people/{membership_id}"),
             ("DELETE", "/api/nodes/{node_id}/people/{membership_id}"),
@@ -1621,6 +1646,49 @@ mod tests {
         }
     }
 
+    /// #567: removing a link is `edges:delete`'s alone. `edges:write` still
+    /// only creates, and no other way of taking links away is opened.
+    #[test]
+    fn removing_a_link_is_its_own_scope_that_nothing_else_brings() {
+        assert_eq!(Scope::parse("edges:delete"), Some(Scope::EdgesDelete));
+        for s in Scope::ALL {
+            assert_eq!(
+                token_may_call(&[*s], "DELETE", "/api/edges/{id}"),
+                *s == Scope::EdgesDelete,
+                "{s:?}"
+            );
+            if *s != Scope::EdgesDelete {
+                assert!(
+                    !ticked(&[], *s, true).contains(&Scope::EdgesDelete),
+                    "{s:?}"
+                );
+            }
+            // No scope converts a link, replaces a home through the home
+            // route, or clears a node's hidden links in bulk.
+            for (m, p) in [
+                ("POST", "/api/edges/{id}/convert"),
+                ("PUT", "/api/nodes/{id}/home"),
+                ("DELETE", "/api/nodes/{id}/home"),
+                ("DELETE", "/api/nodes/{id}/edges/not-shown"),
+            ] {
+                assert!(!token_may_call(&[*s], m, p), "{s:?}: {m} {p}");
+            }
+        }
+        // It makes nothing and reads nothing: a link's id takes `nodes:read`.
+        assert!(!token_may_call(&[Scope::EdgesDelete], "POST", "/api/edges"));
+        assert!(!token_may_call(
+            &[Scope::EdgesDelete],
+            "GET",
+            "/api/nodes/{id}/edges"
+        ));
+        assert!(token_may_call(
+            &[Scope::NodesRead],
+            "GET",
+            "/api/nodes/{id}/edges"
+        ));
+        assert!(Scope::EdgesDelete.describes().contains("make it again"));
+    }
+
     #[test]
     fn deleting_versions_is_its_own_scope_that_nothing_else_brings() {
         assert_eq!(Scope::parse("versions:delete"), Some(Scope::VersionsDelete));
@@ -1685,6 +1753,11 @@ mod tests {
                 // is its search, which carries the typed text in a body.
                 Scope::NodesCreate => assert!(*m == "POST" && *p == "/nodes", "{m} {p}"),
                 Scope::EdgesWrite => assert!(*m == "POST" && *p == "/edges", "{m} {p}"),
+                // One link by its id (#567); never the conversion, the
+                // home route or the bulk clear.
+                Scope::EdgesDelete => {
+                    assert!(*m == "DELETE" && *p == "/edges/{id}", "{m} {p}");
+                }
                 Scope::PeopleWrite => assert!(
                     *m == "POST" && ["/people", "/nodes/{node_id}/people"].contains(p),
                     "{m} {p}"

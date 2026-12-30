@@ -2587,6 +2587,18 @@ cargo check && cargo clippy -- -D warnings
   `each_create_scope_opens_its_routes_and_no_change_or_delete` holds the
   closed list (delete, rename, convert, home replace, person edit,
   membership change, event change).
+  - **`edges:delete`** (#567, 2026-12-29; no migration) opens `DELETE
+    /edges/{id}` and nothing else, under the route's own checks
+    (`EdgeType::removable_by`, the wiki-link refusal, a hidden link reads
+    as missing). **Implied by no scope and implying none**: never fold it
+    into `edges:write`. The conversion, `PUT`/`DELETE /nodes/{id}/home`
+    (it replaces a home, hidden ones included) and `DELETE
+    /nodes/{id}/edges/not-shown` (bulk) stay closed to every token. A
+    token re-homes a node in two calls: delete the `contains` link, then
+    `POST /edges`. A link has no History, so a removal leaves no line;
+    the audit is the token's log line and the usage count.
+    `an_edges_delete_token_removes_a_link_only_where_its_owner_may`,
+    `removing_a_link_is_its_own_scope_that_nothing_else_brings`.
   - A node a token creates logs `created` with `"via_token": true`
     (`node_created(.., via_token)`), so Activity says "via an API
     token". Links, people, memberships and events have no History and

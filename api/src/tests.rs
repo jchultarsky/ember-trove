@@ -17168,6 +17168,75 @@ async fn a_files_delete_token_deletes_only_where_its_owner_may_and_activity_says
     }
 }
 
+// ── edges:delete (#567) ──────────────────────────────────────────────────────
+
+/// `edges:delete` removes a link exactly where its owner could in the app:
+/// a home from the child's side, nothing from a node they only view, never
+/// a wiki link, and a link between two nodes they can't see is a missing
+/// one. It opens no other way of taking links away, and `edges:write`
+/// still removes nothing.
+#[tokio::test]
+async fn an_edges_delete_token_removes_a_link_only_where_its_owner_may() {
+    use common::api_token::Scope;
+    let (state, _) = tags_token_state(&[Scope::EdgesDelete]);
+    let delete = |edge: u128| {
+        let state = state.clone();
+        async move {
+            let uri = format!("/edges/{}", Uuid::from_u128(edge));
+            token_call_on(state, "DELETE", &uri, TOKEN_A).await
+        }
+    };
+    // The owner edits the child (their Project), not the home: a node is
+    // freed from its home so that it can be given another.
+    let (status, body) = delete(AZ_FOREIGN_HOME_EDGE).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        delete(AZ_FOREIGN_RELATED_EDGE).await.0,
+        StatusCode::NO_CONTENT
+    );
+    // Someone else's link into the owner's Project, and a link between a
+    // stranger's node and one the owner only views: the session's refusals.
+    assert_eq!(delete(AZ_FOREIGN_LINK_EDGE).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        delete(AZ_STRANGERS_RELATED_EDGE).await.0,
+        StatusCode::FORBIDDEN
+    );
+    // A link the owner can see neither end of reads as no link at all.
+    let missing = delete(AZ_MISSING).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    assert_eq!(delete(AZ_HIDDEN_EDGE).await, missing);
+    // A wiki link follows the text (the stub panics if one is deleted).
+    let (status, body) = delete(AZ_MY_WIKI_EDGE).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // Nothing else that removes or changes links, and it makes none.
+    let id = Uuid::from_u128(AZ_MY_PROJECT);
+    for (m, uri) in [
+        ("POST", "/edges".to_string()),
+        ("GET", "/edges".to_string()),
+        (
+            "POST",
+            format!(
+                "/edges/{}/convert",
+                Uuid::from_u128(AZ_FOREIGN_RELATED_EDGE)
+            ),
+        ),
+        ("PUT", format!("/nodes/{id}/home")),
+        ("DELETE", format!("/nodes/{id}/edges/not-shown")),
+        ("DELETE", format!("/nodes/{id}")),
+    ] {
+        let (status, body) = token_call_on(state.clone(), m, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}: {body}");
+    }
+
+    // `edges:write` creates and never removes (owner decision, 2026-12-06).
+    let (writer, _) = tags_token_state(&[Scope::EdgesWrite]);
+    let uri = format!("/edges/{}", Uuid::from_u128(AZ_FOREIGN_HOME_EDGE));
+    let (status, body) = token_call_on(writer, "DELETE", &uri, TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.contains("edges:delete"), "{body}");
+}
+
 // ── Deleting saved versions (2026-12-25) ─────────────────────────────────────
 
 /// What a delete asked for: the node, which versions, the actor's metadata.

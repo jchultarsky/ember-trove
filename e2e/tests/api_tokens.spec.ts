@@ -667,6 +667,40 @@ test('the create scopes make a node, a link, a person on it and an event, and ch
   }
 });
 
+test('edges:delete frees a node from its home so edges:write can give it another', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const first = await createNode(request, `${NOTE_NODES}area one ${stamp}`, { node_type: 'area' });
+  const second = await createNode(request, `${NOTE_NODES}area two ${stamp}`, { node_type: 'area' });
+  const project = await createProject(request, `${NOTE_NODES}moved ${stamp}`);
+  const home = (parent: string) => ({
+    data: { source_id: parent, target_id: project.id, edge_type: 'contains' },
+  });
+  const made = await request.post('/api/edges', home(first.id));
+  expect(made.status()).toBe(201);
+  const edgeId = (await made.json()).id;
+
+  // edges:write alone: a second home is refused, and the first can't go.
+  const writer = asToken(await makeToken(page, 'e2e tok link', { also: ['edges:write'] }));
+  expect((await request.post('/api/edges', { ...writer, ...home(second.id) })).status()).toBe(422);
+  const no = await request.delete(`/api/edges/${edgeId}`, writer);
+  expect(no.status()).toBe(403);
+  expect(await no.text()).toContain('edges:delete');
+
+  // edges:delete removes it, and makes nothing.
+  const remover = asToken(await makeToken(page, 'e2e tok unlink', { also: ['edges:delete'] }));
+  expect((await request.post('/api/edges', { ...remover, ...home(second.id) })).status()).toBe(403);
+  expect((await request.delete(`/api/edges/${edgeId}`, remover)).status()).toBe(204);
+  expect((await request.delete(`/api/edges/${edgeId}`, remover)).status()).toBe(404);
+
+  // The node is free: the new home goes on.
+  expect((await request.post('/api/edges', { ...writer, ...home(second.id) })).status()).toBe(201);
+  const now = await (await request.get(`/api/nodes/${project.id}/home`)).json();
+  expect(now.home.node.id).toBe(second.id);
+});
+
 test('nodes:write parks a project; closing it needs projects:close and cascades with no confirmation', async ({
   page,
   request,
