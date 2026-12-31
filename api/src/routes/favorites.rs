@@ -7,7 +7,8 @@ use axum::{
 use common::{
     auth::AuthClaims,
     favorite::{
-        CreateFavoriteRequest, Favorite, ReorderFavoritesRequest, token_reorder, token_sees,
+        CreateFavoriteRequest, Favorite, ORDER_ON_ITS_OWN_ROUTE, ReorderFavoritesRequest,
+        token_reorder, token_sees,
     },
     id::{FavoriteId, NodeId},
 };
@@ -55,7 +56,20 @@ async fn list_favorites(
     Ok(Json(favs))
 }
 
-/// POST /favorites — add a new favorite (node or URL).
+/// `POST /favorites`' body: the favorite, and `position`, read only to
+/// refuse it (#574). A field of its own here, not on
+/// `CreateFavoriteRequest`, which the app builds and never sends it in.
+#[derive(serde::Deserialize)]
+struct CreateFavoriteBody {
+    #[serde(flatten)]
+    req: CreateFavoriteRequest,
+    #[serde(default)]
+    position: Option<serde_json::Value>,
+}
+
+/// POST /favorites — add a new favorite (node or URL), at the end of the
+/// list. The order is `PATCH /favorites/reorder`'s: a `position` here is
+/// refused from the request alone, for a session and a token alike.
 ///
 /// A node favorite needs view rights on the node (§14, #228): its list
 /// shows the node's live title. A missing node is a 403 like a hidden one,
@@ -66,8 +80,12 @@ async fn create_favorite(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,
     token: Token,
-    Json(req): Json<CreateFavoriteRequest>,
+    Json(body): Json<CreateFavoriteBody>,
 ) -> Result<(StatusCode, Json<Favorite>), ApiError> {
+    if body.position.is_some() {
+        return Err(ApiError::Validation(ORDER_ON_ITS_OWN_ROUTE.to_string()));
+    }
+    let req = body.req;
     if token.is_some() && (req.url.is_some() || req.node_id.is_none()) {
         return Err(ApiError::Validation(TOKEN_NODES_ONLY.to_string()));
     }

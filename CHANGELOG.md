@@ -6,6 +6,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **`POST /api/favorites` refuses a `position`** (#574). A favorite is
+  always added at the end of the list, and a `position` in the request
+  was dropped without a word, so an API client believed its favorite had
+  gone to the top. It is now a 422 that names the route which sets the
+  order, `PATCH /api/favorites/reorder {ids}`. That route has been open
+  to a `favorites:write` token since 3.57.0: no new scope is needed to
+  put a favorite first, and none was added. The app never sends the
+  field.
+
 ## [4.14.0] - 2026-12-30
 
 An API token can remove a link, and the libraries are up to date. No migration.
