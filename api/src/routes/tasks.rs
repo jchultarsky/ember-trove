@@ -442,6 +442,11 @@ async fn update_task(
     Ok(Json(updated))
 }
 
+/// DELETE /tasks/{id}: the task goes to the trash.
+///
+/// Open to a token with `tasks:delete` (#572), under the same check as a
+/// session. A token has no role, so an admin's token deletes only what its
+/// account could as an ordinary one. No token restores a task.
 async fn delete_task(
     State(state): State<AppState>,
     Extension(claims): Extension<AuthClaims>,

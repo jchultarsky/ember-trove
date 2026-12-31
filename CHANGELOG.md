@@ -6,6 +6,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **An API token can delete a task, with the new `tasks:delete` scope**
+  (#572). `DELETE /api/tasks/{id}` was closed to every token, so an
+  automation that made tasks for a plan could only cancel them when the
+  plan changed. A token with `tasks:delete` deletes a task on a node its
+  owner may edit, as the app does. No migration.
+
+### Security
+
+- **`tasks:delete` is its own scope, and no other scope brings it.**
+  `tasks:write` still only adds and changes, so no token made before this
+  release can delete a task: it is given at creation or at a renewal. The
+  scope opens the one route, under the app's own rule (an editor of the
+  task's node; a task on a node the owner can't see reads as missing).
+  Restore, reorder and the dependency routes stay closed to tokens. The
+  app has no list of deleted tasks and a task has no History, so a leaked
+  token with this scope can delete tasks that then have to be added again.
+
 ## [4.14.0] - 2026-12-30
 
 An API token can remove a link, and the libraries are up to date. No migration.
