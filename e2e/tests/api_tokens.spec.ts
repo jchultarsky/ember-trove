@@ -701,6 +701,36 @@ test('edges:delete frees a node from its home so edges:write can give it another
   expect(now.home.node.id).toBe(second.id);
 });
 
+test('tasks:delete deletes a task; tasks:write alone does not', async ({ page, request }) => {
+  const stamp = Date.now();
+  const project = await createProject(request, `${NOTE_NODES}cleanup ${stamp}`);
+  const made = await request.post(`/api/nodes/${project.id}/tasks`, {
+    data: { title: `old plan ${stamp}` },
+  });
+  expect(made.status()).toBe(201);
+  const taskId = (await made.json()).id;
+  const listed = async () =>
+    ((await (await request.get(`/api/nodes/${project.id}/tasks`)).json()) as { id: string }[]).map(
+      (t) => t.id,
+    );
+
+  // tasks:write alone changes a task and can't delete it.
+  const writer = asToken(await makeToken(page, 'e2e tok tasks only', { tasksWrite: true }));
+  const no = await request.delete(`/api/tasks/${taskId}`, writer);
+  expect(no.status()).toBe(403);
+  expect(await no.text()).toContain('tasks:delete');
+  expect(await listed()).toEqual([taskId]);
+
+  // tasks:delete deletes it, changes nothing and brings nothing back.
+  const remover = asToken(await makeToken(page, 'e2e tok task delete', { also: ['tasks:delete'] }));
+  const patch = await request.patch(`/api/tasks/${taskId}`, { ...remover, data: { title: 'x' } });
+  expect(patch.status()).toBe(403);
+  expect((await request.delete(`/api/tasks/${taskId}`, remover)).status()).toBe(204);
+  expect(await listed()).toEqual([]);
+  expect((await request.delete(`/api/tasks/${taskId}`, remover)).status()).toBe(404);
+  expect((await request.post(`/api/tasks/${taskId}/restore`, remover)).status()).toBe(403);
+});
+
 test('nodes:write parks a project; closing it needs projects:close and cascades with no confirmation', async ({
   page,
   request,

@@ -943,8 +943,16 @@ impl TaskRepo for StubTaskRepo {
         }
         Ok(task)
     }
-    async fn delete(&self, _: TaskId) -> Result<(), EmberTroveError> {
-        unimplemented!()
+    async fn delete(&self, id: TaskId) -> Result<(), EmberTroveError> {
+        // As for `update`: a delete the handler should have refused fails
+        // the test loudly.
+        if matches!(
+            id.0.as_u128(),
+            AZ_FOREIGN_TASK | AZ_VIEW_TASK | AZ_REVOKED_TASK | AZ_DEMOTED_TASK | AZ_MISSING
+        ) {
+            panic!("authorization bypass: delete reached the repo for task {id}");
+        }
+        Ok(())
     }
     // The restore-flow stubs return canned data (instead of panicking) so the
     // restore-handler tests below can drive the real handler through a bare
@@ -15295,9 +15303,13 @@ async fn a_tasks_write_token_adds_and_changes_tasks_and_deletes_none() {
             "{m} {uri} must be open (got {status}: {answer})"
         );
     }
-    // Never a delete, a restore, a reorder or a dependency.
+    // Never a delete (that is `tasks:delete`, #572), a restore, a reorder
+    // or a dependency.
+    let (status, answer) =
+        token_call_on(state.clone(), "DELETE", &format!("/tasks/{task}"), TOKEN_A).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert!(answer.contains("tasks:delete"), "{answer}");
     for (m, uri) in [
-        ("DELETE", format!("/tasks/{task}")),
         ("POST", format!("/tasks/{task}/restore")),
         ("PUT", "/tasks/reorder".to_string()),
         ("POST", format!("/tasks/{task}/dependencies")),
@@ -17235,6 +17247,59 @@ async fn an_edges_delete_token_removes_a_link_only_where_its_owner_may() {
     let (status, body) = token_call_on(writer, "DELETE", &uri, TOKEN_A).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.contains("edges:delete"), "{body}");
+}
+
+// ── tasks:delete (#572) ──────────────────────────────────────────────────────
+
+/// `tasks:delete` deletes a task exactly where its owner could in the app:
+/// on a node they edit, whoever wrote it; never on a node they only view,
+/// and a task on a node they can't see is a missing one, their own
+/// included. It restores nothing and opens nothing else of tasks.
+#[tokio::test]
+async fn a_tasks_delete_token_deletes_a_task_only_where_its_owner_may() {
+    use common::api_token::Scope;
+    let (state, _) = tags_token_state(&[Scope::TasksDelete]);
+    let delete = |task: u128| {
+        let state = state.clone();
+        async move {
+            let uri = format!("/tasks/{}", Uuid::from_u128(task));
+            token_call_on(state, "DELETE", &uri, TOKEN_A).await
+        }
+    };
+    // The owner's own task on their Project, and someone else's on a node
+    // the owner edits: a task follows its node.
+    let (status, body) = delete(AZ_MY_TASK).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(delete(AZ_EDIT_TASK).await.0, StatusCode::NO_CONTENT);
+    // A node the owner only views, their own task there included: the
+    // session's refusal. (The stub panics if such a delete reaches it.)
+    assert_eq!(delete(AZ_VIEW_TASK).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(delete(AZ_DEMOTED_TASK).await.0, StatusCode::FORBIDDEN);
+    // On a node the owner can't see, a task reads as no task at all.
+    let missing = delete(AZ_MISSING).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    assert_eq!(delete(AZ_FOREIGN_TASK).await, missing);
+    assert_eq!(delete(AZ_REVOKED_TASK).await, missing);
+
+    // Nothing else of tasks: no restore, change, reorder or dependency.
+    let task = Uuid::from_u128(AZ_MY_TASK);
+    let other = Uuid::from_u128(AZ_MY_OTHER_TASK);
+    let project = Uuid::from_u128(AZ_TASKS_PROJECT);
+    for (m, uri) in [
+        ("POST", format!("/tasks/{task}/restore")),
+        ("PATCH", format!("/tasks/{task}")),
+        ("POST", "/tasks".to_string()),
+        ("POST", format!("/nodes/{project}/tasks")),
+        ("GET", format!("/nodes/{project}/tasks")),
+        ("PUT", "/tasks/reorder".to_string()),
+        ("POST", format!("/tasks/{task}/dependencies")),
+        ("DELETE", format!("/tasks/{task}/dependencies/{other}")),
+        ("DELETE", format!("/tasks/{task}/dependencies/not-shown")),
+        ("DELETE", format!("/nodes/{project}")),
+    ] {
+        let (status, body) = token_call_on(state.clone(), m, &uri, TOKEN_A).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{m} {uri}: {body}");
+    }
 }
 
 // ── Deleting saved versions (2026-12-25) ─────────────────────────────────────

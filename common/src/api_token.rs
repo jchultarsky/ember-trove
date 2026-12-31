@@ -175,6 +175,15 @@ pub enum Scope {
     /// has no History, so a removed one leaves no trail to remake it from.
     #[serde(rename = "edges:delete")]
     EdgesDelete,
+    /// Delete a task the owner could delete in the app (#572): one on a
+    /// node they may edit. Never a restore, a reorder or a dependency.
+    /// Its own scope, implied by nothing: `tasks:write` adds and changes
+    /// and never deletes (owner decision, 2026-12-06). The delete is the
+    /// app's own (the trash), but the app has no page that lists deleted
+    /// tasks and no token restores one, so to its owner a task deleted
+    /// this way is gone.
+    #[serde(rename = "tasks:delete")]
+    TasksDelete,
 }
 
 /// The largest file a token may upload: the app's own limit (#517, owner
@@ -217,6 +226,7 @@ impl Scope {
         Scope::NotesDelete,
         Scope::VersionsDelete,
         Scope::EdgesDelete,
+        Scope::TasksDelete,
     ];
 
     #[must_use]
@@ -246,6 +256,7 @@ impl Scope {
             Scope::NotesDelete => "notes:delete",
             Scope::VersionsDelete => "versions:delete",
             Scope::EdgesDelete => "edges:delete",
+            Scope::TasksDelete => "tasks:delete",
         }
     }
 
@@ -282,6 +293,7 @@ impl Scope {
             Scope::NotesDelete => "delete notes",
             Scope::VersionsDelete => "delete saved versions",
             Scope::EdgesDelete => "remove links",
+            Scope::TasksDelete => "delete tasks",
         }
     }
 
@@ -314,8 +326,8 @@ impl Scope {
             }
             Scope::TasksWrite => {
                 "Add tasks to Projects you can edit, and change them: title, notes, due \
-                 date, priority, state, done. A token can't delete, restore or reorder a task, \
-                 or change what it waits for."
+                 date, priority, state, done. Deleting a task needs tasks:delete; a token \
+                 can't restore or reorder a task, or change what it waits for."
             }
             Scope::NodesCreate => {
                 "Create nodes. A token can't delete one; to change a body afterwards it needs \
@@ -412,6 +424,12 @@ impl Scope {
                  [[wiki link]], which follows the text. Nothing records a removed link: to \
                  put it back, make it again. To find a link's id it needs nodes:read."
             }
+            Scope::TasksDelete => {
+                "Delete a task on a Project you can edit, as you could in the app. A token \
+                 can't bring one back, and the app has no list of deleted tasks: to put it \
+                 back, add it again. Tasks that waited for it stop waiting. Nothing on the \
+                 Project records the delete. To find a task's id it needs nodes:read."
+            }
             Scope::ProjectsClose => {
                 "Close a Project you can edit, as complete or cancelled; it needs nodes:write \
                  too. There is no confirmation: what is still open under the project closes \
@@ -501,6 +519,10 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("POST", "/nodes/{node_id}/tasks", Scope::TasksWrite),
     ("POST", "/tasks", Scope::TasksWrite),
     ("PATCH", "/tasks/{id}", Scope::TasksWrite),
+    // tasks:delete (#572): one task, under the route's own rights check
+    // (`require_task_editor`). Restore, reorder and every dependency
+    // route stay closed to every token.
+    ("DELETE", "/tasks/{id}", Scope::TasksDelete),
     // The create scopes (owner decision, 2026-12-06): create, never change
     // or delete. Each route keeps its own rights checks.
     ("POST", "/nodes", Scope::NodesCreate),
@@ -1388,7 +1410,7 @@ mod tests {
             ("GET", "/api/people/{id}/mentions"),
             ("GET", "/api/people/birthdays"),
             ("PUT", "/api/people/{id}"),
-            ("DELETE", "/api/tasks/{id}"),
+            // `DELETE /tasks/{id}` is `tasks:delete`'s (#572); these stay shut.
             ("POST", "/api/tasks/{id}/restore"),
             ("PUT", "/api/tasks/reorder"),
             ("POST", "/api/tasks/{id}/dependencies"),
@@ -1689,6 +1711,47 @@ mod tests {
         assert!(Scope::EdgesDelete.describes().contains("make it again"));
     }
 
+    /// #572: deleting a task is `tasks:delete`'s alone. `tasks:write` still
+    /// adds and changes only, and nothing brings a deleted task back.
+    #[test]
+    fn deleting_a_task_is_its_own_scope_that_nothing_else_brings() {
+        assert_eq!(Scope::parse("tasks:delete"), Some(Scope::TasksDelete));
+        for s in Scope::ALL {
+            assert_eq!(
+                token_may_call(&[*s], "DELETE", "/api/tasks/{id}"),
+                *s == Scope::TasksDelete,
+                "{s:?}"
+            );
+            if *s != Scope::TasksDelete {
+                assert!(
+                    !ticked(&[], *s, true).contains(&Scope::TasksDelete),
+                    "{s:?}"
+                );
+            }
+            // No scope restores or reorders a task, or touches what one
+            // waits for.
+            for (m, p) in [
+                ("POST", "/api/tasks/{id}/restore"),
+                ("PUT", "/api/tasks/reorder"),
+                ("POST", "/api/tasks/{id}/dependencies"),
+                ("DELETE", "/api/tasks/{id}/dependencies/{other}"),
+                ("DELETE", "/api/tasks/{id}/dependencies/not-shown"),
+            ] {
+                assert!(!token_may_call(&[*s], m, p), "{s:?}: {m} {p}");
+            }
+        }
+        // It adds, changes and reads nothing: a task's id takes `nodes:read`.
+        for (m, p) in [
+            ("POST", "/api/tasks"),
+            ("POST", "/api/nodes/{node_id}/tasks"),
+            ("PATCH", "/api/tasks/{id}"),
+            ("GET", "/api/nodes/{id}/tasks"),
+        ] {
+            assert!(!token_may_call(&[Scope::TasksDelete], m, p), "{m} {p}");
+        }
+        assert!(Scope::TasksDelete.describes().contains("add it again"));
+    }
+
     #[test]
     fn deleting_versions_is_its_own_scope_that_nothing_else_brings() {
         assert_eq!(Scope::parse("versions:delete"), Some(Scope::VersionsDelete));
@@ -1805,6 +1868,10 @@ mod tests {
                             .contains(p),
                     "{m} {p}"
                 ),
+                // One task by its id (#572); never the restore.
+                Scope::TasksDelete => {
+                    assert!(*m == "DELETE" && *p == "/tasks/{id}", "{m} {p}");
+                }
                 Scope::TasksWrite => assert!(
                     (*m == "POST" && ["/nodes/{node_id}/tasks", "/tasks"].contains(p))
                         || (*m == "PATCH" && *p == "/tasks/{id}"),

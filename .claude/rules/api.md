@@ -2666,6 +2666,20 @@ cargo check && cargo clippy -- -D warnings
   - **No mark on the task**: tasks have no History and no "via" column.
     The audit is the token's log line (token id, route, status) and its
     last use. Adding a mark needs a migration and a place to show it.
+- **`tasks:delete`** (#572, 2026-12-30; no migration) opens `DELETE
+  /tasks/{id}` and nothing else, under the route's own check
+  (`require_task_editor`; a task on a node the caller can't see reads as
+  missing). **Implied by no scope and implying none**: never fold it into
+  `tasks:write`. The delete is the session's tombstone, but the app has no
+  page of deleted tasks (only the Undo toast restores one) and restore
+  stays closed to every token, so to the owner the task is gone, and for
+  good after `TRASH_KEPT_DAYS`. Its dependency links go inert (the reads
+  leave a trashed task out). No version is asked: `tasks:write`'s `PATCH`
+  asks none either, and a task has no History to keep. The audit is the
+  token's log line and the usage count (`api:` route), and `task.deleted`
+  to the author's hooks as for a session.
+  `a_tasks_delete_token_deletes_a_task_only_where_its_owner_may`,
+  `deleting_a_task_is_its_own_scope_that_nothing_else_brings`.
 - **`people:details` and `people:edit`** (#494, owner decision
   2026-12-16; no migration): `GET /people/{id}` (the whole card) and
   `PATCH /people/{id}`.

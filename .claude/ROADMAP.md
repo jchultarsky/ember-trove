@@ -11,6 +11,8 @@ review) are built. Work now follows issues from daily use. No issue is
 open; tower-http 0.7 (#101, closed) waits on reqwest;
 Dependabot ignores it until then.
 
+- **Tokens delete a task** (unreleased, #572; no migration): the new
+  `tasks:delete` scope, implied by no other. Restore stays closed.
 - **Tokens remove a link** (v4.14.0, 2026-12-30, PRs #568, #569; no
   migration): the new `edges:delete` scope, implied by no other. The same
   release takes the five waiting Dependabot updates.
