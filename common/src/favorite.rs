@@ -35,6 +35,13 @@ pub struct CreateFavoriteRequest {
     pub label: String,
 }
 
+/// The refusal of a `POST /favorites` that carries `position` (#574): a new
+/// favorite goes to the end of the list, and dropping the field silently
+/// told a client its favorite was where it had asked (the lesson of #465).
+pub const ORDER_ON_ITS_OWN_ROUTE: &str = "position: a new favorite is added at the end; \
+     set the order with PATCH /api/favorites/reorder {\"ids\": [...]}, every favorite \
+     of GET /api/favorites once, in the order wanted";
+
 /// Whether an API token is shown this favorite, and may remove it (#472).
 ///
 /// SECURITY: a token works with **node** favorites only. A web link's

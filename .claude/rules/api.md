@@ -2748,6 +2748,11 @@ cargo check && cargo clippy -- -D warnings
   secret, and a token could plant a look-alike link. The node-wide pin
   (`PUT /nodes/{id}/pin`) is a different thing and stays closed.
   `a_favorites_token_works_with_node_favorites_and_never_sees_a_link`.
+  - **The order is the reorder route's alone** (#574): `POST /favorites`
+    with a `position` is a 422 for everyone
+    (`favorite::ORDER_ON_ITS_OWN_ROUTE`, from the request alone), not a
+    dropped field. No "reorder" scope: `favorites:write` has had the
+    route since #472, so a new scope would grant nothing.
 
 ## Usage counters (2026-12-05; `common::usage`, migration 067)
 

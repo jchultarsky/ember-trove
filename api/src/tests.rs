@@ -16197,6 +16197,7 @@ struct HeldFavorites {
     list: std::sync::Mutex<Vec<Favorite>>,
     deleted: std::sync::Mutex<Vec<FavoriteId>>,
     saved: std::sync::Mutex<Vec<Vec<FavoriteId>>>,
+    created: std::sync::Mutex<usize>,
 }
 
 const FAV_NODE_A: u128 = 0xFA01;
@@ -16239,6 +16240,7 @@ impl FavoriteRepo for HeldFavorites {
         req: CreateFavoriteRequest,
     ) -> Result<Favorite, EmberTroveError> {
         assert!(req.url.is_none(), "a link reached the repo");
+        *self.created.lock().unwrap() += 1;
         StubFavoriteRepo.create(owner, req).await
     }
     async fn delete(&self, id: FavoriteId, _: &str) -> Result<(), EmberTroveError> {
@@ -16383,6 +16385,46 @@ async fn a_favorites_token_works_with_node_favorites_and_never_sees_a_link() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{ids}: {body}");
     }
     assert_eq!(held.saved.lock().unwrap().len(), 1);
+}
+
+/// #574: a create that names a place is refused and says where the order
+/// is set. Dropped without a word, it told a client its favorite was at
+/// the top (the lesson of #465).
+#[tokio::test]
+async fn a_favorite_created_with_a_position_is_refused_and_told_the_order_route() {
+    use common::api_token::Scope;
+    let (state, held) = favorites_token_state(&[Scope::FavoritesWrite]);
+    let project = Uuid::from_u128(AZ_MY_PROJECT);
+    // Even one that is no number: the refusal is from the key alone.
+    for position in ["0", r#""top""#] {
+        let (status, body) = token_call_with(
+            state.clone(),
+            "POST",
+            "/favorites",
+            TOKEN_A,
+            &format!(r#"{{"node_id":"{project}","label":"Mine","position":{position}}}"#),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{position}: {body}"
+        );
+        assert!(body.contains("/api/favorites/reorder"), "{body}");
+    }
+    assert_eq!(*held.created.lock().unwrap(), 0, "nothing was made");
+
+    // Without it the create is what it was.
+    let (status, body) = token_call_with(
+        state.clone(),
+        "POST",
+        "/favorites",
+        TOKEN_A,
+        &format!(r#"{{"node_id":"{project}","label":"Mine"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(*held.created.lock().unwrap(), 1);
 }
 
 #[tokio::test]
